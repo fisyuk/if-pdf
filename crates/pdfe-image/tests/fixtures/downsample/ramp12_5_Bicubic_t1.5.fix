@@ -1,0 +1,7 @@
+# gs 10.08.0
+# команда: gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompressPages=false -dWriteObjStms=false -dWriteXRefStm=false -dOmitInfoDate -dOmitID -dOmitXMP -dMaxInlineImageSize=0 -dAutoFilterGrayImages=false -dGrayImageFilter=/FlateEncode -dDownsampleGrayImages=true -dGrayImageResolution=72 -dGrayImageDownsampleType=/Bicubic -dGrayImageDownsampleThreshold=1.5 -o out.pdf in.pdf
+# случай: ramp12 5 Bicubic 1.5
+# вход sha256: 15de0bc1f1d47e0dc1751e60d896a35fee32130814c8702d2e291b36427a02b2
+# выход: 5 5 1 8 FlateDecode
+
+>n��>n��>n��>n��>n��

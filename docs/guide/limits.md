@@ -1,0 +1,360 @@
+# Limits and protection
+
+Broken or hostile input gives an error, not a crash: every operation of the engine runs
+under limits on what it may count, decode and hold. A limit hit ends the operation with
+an error whose code ends in `limit` (see [codes.md](codes.md)); the message names the
+limit, what was needed and what was allowed. Only the `info` report goes on: it notes
+the limit and what it left unread.
+
+Time is not limited. The engine counts work, not seconds; a caller that needs a deadline
+holds it itself, for example by running the command under a timeout.
+
+## On the command line
+
+The command line uses the defaults below, with two exceptions. The memory limit of page
+rendering is ¾ of physical memory unless `--memory=<size>` sets it (see
+[cli-help.txt](cli-help.txt)). Above 600 dpi, the render limits on the area and the
+length of what is drawn grow with the resolution.
+
+```sh
+if-pdf-engine -q --memory=512MiB -sDEVICE=tiffsep -r150 -o plates%d.tif input.pdf
+```
+
+## In a library
+
+Each operation takes a `Limits` value of its crate. `Limits::default()` gives the values
+below; change a field on the value it returns. Some of these types are
+`#[non_exhaustive]`, so struct update syntax does not compile outside their crate:
+
+```rust,ignore
+let mut limits = pdfe_render::Limits::default();
+limits.memory = 1 << 30;
+```
+
+`pdfe_flatten::Limits` has no `Default`: start from `Limits::for_dpi`, as its section says.
+
+## Types and defaults
+
+Each section names a type, the operation that takes it and the code a hit gives. A row
+is a field: its default and its meaning. A field that holds another type of this page
+says `defaults of` that type.
+
+<!-- limits: begin -->
+## `pdfe_color::Limits`
+
+Colour conversion of a document conversion: the `color` field of `pdfe_transform::Limits`. A hit ends the conversion with a `.limit` code.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `spots` | 64 | spot-colour planes with a buffer of their own, per page |
+| `profile_bytes` | 67108864 (2^26) | bytes of one ICC profile, decoded |
+| `icc_memory` | 268435456 (2^28) | bytes of colour-management memory per profile or transform |
+| `links` | 128 | colour transforms built per page, rebuilt ones included |
+| `function_ops` | 4294967296 (2^32) | function evaluation steps per page |
+| `function_bytes` | 67108864 (2^26) | decoded bytes of one function or Indexed lookup table |
+| `function_depth` | 32 | nesting depth of type 3 subfunctions and type 4 procedures |
+| `decoded` | 268435456 (2^28) | bytes decoded by colour conversion per page |
+| `cache` | 268435456 (2^28) | bytes of the colour caches (estimate) |
+
+## `pdfe_content::Limits`
+
+The content-stream interpreter: one run per page, taken by rendering, `info`, separation and every conversion step that reads pages. A hit gives `pdf.limit`, or the `.limit` code of the calling operation.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `operators` | 268435456 (2^28) | operators run per run, repeated forms included |
+| `items` | 4000000 | items of objects read in full per run |
+| `decoded` | 268435456 (2^28) | decoded stream bytes per run, each stream once |
+| `segments` | 1048576 (2^20) | path segments in open paths and clipping chains per run |
+| `depth` | 1024 (2^10) | nesting depth of graphics regions: forms, patterns, glyphs |
+| `saves` | 100000 | depth of `q` over all streams |
+| `marks` | 100000 | depth of `BMC` and `BDC` marked content |
+| `operands` | defaults of `pdfe_model::Limits` | limits of operand values, those of the file reader |
+| `bytes` | 17179869184 (2^34) | bytes through the lexer per run, repeats and inline image data included |
+| `glyphs` | 268435456 (2^28) | glyphs shown per run, hidden and repeated ones included |
+| `warnings` | 4096 (2^12) | distinct warnings and repairs kept; beyond it, one count per code |
+| `held` | 268435456 (2^28) | bytes the run holds for file data: resources and parsed caches (estimate) |
+| `tiles` | 16777216 (2^24) | tiling-pattern cells run per page |
+
+## `pdfe_downsample::Limits`
+
+Image downsampling and recompression of `pdfwrite`. A hit gives `transform.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `content` | defaults of `pdfe_content::Limits` | the interpreter run of each page |
+| `image` | defaults of `pdfe_image::Limits` | one image: data, codec output and codec memory |
+| `reachable` | 16777216 (2^24) | objects walked to find the reachable ones, per document |
+| `document` | 4294967296 (2^32) | bytes of new image data held before writing, per document |
+
+## `pdfe_draw::DrawLimits`
+
+Drawing new content into a page: images, fonts, text and outlines. A hit gives a `.limit` code; the font library's own limit gives `draw.font_limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `image_samples` | 8589934592 (2^33) | width × height × components of one image, before decoding |
+| `image_dimension` | 2147483647 | pixels on one side of an image |
+| `decode_buffer_bytes` | 268435456 (2^28) | bytes of one decode buffer, a whole interlaced PNG frame |
+| `icc_bytes` | 16777216 (2^24) | bytes of one ICC profile |
+| `font_bytes` | 67108864 (2^26) | bytes of one font file |
+| `glyphs_per_font` | 65535 | glyphs of one font |
+| `composite_depth` | 16 | nesting depth of composite glyphs |
+| `composite_refs` | 65536 (2^16) | component references of composite glyphs in a subset |
+| `text_chars` | 1048576 (2^20) | characters of text per call |
+| `outline_segments` | 1048576 (2^20) | outline segments per call |
+| `drawing_bytes` | 1073741824 (2^30) | operator bytes of one drawing |
+| `layers` | 10000 | layers in the registry |
+| `inks` | 10000 | inks in the registry |
+
+## `pdfe_flatten::Limits`
+
+Transparency flattening of a document conversion. It has no `Default`: the values below are those for any resolution up to 600 dpi; above, `pixels` grows as the render limit does. A hit gives `flatten.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `content` | defaults of `pdfe_content::Limits` | the interpreter run of each page |
+| `walk` | 16777216 (2^24) | dictionary entries walked per document |
+| `bytes` | 1073741824 (2^30) | bytes of compressed rasters per document |
+| `pixels` | 274877906944 (2^38) | pixels of one page raster |
+
+## `pdfe_font::Limits`
+
+Font loading for text: the fonts of a page, embedded or substituted. A hit gives the `.limit` code of the operation that draws the text.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `freetype` | defaults of `pdfe_freetype::Limits` | the limits of the font library |
+| `cache` | 67108864 (2^26) | bytes of the face and glyph caches |
+| `loads` | 4194304 (2^22) | glyph requests per page |
+| `sizes` | 65536 (2^16) | changes of the pair (font, character matrix) per page |
+| `programs` | 1073741824 (2^30) | bytes of font programs decoded and prepared per page, repeats included |
+| `held` | 134217728 (2^27) | bytes of font data outside the caches per page: names, encodings, CID maps |
+| `no_fit` | false | test switch, off: substitute width fitting stays on |
+| `no_cid_table` | false | test switch, off: the CID to Unicode table stays on |
+
+## `pdfe_font::embed::Limits`
+
+Embedding of fonts that the file does not embed. A hit gives `transform.embed_limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `font` | defaults of `pdfe_font::Limits` | font loading for each target font |
+| `content` | defaults of `pdfe_content::Limits` | the interpreter pass over the pages |
+| `bytes` | 67108864 (2^26) | bytes of new font programs and CID streams per document |
+| `keep_hmtx` | false | test switch, off: horizontal metrics are rebuilt |
+| `whole_cid` | false | test switch, off: CID fonts are subset |
+
+## `pdfe_freetype::Limits`
+
+The font library (FreeType) behind font loading. A hit refuses the font with a `.limit` code.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `memory` | 268435456 (2^28) | bytes of font-library memory per library instance |
+| `program_bytes` | 67108864 (2^26) | bytes of one font program |
+| `call_opcodes` | 10000000 | hinting bytecode instructions per call |
+| `opcodes` | 1000000000 | hinting bytecode instructions per library instance |
+
+## `pdfe_icc::Limits`
+
+The colour-management engine (Little CMS) behind colour conversion. A hit refuses the profile or transform with a `.limit` code.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `max_profile_bytes` | 67108864 (2^26) | bytes of one ICC profile |
+| `max_memory` | 268435456 (2^28) | bytes of colour-management memory per context |
+
+## `pdfe_image::Limits`
+
+Decoding of one image (JPEG, JPEG 2000, JBIG2, CCITT and the other filters). A hit gives the `.limit` code of the calling operation.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `image_bytes` | 1073741824 (2^30) | bytes of one image's data or decoded output |
+| `codec_memory` | 1073741824 (2^30) | bytes of codec memory for one image |
+
+## `pdfe_info::Limits`
+
+The `info` report. A hit is a note `info.limit`, not an error: the report names the limit and what was left unread.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `content` | defaults of `pdfe_content::Limits` | the interpreter run of each page |
+| `ceiling.operators` | 1073741824 (2^30) | operators run, summed over the pages, per call |
+| `ceiling.bytes` | 17179869184 (2^34) | bytes through the lexer, summed over the pages, per call |
+| `ceiling.decoded` | 17179869184 (2^34) | decoded stream bytes, summed over the pages, per call |
+| `ceiling.items` | 64000000 | items of objects read, summed over the pages, per call |
+| `ceiling.glyphs` | 1073741824 (2^30) | glyphs shown, summed over the pages, per call |
+
+## `pdfe_inks::Limits`
+
+Conversion of spot inks to process colours. A hit gives `pdf.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `edit_memory` | 268435456 (2^28) | bytes of stream edits held per document (estimate) |
+| `repeat_decoded` | 1073741824 (2^30) | bytes decoded again for streams edited more than once, per document |
+| `overprint_census` | false | diagnostic switch, off: no overprint census |
+
+## `pdfe_jpeg::Limits`
+
+The JPEG decoder (libjpeg-turbo). A hit gives the `.limit` code of the calling operation.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `max_output_bytes` | 1073741824 (2^30) | bytes of decoded output: width × height × components |
+| `coefficient_memory` | 1073741824 (2^30) | bytes of the coefficient buffer of multi-scan files |
+| `max_scans` | 500 | scans in one file |
+
+## `pdfe_jpx::Limits`
+
+The JPEG 2000 decoder (OpenJPEG). A hit gives the `.limit` code of the calling operation.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `max_output_bytes` | 1073741824 (2^30) | bytes of decoded output: width × height × 4 per component |
+| `max_memory` | 1073741824 (2^30) | bytes of decoder memory |
+| `max_components` | 32 | components of one image |
+
+## `pdfe_model::Limits`
+
+The file reader: every operation opens its input with it. A hit gives `pdf.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `file_bytes` | 268435456 (2^28) | bytes of the input file |
+| `entries` | 100000 | cross-reference entries in one section, and live entries of the file |
+| `chain_entries` | 400000 | cross-reference entries over all sections of the chain |
+| `sections` | 256 | cross-reference sections: tables and streams |
+| `depth` | 64 | nesting depth of arrays and dictionaries |
+| `items` | 1000000 | elements of one array or pairs of one dictionary |
+| `value_items` | 1000000 | elements and pairs of one value read in full |
+| `cache_items` | 4000000 | elements and pairs of values kept in the object cache; 0 turns the cache off |
+| `structural` | 67108864 (2^26) | decoded bytes of cross-reference and object streams at open |
+| `open_items` | 16000000 | elements and pairs read to build the document view |
+| `header_window` | 1024 (2^10) | bytes from the file start within which `%PDF-` must begin |
+
+## `pdfe_raster::Limits`
+
+The rasteriser: one fill or one clip area. A hit gives the `.limit` code of the calling operation.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `edges` | 4194304 (2^22) | edges of one fill or clip area after flattening |
+| `records` | 33554432 (2^25) | scanline records of one fill or clip area |
+| `work` | 18446744073709551615 | work of one fill or clip area: edges plus records |
+| `memory` | 18446744073709551615 | bytes of the working structures of one fill or clip area |
+
+## `pdfe_raster::stroke::StrokeLimits`
+
+Stroking of one path into pieces for the rasteriser. A hit gives the `.limit` code of the calling operation.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `segments` | 67108864 (2^26) | stroke segments after flattening and dashing, per stroke |
+| `edges` | 1073741824 (2^30) | edges of stroke pieces per stroke |
+| `thin_pixels` | 4294967296 (2^32) | pixels of thin segments inside the clip, per stroke (estimate) |
+
+## `pdfe_render::ColorLimits`
+
+Colour conversion inside page rendering. A hit gives `render.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `spots` | 64 | spot-colour planes with a buffer of their own, per page |
+| `profile_bytes` | 67108864 (2^26) | bytes of one ICC profile, decoded |
+| `icc_memory` | 268435456 (2^28) | bytes of colour-management memory per profile or transform |
+| `links` | 128 | colour transforms built per page, rebuilt ones included |
+| `function_ops` | 4294967296 (2^32) | function evaluation steps per page |
+| `function_bytes` | 67108864 (2^26) | decoded bytes of one function or Indexed lookup table |
+| `function_depth` | 32 | nesting depth of type 3 subfunctions and type 4 procedures |
+| `decoded` | 268435456 (2^28) | bytes decoded by colour conversion per page |
+| `cache` | 268435456 (2^28) | bytes of the colour caches (estimate) |
+
+## `pdfe_render::FontLimits`
+
+Font loading inside page rendering. A hit gives `render.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `memory` | 268435456 (2^28) | bytes of font-library memory per page |
+| `program_bytes` | 67108864 (2^26) | bytes of one font program |
+| `cache` | 67108864 (2^26) | bytes of the face and glyph caches |
+| `call_opcodes` | 10000000 | hinting bytecode instructions per call |
+| `opcodes` | 1000000000 | hinting bytecode instructions per page |
+| `loads` | 4194304 (2^22) | glyph requests per page |
+| `sizes` | 65536 (2^16) | changes of the pair (font, character matrix) per page |
+| `programs` | 1073741824 (2^30) | bytes of font programs decoded and prepared per page, repeats included |
+| `held` | 134217728 (2^27) | bytes of font data outside the caches per page: names, encodings, CID maps |
+| `no_fit` | false | test switch, off: substitute width fitting stays on |
+| `no_cid_table` | false | test switch, off: the CID to Unicode table stays on |
+
+## `pdfe_render::Limits`
+
+Page rendering: every raster device, preview and separation. Above 600 dpi, `pdfe_render::Limits::for_dpi` raises the area and length limits. A hit gives `render.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `memory` | 4294967296 (2^32) | bytes of render memory per page (estimate): planes, clip cache, fill structures |
+| `edges` | 4194304 (2^22) | edges of one fill or clip area after flattening |
+| `records` | 33554432 (2^25) | scanline records of one fill or clip area |
+| `pixels` | 274877906944 (2^38) | samples written per page, one per pixel for all plates |
+| `work` | 17179869184 (2^34) | fill work per page: edges plus records of all fills and clip areas |
+| `image_bytes` | 1073741824 (2^30) | bytes of one image's data or decoded output |
+| `codec_memory` | 1073741824 (2^30) | bytes of codec memory for one image |
+| `image_work` | 34359738368 (2^35) | bytes decoded by images per page, repeats included |
+| `image_cache` | 268435456 (2^28) | bytes of the colour cache of one image |
+| `stroke_segments` | 67108864 (2^26) | stroke segments per page after flattening and dashing |
+| `stroke_edges` | 1073741824 (2^30) | edges of stroke pieces per page |
+| `stroke_thin_pixels` | 4294967296 (2^32) | pixels of thin stroke segments per page (estimate) |
+| `shade_bytes` | 268435456 (2^28) | decoded bytes of shading mesh streams per page, repeats included |
+| `shade_pieces` | 268435456 (2^28) | shading pieces per page: quadrilaterals, triangles, edge strips |
+| `plate_samples` | 1099511627776 (2^40) | plate samples of a page, width × height × planes, checked before the pass |
+| `clip_cache` | 67108864 (2^26) | bytes of the clip-area cache |
+| `tiles` | 16777216 (2^24) | tiling-pattern cells drawn per page |
+| `tile_raster` | 8388608 (2^23) | bytes of one cached pattern-cell raster |
+
+## `pdfe_separate::Limits`
+
+Separation into plates (`tiffsep` and the other separation devices). A hit gives `separate.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `output_bytes` | 2147483648 (2^31) | bytes of outputs written to memory, per call |
+| `disk_bytes` | 1099511627776 (2^40) | bytes of outputs written to disk, per call; free space caps it too |
+| `samples` | 34359738368 (2^35) | plate samples of the requested pages, per call |
+| `work.operators` | 1073741824 (2^30) | operators run, summed over the pages, per call |
+| `work.bytes` | 68719476736 (2^36) | bytes through the lexer, summed over the pages, per call |
+| `work.decoded` | 1073741824 (2^30) | decoded stream bytes, summed over the pages, per call |
+
+## `pdfe_text_paths::Limits`
+
+Turning text into outlines. A hit gives `transform.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `content` | defaults of `pdfe_content::Limits` | the interpreter run of each page |
+| `fonts` | defaults of `pdfe_font::Limits` | font loading |
+| `forms` | 1048576 (2^20) | glyph forms created per document |
+| `segments` | 16777216 (2^24) | segments and points of all glyph outlines per document |
+| `bytes` | 1073741824 (2^30) | bytes of new streams and replacements per document |
+| `memory` | 1073741824 (2^30) | bytes of memory while collecting (estimate) |
+| `holders` | 16777216 (2^24) | objects walked over the input holders, per document |
+| `reachable` | 16777216 (2^24) | objects walked after the edit, per document |
+
+## `pdfe_transform::Limits`
+
+Document conversion (`pdfwrite` and its colour, ink and transparency steps). A hit gives `transform.limit`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `work` | 4294967296 (2^32) | operators and events of the pass over all streams, per document |
+| `memory` | 1073741824 (2^30) | bytes of new streams and objects written, per document |
+| `depth` | 64 | nesting depth of forms |
+| `color` | defaults of `pdfe_color::Limits` | colour conversion |
+| `flatten` | none | transparency flattening; none: the values for the render resolution |
+| `inks` | none | spot-to-process conversion; none: its defaults |
+| `mesh_rounds` | 6 | split rounds of a mesh shading without a function; each splits every cell into four |
+
+<!-- limits: end -->

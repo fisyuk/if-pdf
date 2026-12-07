@@ -1,0 +1,613 @@
+//! Слой изменений (бриф S1-25, Р2, Р3, Р13; A2): копия при записи, номера, служебные
+//! потоки, трейлер, журнал отката, пределы правок.
+use super::*;
+use crate::ErrorKind;
+use crate::testing::{Builder, CATALOG, PAGES, RED, Row, flat, object_stream, page, paint};
+
+fn open(bytes: Vec<u8>) -> File {
+    File::open(Bytes::from(bytes), &Limits::default()).unwrap()
+}
+
+fn open_with(bytes: Vec<u8>, limits: &Limits) -> File {
+    File::open(Bytes::from(bytes), limits).unwrap()
+}
+
+/// Каталог 1, дерево 2, страница 3, содержимое 4 (поток), словарь 5.
+fn simple() -> Vec<u8> {
+    flat(
+        "1.7",
+        &[
+            (1, 0, CATALOG),
+            (2, 0, PAGES),
+            (3, 0, &page("4 0 R", "")),
+            (4, 0, &paint(RED)),
+            (5, 0, b"<< /A 1 >>"),
+        ],
+    )
+}
+
+/// Каталог 1 и словарь 5 — члены `/ObjStm` 6; секция — поток xref 7.
+fn packed() -> Vec<u8> {
+    let mut builder = Builder::new("1.5");
+    let pages = builder.obj(2, 0, PAGES);
+    let page = builder.obj(3, 0, &page("4 0 R", ""));
+    let content = builder.obj(4, 0, &paint(RED));
+    let container = builder.obj(6, 0, &object_stream(&[(1, CATALOG), (5, b"<< /A 1 >>")]));
+    let rows = [
+        (0, Row::Free(65535)),
+        (1, Row::Packed(6, 0)),
+        (2, Row::At(pages, 0)),
+        (3, Row::At(page, 0)),
+        (4, Row::At(content, 0)),
+        (5, Row::Packed(6, 1)),
+        (6, Row::At(container, 0)),
+    ];
+    let xref = builder.stream(7, &rows, "/Size 8 /Root 1 0 R", true);
+    builder.startxref(xref);
+    builder.0
+}
+
+fn id(number: u32) -> ObjId {
+    ObjId::new(number, 0)
+}
+
+fn object(store: &Store, number: u32) -> Option<Object> {
+    store
+        .get(id(number))
+        .unwrap()
+        .map(|parsed| match &parsed.body {
+            Body::Object(object) => object.clone(),
+            Body::Stream(_) => panic!("поток"),
+        })
+}
+
+fn kind(result: Result<impl std::fmt::Debug, Error>) -> ErrorKind {
+    result.unwrap_err().kind
+}
+
+#[test]
+fn edit_is_copy_on_write() {
+    let mut store = Store::from_file(open(simple()));
+    store
+        .edit(id(5), |put| {
+            let Put::Object(Object::Dict(dict)) = put else {
+                panic!()
+            };
+            dict.insert(Name::new("B"), Object::Int(2));
+            Ok(())
+        })
+        .unwrap();
+    let file = store.file().unwrap().get(id(5)).unwrap().unwrap();
+    let Body::Object(Object::Dict(before)) = &file.body else {
+        panic!()
+    };
+    assert_eq!(before.len(), 1);
+    let Some(Object::Dict(after)) = object(&store, 5) else {
+        panic!()
+    };
+    assert_eq!(after.get(b"B"), Some(&Object::Int(2)));
+    assert_eq!(store.changed().collect::<Vec<_>>(), [id(5)]);
+    // Повторный get не копирует.
+    let first = store.get(id(5)).unwrap().unwrap();
+    let second = store.get(id(5)).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+}
+
+#[test]
+fn put_free_and_liveness() {
+    let mut store = Store::from_file(open(simple()));
+    // Не живой номер, чужое поколение, номер 0.
+    assert_eq!(
+        kind(store.put(id(9), Put::Object(Object::Null))),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(store.put(ObjId::new(5, 1), Put::Object(Object::Null))),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(store.put(id(0), Put::Object(Object::Null))),
+        ErrorKind::Unsupported
+    );
+    store.free(id(5)).unwrap();
+    assert_eq!(store.get(id(5)).unwrap(), None);
+    assert_eq!(
+        kind(store.put(id(5), Put::Object(Object::Null))),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(kind(store.free(id(5))), ErrorKind::Unsupported);
+    assert_eq!(kind(store.edit(id(5), |_| Ok(()))), ErrorKind::Unsupported);
+    // Свободный в исходнике номер.
+    let mut builder = Builder::new("1.7");
+    let mut rows = builder.base(RED);
+    rows.push((5, Row::Free(3)));
+    let xref = builder.table(&rows, "/Size 6 /Root 1 0 R");
+    builder.startxref(xref);
+    let mut store = Store::from_file(open(builder.0));
+    assert_eq!(
+        kind(store.put(ObjId::new(5, 3), Put::Object(Object::Null))),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(store.add(Put::Object(Object::Null)).unwrap(), id(6));
+}
+
+#[test]
+fn failed_edit_changes_nothing() {
+    let mut store = Store::from_file(open(simple()));
+    let error = store
+        .edit(id(5), |put| {
+            *put = Put::Object(Object::Int(1));
+            Err(malformed("отказ правки"))
+        })
+        .unwrap_err();
+    assert_eq!(error.message, "отказ правки");
+    assert_eq!(store.changed().count(), 0);
+    assert_eq!(
+        object(&store, 5),
+        store
+            .file()
+            .unwrap()
+            .get(id(5))
+            .unwrap()
+            .map(|parsed| match &parsed.body {
+                Body::Object(object) => object.clone(),
+                Body::Stream(_) => panic!(),
+            })
+    );
+}
+
+#[test]
+fn service_streams_are_not_editable() {
+    let mut store = Store::from_file(open(packed()));
+    for number in [6, 7] {
+        assert_eq!(
+            kind(store.put(id(number), Put::Object(Object::Null))),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            kind(store.edit(id(number), |_| Ok(()))),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(kind(store.free(id(number))), ErrorKind::Unsupported);
+    }
+    // Члены — живые и правятся.
+    store.put(id(5), Put::Object(Object::Int(5))).unwrap();
+    assert_eq!(object(&store, 5), Some(Object::Int(5)));
+    assert_eq!(store.offset_of(id(5)), None);
+    assert!(store.offset_of(id(1)).is_some());
+}
+
+#[test]
+fn stream_rules() {
+    let mut store = Store::from_file(open(simple()));
+    let filtered = Dict::from_pairs(vec![(
+        Name::new("Filter"),
+        Object::Name(Name::new("FlateDecode")),
+    )])
+    .unwrap();
+    let plain = || StreamData::Plain(Bytes::from(b"0 0 m".to_vec()));
+    assert_eq!(
+        kind(store.put(
+            id(4),
+            Put::Stream {
+                dict: filtered.clone(),
+                data: plain()
+            }
+        )),
+        ErrorKind::Malformed
+    );
+    let params = Dict::from_pairs(vec![(Name::new("DecodeParms"), Object::Null)]).unwrap();
+    assert_eq!(
+        kind(store.add(Put::Stream {
+            dict: params,
+            data: plain()
+        })),
+        ErrorKind::Malformed
+    );
+    // `/Length` — длина данных в памяти, прямым числом.
+    let stale = Dict::from_pairs(vec![(Name::new("Length"), Object::Ref(id(9)))]).unwrap();
+    let added = store
+        .add(Put::Stream {
+            dict: stale,
+            data: plain(),
+        })
+        .unwrap();
+    let parsed = store.get(added).unwrap().unwrap();
+    let Body::Stream(stream) = &parsed.body else {
+        panic!()
+    };
+    assert_eq!(stream.dict.get(b"Length"), Some(&Object::Int(5)));
+    assert_eq!(&*stream.data, b"0 0 m");
+    // Правка словаря потока исходника хранит срез исходника; смена /Filter — отказ.
+    store
+        .edit(id(4), |put| {
+            let Put::Stream { dict, data } = put else {
+                panic!()
+            };
+            assert!(matches!(data, StreamData::Encoded(_)));
+            dict.insert(Name::new("Extra"), Object::Bool(true));
+            Ok(())
+        })
+        .unwrap();
+    let error = store.edit(id(4), |put| {
+        let Put::Stream { dict, .. } = put else {
+            panic!()
+        };
+        dict.insert(Name::new("Filter"), Object::Name(Name::new("FlateDecode")));
+        Ok(())
+    });
+    assert_eq!(kind(error), ErrorKind::Malformed);
+    let parsed = store.get(id(4)).unwrap().unwrap();
+    let Body::Stream(stream) = &parsed.body else {
+        panic!()
+    };
+    assert_eq!(stream.dict.get(b"Extra"), Some(&Object::Bool(true)));
+    assert_eq!(
+        stream.dict.get(b"Length"),
+        Some(&Object::Int(stream.data.len() as i64))
+    );
+    assert!(store.file().unwrap().owns(&stream.data));
+    // Смена данных на распакованные без /Filter — допустима.
+    store
+        .edit(id(4), |put| {
+            let Put::Stream { data, .. } = put else {
+                panic!()
+            };
+            *data = plain();
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn decode_reads_filters_through_the_store() {
+    let mut store = Store::from_file(open(simple()));
+    let mut work = Work::new(1 << 20);
+    let encoded = crate::testing::zlib(b"1 0 0 rg");
+    let dict = Dict::from_pairs(vec![(Name::new("Filter"), Object::Ref(id(5)))]).unwrap();
+    store
+        .put(id(5), Put::Object(Object::Name(Name::new("FlateDecode"))))
+        .unwrap();
+    let added = store
+        .add(Put::Stream {
+            dict,
+            data: StreamData::Encoded(Bytes::from(encoded.clone()).slice(0..encoded.len())),
+        })
+        .unwrap();
+    let parsed = store.get(added).unwrap().unwrap();
+    let Body::Stream(stream) = &parsed.body else {
+        panic!()
+    };
+    let mut out = Vec::new();
+    store
+        .decode(stream, 1 << 20, &mut work, |block| {
+            out.extend_from_slice(block)
+        })
+        .unwrap();
+    assert_eq!(out, b"1 0 0 rg");
+}
+
+#[test]
+fn trailer_keys() {
+    let mut store = Store::from_file(open(simple()));
+    for key in WRITER_KEYS {
+        assert_eq!(
+            kind(store.set_trailer(Name::new(key), Some(Object::Int(1)))),
+            ErrorKind::Unsupported,
+            "{}",
+            String::from_utf8_lossy(key)
+        );
+    }
+    assert_eq!(
+        kind(store.set_trailer(Name::new("Root"), None)),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(store.set_trailer(Name::new("Root"), Some(Object::Ref(id(9))))),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        kind(store.set_trailer(Name::new("Root"), Some(Object::Int(1)))),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        kind(store.set_trailer(Name::new("Info"), Some(Object::Int(1)))),
+        ErrorKind::Malformed
+    );
+    store
+        .set_trailer(Name::new("Root"), Some(Object::Ref(id(5))))
+        .unwrap();
+    assert_eq!(store.root(), Some(id(5)));
+    store
+        .set_trailer(Name::new("Info"), Some(Object::Ref(id(5))))
+        .unwrap();
+    store
+        .set_trailer(Name::new("Custom"), Some(Object::Int(7)))
+        .unwrap();
+    store.set_trailer(Name::new("Info"), None).unwrap();
+    let keys = store
+        .trailer()
+        .iter()
+        .map(|(key, _)| key.as_bytes().to_vec())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [b"Size".to_vec(), b"Root".to_vec(), b"Custom".to_vec()]
+    );
+    let new = Store::new(Version { major: 1, minor: 7 }, &Limits::default());
+    assert_eq!(new.root(), None);
+}
+
+#[test]
+fn next_number_comes_from_the_sections() {
+    // Таблица 0 51 при /Size 1000000.
+    let mut builder = Builder::new("1.7");
+    let mut rows = builder.base(RED);
+    for number in 5..51 {
+        let at = builder.obj(number, 0, b"null");
+        rows.push((number, Row::At(at, 0)));
+    }
+    let xref = builder.table(&rows, "/Size 1000000 /Root 1 0 R");
+    builder.startxref(xref);
+    let mut store = Store::from_file(open(builder.0));
+    assert_eq!(store.add(Put::Object(Object::Null)).unwrap(), id(51));
+    assert_eq!(store.add(Put::Object(Object::Null)).unwrap(), id(52));
+    // Номер 2³² − 2 в таблице: следующий не уместился бы.
+    let mut builder = Builder::new("1.7");
+    let mut rows = builder.base(RED);
+    let at = builder.obj(u32::MAX - 1, 0, b"null");
+    rows.push((u32::MAX - 1, Row::At(at, 0)));
+    let xref = builder.table(&rows, &format!("/Size {} /Root 1 0 R", u32::MAX));
+    builder.startxref(xref);
+    let mut store = Store::from_file(open(builder.0));
+    assert_eq!(kind(store.add(Put::Object(Object::Null))), ErrorKind::Limit);
+    assert_eq!(store.changed().count(), 0);
+    // Без исходника — с 1.
+    let mut new = Store::new(Version { major: 1, minor: 7 }, &Limits::default());
+    assert_eq!(new.add(Put::Object(Object::Null)).unwrap(), id(1));
+    assert_eq!(new.offset_of(id(1)), None);
+}
+
+#[test]
+fn journal_rolls_back_and_reports_touched() {
+    let mut store = Store::from_file(open(simple()));
+    store.put(id(5), Put::Object(Object::Int(50))).unwrap();
+    let before_next = store.next;
+    let txn = store.begin().unwrap();
+    assert_eq!(kind(store.begin()), ErrorKind::Unsupported);
+    store.put(id(5), Put::Object(Object::Int(51))).unwrap();
+    store.put(id(5), Put::Object(Object::Int(52))).unwrap();
+    store.free(id(3)).unwrap();
+    let added = store.add(Put::Object(Object::Int(9))).unwrap();
+    store
+        .set_trailer(Name::new("Custom"), Some(Object::Int(1)))
+        .unwrap();
+    store.require_version(Version { major: 2, minor: 0 });
+    {
+        let touched = store.touched(&txn);
+        assert!(touched.trailer());
+        assert_eq!(touched.numbers().collect::<Vec<_>>(), [3, 5, added.num]);
+        assert_eq!(
+            touched.before(5).unwrap().map(|parsed| parsed.body.clone()),
+            Some(Body::Object(Object::Int(50)))
+        );
+        assert!(matches!(
+            touched.before(3).unwrap().map(|parsed| parsed.body.clone()),
+            Some(Body::Object(Object::Dict(_)))
+        ));
+        assert_eq!(touched.before(added.num).unwrap(), None);
+    }
+    store.rollback(txn);
+    assert_eq!(object(&store, 5), Some(Object::Int(50)));
+    assert!(object(&store, 3).is_some());
+    assert_eq!(store.get(added).unwrap(), None);
+    assert_eq!(store.changed().collect::<Vec<_>>(), [id(5)]);
+    assert_eq!(store.trailer().get(b"Custom"), None);
+    assert_eq!(store.next, before_next);
+    assert_eq!(store.required(), None);
+    // Номер после отката выдаётся снова: одинаковые вызовы — одинаковые номера.
+    assert_eq!(store.add(Put::Object(Object::Null)).unwrap(), added);
+    // Commit сбрасывает журнал.
+    let txn = store.begin().unwrap();
+    store.free(id(3)).unwrap();
+    store.commit(txn);
+    assert_eq!(store.get(id(3)).unwrap(), None);
+    let txn = store.begin().unwrap();
+    assert_eq!(store.touched(&txn).numbers().count(), 0);
+    assert!(!store.touched(&txn).trailer());
+    store.rollback(txn);
+    assert_eq!(store.get(id(3)).unwrap(), None);
+}
+
+#[test]
+fn value_limits() {
+    let mut store = Store::from_file(open(simple()));
+    let mut deep = Object::Int(1);
+    for _ in 0..64 {
+        deep = Object::Array(vec![deep]);
+    }
+    store.put(id(5), Put::Object(deep.clone())).unwrap();
+    let deeper = Object::Array(vec![deep]);
+    assert_eq!(
+        kind(store.put(id(5), Put::Object(deeper))),
+        ErrorKind::Limit
+    );
+    let limits = Limits {
+        items: 10,
+        value_items: 26,
+        ..Limits::default()
+    };
+    let mut store = Store::from_file(open_with(simple(), &limits));
+    let row = |count: usize| Object::Array(vec![Object::Int(0); count]);
+    store.put(id(5), Put::Object(row(10))).unwrap();
+    assert_eq!(
+        kind(store.put(id(5), Put::Object(row(11)))),
+        ErrorKind::Limit
+    );
+    store
+        .put(
+            id(5),
+            Put::Object(Object::Array(vec![row(10), row(10), row(3)])),
+        )
+        .unwrap();
+    assert_eq!(
+        kind(store.put(
+            id(5),
+            Put::Object(Object::Array(vec![row(10), row(10), row(4)]))
+        )),
+        ErrorKind::Limit
+    );
+    let big = Dict::from_pairs(
+        (0..11)
+            .map(|index| (Name::new(format!("K{index}")), Object::Null))
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(
+        kind(store.put(
+            id(4),
+            Put::Stream {
+                dict: big,
+                data: StreamData::Plain(Bytes::from(Vec::new()))
+            }
+        )),
+        ErrorKind::Limit
+    );
+    // Имя с байтом 0 — ошибка вызова.
+    assert_eq!(
+        kind(store.put(id(5), Put::Object(Object::Name(Name::new(&b"a\0"[..]))))),
+        ErrorKind::Malformed
+    );
+    let zero_key = Dict::from_pairs(vec![(Name::new(&b"\0"[..]), Object::Null)]).unwrap();
+    assert_eq!(
+        kind(store.put(id(5), Put::Object(Object::Dict(zero_key)))),
+        ErrorKind::Malformed
+    );
+    // Живых не больше `entries`.
+    let limits = Limits {
+        entries: 7,
+        ..Limits::default()
+    };
+    let mut store = Store::from_file(open_with(simple(), &limits));
+    store.add(Put::Object(Object::Null)).unwrap();
+    store.add(Put::Object(Object::Null)).unwrap();
+    assert_eq!(kind(store.add(Put::Object(Object::Null))), ErrorKind::Limit);
+    store.free(id(5)).unwrap();
+    store.add(Put::Object(Object::Null)).unwrap();
+}
+
+#[test]
+fn edit_memory_budget() {
+    let bytes = simple();
+    let limits = Limits {
+        file_bytes: bytes.len() + 600,
+        ..Limits::default()
+    };
+    let mut store = Store::from_file(open_with(bytes.clone(), &limits));
+    // Срез исходника памяти не занимает: правка словаря потока проходит.
+    for round in 0..50 {
+        store
+            .edit(id(4), |put| {
+                let Put::Stream { dict, .. } = put else {
+                    panic!()
+                };
+                dict.insert(Name::new("Round"), Object::Int(round));
+                Ok(())
+            })
+            .unwrap();
+    }
+    // Распакованные данные — в счёт.
+    let plain = |length: usize| Put::Stream {
+        dict: Dict::default(),
+        data: StreamData::Plain(Bytes::from(vec![b' '; length])),
+    };
+    assert_eq!(kind(store.add(plain(bytes.len() + 600))), ErrorKind::Limit);
+    let added = store.add(plain(bytes.len())).unwrap();
+    // Замена той же правки считает вес один раз.
+    store.put(added, plain(bytes.len())).unwrap();
+    store.free(added).unwrap();
+    store.add(plain(bytes.len())).unwrap();
+}
+
+#[test]
+fn editing_works_without_a_value_cache() {
+    let limits = Limits {
+        cache_items: 0,
+        ..Limits::default()
+    };
+    let mut store = Store::from_file(open_with(simple(), &limits));
+    store
+        .edit(id(5), |put| {
+            *put = Put::Object(Object::Int(3));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(object(&store, 5), Some(Object::Int(3)));
+    assert_eq!(store.file().unwrap().cached_items(), 0);
+}
+
+#[test]
+fn file_value_bytes_and_length_holders() {
+    let data = b"0 0 m 1 1 l S";
+    let length = data.len().to_string();
+    let stream = |extra: &str| {
+        let mut body = format!("<< /Length 6 0 R {extra} >>\nstream\n").into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\nendstream");
+        body
+    };
+    let bytes = flat(
+        "1.7",
+        &[
+            (1, 0, CATALOG),
+            (2, 0, PAGES),
+            (3, 0, &page("[4 0 R 5 0 R]", "")),
+            (4, 0, &stream("")),
+            (5, 0, &stream("/X 1")),
+            (6, 0, length.as_bytes()),
+            (7, 0, b"  % comment\n  << /A [1 2] >>  \n "),
+        ],
+    );
+    let file = open(bytes);
+    assert_eq!(file.length_holders(id(6)), [id(4), id(5)]);
+    assert_eq!(file.length_holders(id(7)), []);
+    assert_eq!(file.length_ref(id(4)), Some(id(6)));
+    assert_eq!(file.length_ref(id(6)), None);
+    assert_eq!(file.length_ref(ObjId::new(4, 1)), None);
+    let raw_value = |number| file.raw_value(id(number)).unwrap().unwrap().into_owned();
+    assert_eq!(raw_value(7), b"% comment\n  << /A [1 2] >>");
+    assert_eq!(raw_value(6), length.as_bytes());
+    assert_eq!(raw_value(5), b"<< /Length 6 0 R /X 1 >>");
+    assert_eq!(file.raw_value(id(9)).unwrap(), None);
+    // Член /ObjStm — его байты, как raw.
+    let file = open(packed());
+    assert_eq!(file.raw_value(id(5)).unwrap(), file.raw(id(5)).unwrap());
+    assert_eq!(
+        file.raw_value(id(5)).unwrap().unwrap().as_ref(),
+        b"<< /A 1 >>"
+    );
+}
+
+/// `next_id` — номер следующего `add`, `live` — живые объекты (бриф S1-33, Р3, Р5):
+/// оба идут за `add` и `free`, откат транзакции возвращает их.
+#[test]
+fn next_id_and_live_follow_add_free_and_rollback() {
+    let mut store = Store::from_file(open(simple()));
+    assert_eq!(store.live(), 5);
+    let next = store.next_id();
+    assert_eq!(next, id(6));
+    let added = store.add(Put::Object(Object::Int(1))).unwrap();
+    assert_eq!(added, next);
+    assert_eq!(store.next_id(), id(7));
+    assert_eq!(store.live(), 6);
+    store.free(id(5)).unwrap();
+    assert_eq!(store.live(), 5);
+    let txn = store.begin().unwrap();
+    let in_txn = store.add(Put::Object(Object::Int(2))).unwrap();
+    assert_eq!(in_txn, id(7));
+    assert_eq!((store.next_id(), store.live()), (id(8), 6));
+    store.rollback(txn);
+    assert_eq!((store.next_id(), store.live()), (id(7), 5));
+    let empty = Store::new(Version { major: 1, minor: 7 }, &Limits::default());
+    assert_eq!((empty.next_id(), empty.live()), (id(1), 0));
+}

@@ -1,0 +1,29 @@
+[package]
+name = "pdfe-transform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "In-place document transformations: colour conversion to the CMYK of the print condition (brief S1-52)"
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+pdfe-color = { path = "../pdfe-color" }
+pdfe-conform = { path = "../pdfe-conform" }
+pdfe-content = { path = "../pdfe-content" }
+pdfe-cos = { path = "../pdfe-cos" }
+pdfe-flatten = { path = "../pdfe-flatten" }
+pdfe-icc = { path = "../pdfe-icc" }
+pdfe-image = { path = "../pdfe-image" }
+pdfe-inks = { path = "../pdfe-inks" }
+pdfe-info = { path = "../pdfe-info" }
+pdfe-model = { path = "../pdfe-model" }
+pdfe-pdfa = { path = "../pdfe-pdfa" }
+pdfe-pdfx = { path = "../pdfe-pdfx" }
+pdfe-xmp = { path = "../pdfe-xmp" }
+
+[dev-dependencies]
+pdfe-output-intent = { path = "../pdfe-output-intent" }
+pdfe-render = { path = "../pdfe-render" }
+pdfe-cos = { path = "../pdfe-cos", features = ["testing"] }

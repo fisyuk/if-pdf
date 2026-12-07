@@ -1,0 +1,224 @@
+//! `Fonts::outline` (бриф S1-55, Р3): контур — загрузка FreeType того же gid при
+//! ppem = upem без хинтинга; матрица — путь рендера; подстановка с подгонкой; пустой глиф.
+mod common;
+
+use std::sync::Arc;
+
+use common::{Embed, FontSpec, first_font, fixture, open, pdf};
+use pdfe_font::{Fonts, Library, Limits, OutlineSegment, OutlineSource};
+use pdfe_freetype::{Face, LoadFlags, Segment};
+
+const WIN: &str = "/Encoding /WinAnsiEncoding";
+
+/// Точки FreeType (26.6 → единицы) у грани `bytes` для `gid` при ppem = upem без хинтинга:
+/// концы сегментов по порядку.
+fn freetype_points(bytes: Vec<u8>, gid: u32) -> Vec<[f64; 2]> {
+    let library = pdfe_freetype::Library::new(&pdfe_freetype::Limits::default()).unwrap();
+    let mut face = Face::new(&library, Arc::from(bytes)).unwrap();
+    let upem = i64::from(face.units_per_em());
+    face.set_size(upem * 64, upem * 64, 72, 72).unwrap();
+    face.load(
+        gid,
+        LoadFlags::NO_HINTING | LoadFlags::NO_AUTOHINT | LoadFlags::NO_BITMAP,
+    )
+    .unwrap();
+    let at = |p: [i64; 2]| [p[0] as f64 / 64.0, p[1] as f64 / 64.0];
+    face.outline()
+        .unwrap()
+        .iter()
+        .map(|s| match *s {
+            Segment::Move(p)
+            | Segment::Line(p)
+            | Segment::Conic(_, p)
+            | Segment::Cubic(_, _, p) => at(p),
+        })
+        .collect()
+}
+
+/// Концы сегментов контура (без `Close`).
+fn ends(segments: &[OutlineSegment]) -> Vec<[f64; 2]> {
+    segments
+        .iter()
+        .filter_map(|s| match *s {
+            OutlineSegment::Move(p) | OutlineSegment::Line(p) | OutlineSegment::Cubic(_, _, p) => {
+                Some(p)
+            }
+            OutlineSegment::Close => None,
+        })
+        .collect()
+}
+
+/// Контур, gid и матрица кода `code` первого шрифта страницы `spec`.
+fn outline_of(spec: &FontSpec, show: &str, code: u32) -> (pdfe_font::Outline, u32) {
+    let bytes = pdf(
+        spec,
+        &format!("BT /F1 12 Tf 10 15 Td {show} Tj ET"),
+        200,
+        100,
+    );
+    let doc = open(&bytes);
+    let font = first_font(&doc);
+    let lib = Library::new(&Limits::default().freetype).unwrap();
+    let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
+    let pick = fonts.pick_glyph(&font, code).unwrap();
+    let outline = fonts.outline(&font, code).unwrap().unwrap();
+    assert_eq!(outline.key.gid, pick.gid, "глиф — по правилу pick");
+    (outline, pick.gid)
+}
+
+fn same_points(ours: &[[f64; 2]], theirs: &[[f64; 2]]) {
+    assert_eq!(ours.len(), theirs.len());
+    for (a, b) in ours.iter().zip(theirs) {
+        assert!(
+            (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9,
+            "{a:?} {b:?}"
+        );
+    }
+}
+
+fn truetype() -> FontSpec {
+    FontSpec::simple(
+        &format!("/Subtype /TrueType /BaseFont /PdfeTestSans {WIN}"),
+        32,
+        Some(Embed::new("FontFile2", "", fixture("pdfetest-sans.ttf"))),
+    )
+}
+
+fn type1(file: &str) -> FontSpec {
+    FontSpec::simple(
+        "/Subtype /Type1 /BaseFont /PdfeTestT1",
+        32,
+        Some(Embed::new("FontFile", "", fixture(file))),
+    )
+}
+
+#[test]
+fn truetype_outline_is_unhinted_load_at_upem() {
+    let (o, gid) = outline_of(&truetype(), "(A)", 0x41);
+    same_points(
+        &ends(&o.segments),
+        &freetype_points(fixture("pdfetest-sans.ttf"), gid),
+    );
+    assert_eq!(o.matrix, [1.0 / 2048.0, 0.0, 0.0, 1.0 / 2048.0, 0.0, 0.0]);
+    assert!(matches!(o.key.source, OutlineSource::Program(_)));
+}
+
+#[test]
+fn type1_outline_is_unhinted_load_at_upem() {
+    // Встроенная кодировка t1.pfb: 65 → B.
+    let (o, gid) = outline_of(&type1("t1.pfb"), "(A)", 0x41);
+    same_points(&ends(&o.segments), &freetype_points(fixture("t1.pfb"), gid));
+    assert_eq!(o.matrix, [0.001, 0.0, 0.0, 0.001, 0.0, 0.0]);
+}
+
+#[test]
+fn cff_2048_outline_and_matrix() {
+    let spec = FontSpec::simple(
+        "/Subtype /Type1 /BaseFont /PdfeTestCFF",
+        32,
+        Some(Embed::new(
+            "FontFile3",
+            "/Subtype /Type1C",
+            fixture("type1c-2048.cff"),
+        )),
+    );
+    let (o, gid) = outline_of(&spec, "(A)", 0x41);
+    same_points(
+        &ends(&o.segments),
+        &freetype_points(fixture("type1c-2048.cff"), gid),
+    );
+    assert_eq!(o.matrix, [1.0 / 2048.0, 0.0, 0.0, 1.0 / 2048.0, 0.0, 0.0]);
+}
+
+#[test]
+fn cid_fdarray_outline_and_matrix() {
+    let spec = FontSpec::type0(
+        "PdfeTestCid",
+        "/Subtype /CIDFontType0 /BaseFont /PdfeTestCid \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>",
+        Some(Embed::new(
+            "FontFile3",
+            "/Subtype /CIDFontType0C",
+            fixture("cid-fdarray.cff"),
+        )),
+    );
+    let (o, gid) = outline_of(&spec, "<002b>", 0x2b);
+    same_points(
+        &ends(&o.segments),
+        &freetype_points(fixture("cid-fdarray.cff"), gid),
+    );
+    assert_eq!(o.matrix, [0.001, 0.0, 0.0, 0.001, 0.0, 0.0]);
+}
+
+/// Откат 21: косая FontMatrix `t1-matrix.pfb` ([0,0005 0 0,0001 0,0005]) против 0,001 у
+/// `t1.pfb`; charstrings `t1-matrix` — те же контуры вдвое крупнее (em 2000,
+/// `docs/tasks/S1-18/method/fixtures.py`): в пространстве текста (x, y) → (x + 0,2y, y).
+#[test]
+fn skewed_font_matrix_applies_once() {
+    let text = |file: &str| {
+        let (o, _) = outline_of(&type1(file), "(A)", 0x41);
+        let m = o.matrix;
+        ends(&o.segments)
+            .into_iter()
+            .map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]])
+            .collect::<Vec<_>>()
+    };
+    let (plain, skew) = (text("t1.pfb"), text("t1-matrix.pfb"));
+    assert_eq!(plain.len(), skew.len());
+    for (p, s) in plain.iter().zip(&skew) {
+        let want = [p[0] + 0.2 * p[1], p[1]];
+        // Округление charstrings до целых единиц: ≤ ½ единицы у каждого шрифта —
+        // не больше 1,5·10⁻³ em; двойная косая сдвинула бы x на 0,2y (~0,04 em).
+        assert!(
+            (want[0] - s[0]).abs() < 1.5e-3 && (want[1] - s[1]).abs() < 1.5e-3,
+            "{want:?} {s:?}"
+        );
+    }
+}
+
+/// Подстановка невстроенного с подгонкой ширины: источник — файл и `fit`, матрица —
+/// `Program::matrix` / upem.
+#[test]
+fn substitute_with_fit() {
+    // Узкие /Widths: подгонка k < 1 (S1-41).
+    let widths = (32..=126).map(|_| "300").collect::<Vec<_>>().join(" ");
+    let spec = FontSpec::simple(
+        &format!(
+            "/Subtype /TrueType /BaseFont /PdfeUnknownSans {WIN} /FirstChar 32 /LastChar 126 /Widths [{widths}]"
+        ),
+        32,
+        None,
+    );
+    let bytes = pdf(&spec, "BT /F1 12 Tf 10 15 Td (a) Tj ET", 200, 100);
+    let doc = open(&bytes);
+    let font = first_font(&doc);
+    let lib = Library::new(&Limits::default().freetype).unwrap();
+    let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
+    let program = fonts.program(&font).unwrap();
+    let k = program.fit.expect("подгонка");
+    let o = fonts.outline(&font, 0x61).unwrap().unwrap();
+    assert_eq!(
+        o.key.source,
+        OutlineSource::Substitute {
+            file: program.substitute.unwrap(),
+            fit: Some(k.to_bits())
+        }
+    );
+    assert!((o.matrix[0] - k / 2048.0).abs() < 1e-12 && o.matrix[0] == o.matrix[3]);
+}
+
+/// Пробел — пустой глиф, `None`; код вне шрифта — по правилу `pick`.
+#[test]
+fn empty_and_missing_glyphs() {
+    let bytes = pdf(&truetype(), "BT /F1 12 Tf 10 15 Td ( ) Tj ET", 200, 100);
+    let doc = open(&bytes);
+    let font = first_font(&doc);
+    let lib = Library::new(&Limits::default().freetype).unwrap();
+    let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
+    assert!(fonts.outline(&font, 0x20).unwrap().is_none());
+    // Код вне шрифта: глиф — тот, что выбрал pick (или ничего, если не рисуется).
+    let pick = fonts.pick_glyph(&font, 0x01).unwrap();
+    if let Some(o) = fonts.outline(&font, 0x01).unwrap() {
+        assert!(pick.draw && o.key.gid == pick.gid);
+    }
+}

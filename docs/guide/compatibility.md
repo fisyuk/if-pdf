@@ -1,0 +1,205 @@
+# Ghostscript compatibility
+
+The command line of ifPDF Engine is compatible with the Ghostscript command line for PDF
+work, within what the engine does. It is not a Ghostscript clone: what the engine does
+not do, such as PostScript input or an unsupported device, is refused with a message and
+exit code 1.
+
+Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated
+with Artifex.
+
+## How to read this page
+
+Every switch and every device has a class: supported, no action, ignored with a warning,
+refused, not ready or by file. The [command line](cli.md) page explains the classes.
+The [full help](cli-help.txt) gives the class of each switch, for raster devices and for
+`pdfwrite`, the list of devices and a short list of differences. Devices marked `*` in
+its `available:` line draw in the device colour space, and also make a print proof with
+`-difPDFProof`.
+
+This page does not repeat those lists. It says which behaviour is checked against
+Ghostscript, and where and why the engine does something else. The Ghostscript version
+is 10.08.0 throughout; what the page says about Ghostscript is what it writes or prints
+when it is run on test files.
+
+## Matches
+
+The test suite checks the engine against output that Ghostscript 10.08.0 wrote for the
+same synthetic files, recorded in the repository:
+
+- the `tiffsep` plates of paths: filling, clipping, strokes and dash patterns;
+- the `tiffsep` plates of colour spaces, shadings, text, transparency, colour inside
+  transparency groups and tiling patterns;
+- the composite image that `tiffsep` builds from its plates;
+- decoding of CCITT and JBIG2 image data;
+- the transparency compositing model;
+- the names `tiffsep` gives to plate files, except spot ink names that differ from each
+  other only in case;
+- reading damaged files: which repair is made and what is read;
+- which annotations `pdfwrite` keeps.
+
+A case in these tests where the engine follows the standard instead is marked as such.
+
+## Differs by the standard
+
+Where Ghostscript and the standard disagree, the engine follows the standard: ISO 32000-2
+for PDF and ICC.1 v4 (ISO 15076-1) for colour profiles. Where the engine meets such a
+case in a file, it can report the warning `pdf.by_standard`, which names the clause and
+what Ghostscript does.
+
+- DeviceGray on CMYK plates: Ghostscript passes the gray level through a tone curve
+  before it becomes K; the engine writes K = 1 − gray and leaves C, M and Y empty,
+  whatever the rendering intent (ISO 32000-2, 10.4.2.3).
+- Bytes before the `%PDF-` header: Ghostscript counts cross-reference offsets from the
+  first byte of the file and rebuilds the table when they count from the header; the
+  engine counts them from the `%` of the header (ISO 32000-2, 7.5.2), also with
+  `-dPDFSTOPONERROR`.
+- Indexed colour: Ghostscript drops the fractional part of an index that is not a whole
+  number, for example one that an image sample gives through `/Decode`; the engine
+  rounds it to the nearest whole number (ISO 32000-2, 8.6.6.3).
+- A page within 0.032 pt of a paper size, from Ghostscript's own table or set by
+  `-sPAPERSIZE`, `-dDEVICEWIDTHPOINTS`, `-dDEVICEHEIGHTPOINTS`, `-dDEVICEWIDTH` or
+  `-dDEVICEHEIGHT` without `-dFIXEDMEDIA`, `-g` or `-dPDFFitPage`: Ghostscript resizes
+  the page to that size and moves the content to its centre; the engine keeps the page
+  box as the medium (ISO 32000-2, table 31, `MediaBox`) and warns.
+- `-dPDFX`, a page without a TrimBox and an ArtBox: the engine sets the TrimBox, and
+  under `=3` and `=4` the BleedBox, to the visible area, the CropBox within the MediaBox
+  (ISO 32000-2, 14.11.2); Ghostscript sets them to the MediaBox, and where the CropBox is
+  smaller it writes the whole file without boxes or claim. Under `=1` the engine writes
+  only the TrimBox, the box PDF/X recommends (ISO 15930-1, 6.14), and keeps the boxes of
+  the input; Ghostscript writes an ArtBox and removes the TrimBox and BleedBox of the
+  input.
+- `-dPDFX=4`: the engine writes the PDF/X-4 claim only when the written file passes its
+  PDF/X-4 check. It invents no `/Trapped` (ISO 15930-7, 6.9), and device colour other
+  than that of the output intent is a violation (ISO 15930-7, 6.4.3.2): such a file gets
+  no claim and a `pdfx.no_claim` warning. Ghostscript writes the claim there too.
+- Annotations under `-dPDFX`: only an annotation not entirely outside the BleedBox
+  breaks PDF/X (ISO 15930-7, 6.17), and `-dPDFACompatibilityPolicy=1` removes those.
+  Ghostscript treats every annotation but TrapNet and PrinterMark as not allowed,
+  wherever it lies: with policy 0 it writes the file without boxes or claim, with policy
+  1 it removes them all.
+- A transparency group drawn inside a soft mask: the engine converts the group's result
+  with the rendering intent in force at its `Do`, as everywhere (ISO 32000-2, 11.6.6).
+  Ghostscript converts it the same way under Perceptual and RelativeColorimetric: the
+  intent at `Do` has no effect there.
+- Ink names: a Separation or DeviceN colorant named `N`, `No`, `Non` or with an empty
+  name is an ink with its own plate, and only `All` and `None` are special (ISO 32000-2,
+  8.6.6.4). Ghostscript writes no plate for such a Separation and paints it through its
+  alternate colour space; in DeviceN it does not paint the component `N`.
+- NChannel: the components named in `/Process` `/Components` are the process colorants
+  of a CMYK process space, by place (ISO 32000-2, 8.6.6.5); Ghostscript makes spot
+  plates of them.
+- An ICCBased colour space whose profile cannot be used, for example a damaged profile
+  stream or a profile of version 5: the engine paints through its `/Alternate`, a
+  Separation alternate with its own plate (ISO 32000-2, 8.6.5.5). Ghostscript, measured
+  on a one-component space, paints it as DeviceGray and writes no plate for a Separation
+  alternate.
+- A page group whose `/CS` differs from the output colour space: the engine composes the
+  page in that space, with or without transparency (ISO 32000-2, 11.4.7); Ghostscript
+  uses the page group's `/CS` only on a page with transparency.
+- Device colour in a transparency group with an ICCBased `/CS`: DeviceGray, DeviceRGB
+  or DeviceCMYK with as many components as the group's space is read in that space
+  (ISO 32000-2, 11.7.2); Ghostscript converts it from its default profile into the
+  group's space.
+- `/UseBlackPtComp` in a graphics state: the engine follows it (ISO 32000-2, 8.6.5.9);
+  Ghostscript ignores it, so `/OFF` at RelativeColorimetric is drawn with black point
+  compensation.
+
+## Differs by decision
+
+- Limits of Ghostscript's own making are not repeated. Where the standard allows what
+  Ghostscript refuses only because of an internal limit, the engine reads by the
+  standard and may warn with `pdf.gs_limit`; its own limits stay and can be raised
+  through the Rust API. For example, Ghostscript treats a file whose `%PDF-` header
+  starts after byte 1018 as PostScript; the engine looks for the header in the first
+  1024 bytes.
+- 1-bit devices (`tiffsep1`, `pbmraw`, `pngmono`, `pngmonod`) and `txtwrite` are not
+  available: they are refused with `device.unsupported`.
+- RGB and gray devices (`png16m`, `jpeg`, `pnggray` and the others marked `*` in the
+  help) without `-difPDFProof` follow the standard where Ghostscript departs from it:
+  - anti-aliasing averages k × k samples of everything, images, shadings and clip edges
+    too; Ghostscript has its own formula and smooths only fills, strokes and text;
+  - shadings are interpolated in full precision; Ghostscript rounds the vertex colours to
+    8 bits first, a few levels inside a shading;
+  - with a profile switch, the device space of the device family stays as it is
+    (DeviceRGB on RGB devices); Ghostscript converts it through the given profiles;
+  - NChannel with `/Process` DeviceCMYK is drawn by components (ISO 32000-2 8.6.6.5);
+    Ghostscript draws the alternate space for the whole colour;
+  - overprint inside a CMYK group is not applied on `pnggray` (8.6.7, 11.7.4.1);
+    Ghostscript applies it there, not on `png16m`;
+  - default profiles are the engine's own: `0 0 0 1 k` is 26, 25, 24 on `png16m` with
+    them, Ghostscript gives 35, 31, 32 with its own;
+  - `-dOverprint=/simulate` is refused (use `-difPDFProof`), and `-dUsePDFX3Profile` is
+    refused when the file has an output intent (Ghostscript proofs with it; use
+    `-difPDFProof -dUsePDFX3Profile`);
+  - PNG RGB with the built-in sRGB has an `sRGB` chunk with the `gAMA` chunk the PNG
+    specification recommends (11.3.2.5); Ghostscript writes `sRGB` alone.
+- TIFF resolution tags with a fractional `-r`: the engine writes the resolution as a
+  reduced fraction (100.7 dpi is 1007/10), Ghostscript writes its whole part (100/1);
+  TIFF 6.0 defines the tag as the number of pixels per resolution unit. The same holds
+  for the resolution divided by `-dDownScaleFactor`.
+- `-dDownScaleFactor` above 8, a resolution below the factor and a page side shorter
+  than the factor in pixels stop the run before anything is written; Ghostscript writes
+  a garbage page, a TIFF resolution of 0 or a broken file there, with exit code 0.
+- `-dDownScaleFactor` above 1 on `jpegcmyk` is refused with `switch.unsupported`:
+  Ghostscript reduces the page there otherwise than on `tiffscaled32`, and that way is
+  not measured yet.
+- `-sNupControl` other than an empty value and `1x1` is refused: Ghostscript keeps only
+  the last page of each sheet.
+- Colour keys by object kind (`-sVectorICCProfile`, `-dTextIntent`, `-dImageBlackPt`,
+  `-dVectorKPreserve` and the like): a fill or a stencil mask stays a vector or an image
+  object wherever it stands on the page; Ghostscript treats one that follows text as
+  text. On a page with transparency the engine applies a kind profile to the objects of
+  that kind; Ghostscript converts the whole composited page once more.
+- `-dFILTERIMAGE` on `tiffsep` keeps text; Ghostscript drops it on that device, though
+  not on `tiff32nc`.
+- `-sProofProfile`: with overprint mode 1 a component the object does not paint keeps
+  what lies under it on every device, as Ghostscript does on `tiffsep`; on `tiff32nc`
+  Ghostscript mixes the converted colour into it bit by bit. A colour whose profile is
+  the proof profile itself is converted as without the key from the first object on;
+  Ghostscript still sends some objects through the proof. DeviceGray keeps its K value;
+  Ghostscript changes it with profiles of its own. A page with transparency stops with
+  `render.not_ready`; `-dNOTRANSPARENCY` lets it run. A proof profile must be a display,
+  output or input profile, otherwise the run stops with `profile.class`.
+- `-sDeviceLinkProfile` sends the finished process plates through the link, pixel by
+  pixel; spot plates and pixels without process ink do not change. A DeviceCMYK colour
+  whose profile is the output profile therefore reaches the link as it is; Ghostscript
+  converts it through the profile connection space first, so its values differ. With
+  overprint mode 1 the overprinted inks stay on `tiffsep`, where Ghostscript leaves none;
+  on a page with transparency the link acts on `tiffsep` too, where Ghostscript ignores
+  it. A profile that is not a CMYK to CMYK device link stops the run with
+  `profile.class` or `profile.space`.
+- `-dBlackText` and `-dBlackVector` on a raster device look at the whole document, also
+  with `-dFirstPage` and `-dLastPage`: a page outside the selection that the step cannot
+  change stops the run. Together with a colour key by kind, `-sProofProfile`,
+  `-sDeviceLinkProfile`, `-dKPreserve=1` or `2` or `-sICCProfilesDir` the run is refused with
+  `switch.unsupported`, since Ghostscript is not measured for these together.
+- A colour key with a value outside its list (`-dRenderIntent=4`, `-dVectorBlackPt=2`)
+  stops the run with `switch.value`; Ghostscript runs on with exit code 0.
+- The engine does not stand in for the `gs` program: it has its own name, the file name
+  of the binary changes nothing, and `--version` prints the engine version.
+- Damaged input is repaired on the command line the way Ghostscript reads it, with one
+  warning for each kind of repair; the [full help](cli-help.txt) lists the cases that are
+  read by the standard instead. The three repairs where several candidates exist
+  (several bodies for one object number, several trailers, several catalogs) are made
+  only with `--repair`; without it the run stops with an error. The `info` subcommand
+  repairs the same way.
+- `-dPDFACompatibilityPolicy=2` with `-dPDFX` or `-dPDFA`: a file that cannot conform
+  stops the run with exit code 1 and no file; Ghostscript writes the file with the claim
+  and exit code 0.
+- `-dPDFX` takes 0 to 4; with `=5` Ghostscript writes a PDF/X claim with no value.
+- A version below 1.4 flattens transparency to a CMYK output profile: an output intent
+  of a definition file, or `-sColorConversionStrategy=CMYK`; without one the run stops
+  with `version.lower`. Ghostscript writes such a page as one RGB image.
+- `-dCompatibilityLevel=2` on a file with transfer functions stops with `version.lower`;
+  Ghostscript applies them and writes the colour under them as DeviceRGB.
+
+## CPU requirements
+
+On x86_64 the JPEG 2000 decoder is built with FMA3 and AVX instructions, and with the
+MSVC compiler also with AVX2, so that its arithmetic follows arm64. With clang, GCC and
+MSVC it computes the same samples as on arm64 on the test files. The engine checks the
+processor before it decodes JPEG 2000 data: on a processor without these instructions,
+every raster device (all but `nullpage` and `pdfwrite`) stops on a page with a JPEG 2000
+image with `render.not_ready`; with `-difPDFDraft` the page is skipped. On arm64 there
+is no such check.

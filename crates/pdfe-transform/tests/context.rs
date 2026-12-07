@@ -1,0 +1,277 @@
+//! S1-52 П1а: остальные случаи контекста (Т9) и наложения (Т5) брифа, «Проверки».
+use std::sync::Arc;
+
+use pdfe_content::edit::{OpTarget, operators};
+use pdfe_model::{Bytes, Document, Limits as OpenLimits, ObjId, Object, SaveOptions};
+use pdfe_transform::{ColorTarget, Limits, Overprint, Plan, Sources, code, run};
+
+fn profile(rel: &str) -> Arc<[u8]> {
+    let path = format!("{}/../{rel}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path)
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+        .into()
+}
+
+const P: &str = "pdfe-color/profiles/ISOcoated_v2_bas.ICC";
+const WIDE: &str = "pdfe-color/src/group/WideGamutCompat-v4.icc";
+
+fn plan(f: impl FnOnce(&mut ColorTarget)) -> Plan {
+    let sources = Sources::new(
+        profile("pdfe-color/profiles/sGrey-v4.icc"),
+        profile("pdfe-color/profiles/sRGB.icc"),
+        profile(P),
+    );
+    let mut target = ColorTarget::new(profile(P), sources);
+    f(&mut target);
+    let mut plan = Plan::default();
+    plan.colors = Some(target);
+    plan
+}
+
+fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    [
+        format!("<< /Length {} {dict} >>\nstream\n", data.len()).as_bytes(),
+        data,
+        b"\nendstream",
+    ]
+    .concat()
+}
+
+fn icc(rel: &str, n: u8) -> Vec<u8> {
+    let bytes = profile(rel);
+    [
+        format!("<< /Length {} /N {n} >>\nstream\n", bytes.len()).as_bytes(),
+        &bytes[..],
+        b"\nendstream",
+    ]
+    .concat()
+}
+
+/// 1 — каталог, 2 — страницы, по паре «страница, содержимое» на элемент `pages`, затем
+/// `rest` с номера `3 + 2·pages.len()`.
+fn document(catalog: &str, pages: &[(&str, &[u8])], rest: Vec<Vec<u8>>) -> Document {
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", 3 + 2 * i))
+        .collect();
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
+        format!(
+            "<< /Type /Pages /Count {} /Kids [{}] >>",
+            pages.len(),
+            kids.join(" ")
+        )
+        .into_bytes(),
+    ];
+    for (i, (extra, content)) in pages.iter().enumerate() {
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents {} 0 R {extra} >>",
+                4 + 2 * i
+            )
+            .into_bytes(),
+        );
+        objects.push(stream("", content));
+    }
+    objects.extend(rest);
+    let bytes = pdfe_cos::testing::document(&objects);
+    Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
+}
+
+fn saved(doc: &Document) -> Vec<u8> {
+    doc.save(&SaveOptions::default())
+        .expect("save")
+        .bytes
+        .to_vec()
+}
+
+fn show(object: &Object) -> String {
+    match object {
+        Object::Int(i) => i.to_string(),
+        Object::Real(r) => format!("{}", r.value()),
+        Object::Name(n) => format!("/{}", String::from_utf8_lossy(n.as_bytes())),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Операторы потока `num` строками «операнды оператор».
+fn ops(doc: &Document, num: u32) -> Vec<String> {
+    operators(doc, OpTarget::Stream(ObjId { num, r#gen: 0 }))
+        .expect("operators")
+        .iter()
+        .map(|r| {
+            let mut parts: Vec<String> = r.operands.iter().map(show).collect();
+            parts.push(String::from_utf8_lossy(&r.name).into_owned());
+            parts.join(" ")
+        })
+        .collect()
+}
+
+fn refused(name: &str, mut doc: Document, plan: &Plan, code: &str) {
+    let before = saved(&doc);
+    let error = run(&mut doc, plan, &Limits::default()).expect_err(name);
+    assert_eq!(error.code, code, "{name}: {error:?}");
+    assert!(!error.places.is_empty(), "{name}: {error}");
+    assert_eq!(saved(&doc), before, "{name}: документ изменён");
+}
+
+const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 10 10]";
+
+/// Форма без своих ресурсов в двух вызовах с разным `/DefaultRGB` вызывающих —
+/// `transform.context`.
+#[test]
+fn callers_with_different_default_rgb() {
+    let doc = document(
+        "",
+        &[
+            (
+                "/Resources << /XObject << /Fm0 7 0 R >> /ColorSpace << /DefaultRGB [/ICCBased 8 0 R] >> >>",
+                b"/Fm0 Do",
+            ),
+            ("/Resources << /XObject << /Fm0 7 0 R >> >>", b"/Fm0 Do"),
+        ],
+        vec![stream(FORM, b"1 0 0 rg 0 0 5 5 re f"), icc(WIDE, 3)],
+    );
+    refused("default", doc, &plan(|_| {}), code::CONTEXT);
+}
+
+/// Форма, достижимая без вызовов с двух страниц с разным `/DefaultRGB`, — `transform.context`.
+#[test]
+fn uncalled_form_with_different_default_rgb() {
+    let doc = document(
+        "",
+        &[
+            (
+                "/Resources << /XObject << /Fm0 7 0 R >> /ColorSpace << /DefaultRGB [/ICCBased 8 0 R] >> >>",
+                b"",
+            ),
+            ("/Resources << /XObject << /Fm0 7 0 R >> >>", b""),
+        ],
+        vec![stream(FORM, b"1 0 0 rg 0 0 5 5 re f"), icc(WIDE, 3)],
+    );
+    refused("uncalled", doc, &plan(|_| {}), code::CONTEXT);
+}
+
+/// Непечатный вид аннотации — переведён с начальным состоянием.
+#[test]
+fn non_printing_appearance_converted() {
+    let mut doc = document(
+        "",
+        &[("/Annots [5 0 R]", b"")],
+        vec![
+            b"<< /Type /Annot /Subtype /Square /Rect [0 0 5 5] /F 0 /AP << /N 6 0 R >> >>".to_vec(),
+            stream(FORM, b"1 0 0 rg 0 0 5 5 re f"),
+        ],
+    );
+    let report = run(&mut doc, &plan(|_| {}), &Limits::default()).expect("run");
+    assert_eq!(report.uncalled.non_printing, 1, "{report}");
+    let lines = ops(&doc, 6);
+    assert!(lines[0].ends_with(" k"), "{lines:?}");
+}
+
+/// Форма под выключенным `/OC` переводится с `ri` вызывающего: те же числа, что у той же
+/// формы, вызванной видимо при том же `ri`, и другие, чем при Relative.
+#[test]
+fn hidden_form_uses_caller_intent() {
+    let make = |page: &[u8], oc: &str| {
+        document(
+            "/OCProperties << /OCGs [8 0 R] /D << /OFF [8 0 R] >> >>",
+            &[(
+                "/Resources << /XObject << /Fm0 5 0 R >> /Properties << /oc1 8 0 R >> >>",
+                page,
+            )],
+            vec![
+                stream(&format!("{FORM} {oc}"), b"0.2 0.6 0.9 rg 0 0 5 5 re f"),
+                b"<< >>".to_vec(),
+                b"<< >>".to_vec(),
+                b"<< /Type /OCG /Name (off) >>".to_vec(),
+            ],
+        )
+    };
+    let numbers = |page: &[u8], oc: &str| {
+        let mut doc = make(page, oc);
+        run(&mut doc, &plan(|_| {}), &Limits::default()).expect("run");
+        ops(&doc, 5)[0].clone()
+    };
+    let hidden = numbers(b"/Perceptual ri /Fm0 Do", "/OC 8 0 R");
+    let visible = numbers(b"/Perceptual ri /Fm0 Do", "");
+    let relative = numbers(b"/RelativeColorimetric ri /Fm0 Do", "");
+    assert_eq!(hidden, visible);
+    assert_ne!(hidden, relative);
+}
+
+const OPM: &str = "/ExtGState << /GS0 << /OP true /op true /OPM 1 >> >>";
+
+/// Наложение `OP`/`op` + `OPM 1` с нулём после перевода: `Visible` — DeviceN процессных
+/// красок (П1в, п. 4), у ICC = P — `transform.not_ready`, документ прежний; `Gs` — перевод и
+/// `transform.opm_zero`.
+fn overprint(name: &str, make: &dyn Fn() -> Document) {
+    if name == "ICC = P" {
+        refused(name, make(), &plan(|_| {}), code::NOT_READY);
+    } else {
+        let mut doc = make();
+        let report = run(&mut doc, &plan(|_| {}), &Limits::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(
+            report.devicen + report.devicen_settings > 0,
+            "{name}: {report}"
+        );
+    }
+    let mut doc = make();
+    let report = run(
+        &mut doc,
+        &plan(|t| t.overprint = Overprint::Gs),
+        &Limits::default(),
+    )
+    .unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert!(
+        report.warnings.iter().any(|w| w.code == code::OPM_ZERO),
+        "{name}: {report}"
+    );
+}
+
+#[test]
+fn overprint_text_stencil_and_identity() {
+    let font = "/Font << /F0 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>";
+    let page = |extra: &str, content: &'static [u8]| {
+        let resources = format!("/Resources << {OPM} {extra} >>");
+        move || document("", &[(&resources, content)], vec![])
+    };
+    overprint(
+        "text fill",
+        &page(font, b"/GS0 gs 1 0 0 rg BT /F0 9 Tf 0 Tr 1 1 Td (A) Tj ET"),
+    );
+    overprint(
+        "text stroke",
+        &page(font, b"/GS0 gs 1 0 0 RG BT /F0 9 Tf 1 Tr 1 1 Td (A) Tj ET"),
+    );
+    overprint(
+        "inline stencil",
+        &page("", b"/GS0 gs 1 0 0 rg BI /W 1 /H 1 /IM true ID \x00 EI"),
+    );
+    let stencil = || {
+        document(
+            "",
+            &[(
+                &format!("/Resources << {OPM} /XObject << /Im0 5 0 R >> >>"),
+                b"/GS0 gs 1 0 0 rg /Im0 Do",
+            )],
+            vec![stream(
+                "/Type /XObject /Subtype /Image /ImageMask true /Width 1 /Height 1 \
+                 /BitsPerComponent 1",
+                b"\x00",
+            )],
+        )
+    };
+    overprint("stencil Do", &stencil);
+    let identity = || {
+        document(
+            "",
+            &[(
+                &format!("/Resources << {OPM} /ColorSpace << /CS0 [/ICCBased 5 0 R] >> >>"),
+                b"/GS0 gs /CS0 cs 0.0 0.5 0.5 0 sc 0 0 5 5 re f",
+            )],
+            vec![icc(P, 4)],
+        )
+    };
+    overprint("ICC = P", &identity);
+}

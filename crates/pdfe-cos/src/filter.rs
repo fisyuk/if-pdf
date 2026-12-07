@@ -1,0 +1,539 @@
+//! Stream decompression: FlateDecode, LZWDecode, ASCIIHexDecode, ASCII85Decode, RunLengthDecode and
+//! chains of them. ISO 32000-1:2008, §7.4.
+//!
+//! Each filter in the chain is limited by the same budget as the result and stops as soon as its
+//! output exceeds the budget. Beyond that the output of all filters is limited by the work counter
+//! [`Work`] held by the caller.
+//!
+//! zlib defects follow the Flate table of brief S1-10: case 2 — a warning (`pdf.flate_truncated`,
+//! `pdf.flate_checksum`, `pdf.flate_tail`, `pdf.flate_padding`), a wrong adler32 — a failure.
+use std::borrow::Cow;
+
+use crate::error::{Error, Warning, limit, malformed, unsupported};
+use crate::lexer::whitespace;
+
+mod flate;
+mod predictor;
+
+pub use predictor::{MAX_COLORS_PNG, MAX_COLORS_TIFF, Predictor, PredictorKind};
+
+/// The longest accepted filter chain.
+pub const MAX_FILTERS: usize = 4;
+/// Сколько байтов копится перед передачей в `append`.
+const CHUNK: usize = 8192;
+
+/// A filter of the `/Filter` chain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Filter {
+    Flate,
+    Lzw,
+    AsciiHex,
+    Ascii85,
+    RunLength,
+}
+
+impl Filter {
+    /// The full or abbreviated name (§8.9.7, Table 94); abbreviations are accepted for all filters
+    /// alike.
+    pub fn from_name(name: &[u8]) -> Option<Self> {
+        Some(match name {
+            b"FlateDecode" | b"Fl" => Self::Flate,
+            b"LZWDecode" | b"LZW" => Self::Lzw,
+            b"ASCIIHexDecode" | b"AHx" => Self::AsciiHex,
+            b"ASCII85Decode" | b"A85" => Self::Ascii85,
+            b"RunLengthDecode" | b"RL" => Self::RunLength,
+            _ => return None,
+        })
+    }
+}
+
+/// The checked `/DecodeParms` of one filter: `/EarlyChange` of LZW is significant (§7.4.4.3, Table
+/// 8; default 1). The predictor of the last filter is passed separately — [`decode_predicted`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Params {
+    pub early_change: bool,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self { early_change: true }
+    }
+}
+
+/// The remainder of the decompression work counter. The caller holds it: `File` does not keep a
+/// counter, and the decompression result does not depend on what was decompressed before on the
+/// same file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Work {
+    left: usize,
+}
+
+impl Work {
+    pub fn new(limit: usize) -> Self {
+        Self { left: limit }
+    }
+
+    pub fn left(&self) -> usize {
+        self.left
+    }
+}
+
+/// Decompress `data` with the chain `filters` and parameters `params` (one per filter). `append`
+/// receives the result in parts and in total not more than `budget` bytes.
+///
+/// The output of each filter is subtracted from `work`, and the filter stops as soon as the output
+/// exceeds the remainder. Without filters there is no decompression, and the counter does not
+/// change.
+pub fn decode(
+    data: &[u8],
+    filters: &[Filter],
+    params: &[Params],
+    budget: usize,
+    work: &mut Work,
+    append: impl FnMut(&[u8]),
+) -> Result<Vec<Warning>, Error> {
+    decode_predicted(data, filters, params, None, budget, work, append)
+}
+
+/// The same with a predictor on the output of the last filter (Flate or LZW; brief S1-17, R4): rows
+/// go to `append` as decompression proceeds, a row error comes after the rows already delivered. A
+/// row longer than `budget` is a failure before allocation.
+pub fn decode_predicted(
+    data: &[u8],
+    filters: &[Filter],
+    params: &[Params],
+    predictor: Option<Predictor>,
+    budget: usize,
+    work: &mut Work,
+    mut append: impl FnMut(&[u8]),
+) -> Result<Vec<Warning>, Error> {
+    if filters.len() > MAX_FILTERS {
+        return Err(unsupported("filter chain longer than 4"));
+    }
+    if params.len() != filters.len() {
+        return Err(malformed("/DecodeParms length differs from /Filter length"));
+    }
+    let mut links = filters.iter().zip(params);
+    if predictor.is_some() && !matches!(filters.last(), Some(Filter::Flate | Filter::Lzw)) {
+        return Err(malformed("predictor on neither Flate nor LZW"));
+    }
+    let Some((last, last_params)) = links.next_back() else {
+        if data.len() > budget {
+            return Err(over_budget());
+        }
+        append(data);
+        return Ok(Vec::new());
+    };
+    let mut warnings = Vec::new();
+    let mut current = Cow::Borrowed(data);
+    for (filter, params) in links {
+        let mut next = Vec::new();
+        charged(budget, work, |cap| {
+            warnings.extend(link(*filter, *params, &current, cap, |block| {
+                next.extend_from_slice(block)
+            })?);
+            Ok(next.len())
+        })?;
+        current = Cow::Owned(next);
+    }
+    let mut unpredict = predictor
+        .map(|p| predictor::Unpredict::new(p, budget))
+        .transpose()?;
+    charged(budget, work, |cap| {
+        let mut produced = 0;
+        warnings.extend(link(*last, *last_params, &current, cap, |block| {
+            produced += block.len();
+            match unpredict.as_mut() {
+                Some(unpredict) => unpredict.push(block, &mut append),
+                None => append(block),
+            }
+        })?);
+        Ok(produced)
+    })?;
+    if let Some(error) = unpredict.and_then(|u| u.error) {
+        return Err(error);
+    }
+    Ok(warnings)
+}
+
+/// A zlib stream exactly to the end of `data`: any tail after the end of zlib is `pdf.flate_tail`.
+/// Only for the old reading of xref streams in `pdfe-doc`.
+pub fn inflate(
+    data: &[u8],
+    budget: usize,
+    append: impl FnMut(&[u8]),
+) -> Result<Vec<Warning>, Error> {
+    flate::inflate(data, budget, append, flate::Tail::Exact)
+}
+
+/// Распаковка структурного потока (xref, `/ObjStm`): FlateDecode по таблице Flate.
+pub(crate) fn inflate_structural(
+    data: &[u8],
+    budget: usize,
+    append: impl FnMut(&[u8]),
+) -> Result<Vec<Warning>, Error> {
+    flate::inflate(data, budget, append, flate::Tail::Padded)
+}
+
+/// Звено с пределом `min(budget, work)`; его выход вычитается из `work`. Если звено
+/// упёрлось в остаток счётчика, а не в бюджет потока, отказ называет счётчик.
+fn charged(
+    budget: usize,
+    work: &mut Work,
+    run: impl FnOnce(usize) -> Result<usize, Error>,
+) -> Result<(), Error> {
+    let cap = budget.min(work.left);
+    let produced = run(cap).map_err(|error| {
+        if error.kind == crate::ErrorKind::Limit && cap < budget {
+            limit("total decompression budget of the file exceeded")
+        } else {
+            error
+        }
+    })?;
+    work.left = work.left.checked_sub(produced).ok_or_else(over_budget)?;
+    Ok(())
+}
+
+fn link(
+    filter: Filter,
+    params: Params,
+    data: &[u8],
+    budget: usize,
+    append: impl FnMut(&[u8]),
+) -> Result<Vec<Warning>, Error> {
+    if filter == Filter::Flate {
+        return flate::inflate(data, budget, append, flate::Tail::Padded);
+    }
+    let mut out = Output {
+        append,
+        buffer: Vec::with_capacity(CHUNK.min(budget)),
+        left: budget,
+    };
+    match filter {
+        Filter::Lzw => lzw(data, params.early_change, &mut out)?,
+        Filter::AsciiHex => ascii_hex(data, &mut out)?,
+        Filter::Ascii85 => ascii85(data, &mut out)?,
+        Filter::RunLength => run_length(data, &mut out)?,
+        Filter::Flate => return Err(malformed("unreadable FlateDecode")),
+    }
+    out.finish();
+    Ok(Vec::new())
+}
+
+fn over_budget() -> Error {
+    limit("decompression budget of the stream exceeded")
+}
+
+/// Выход звена: копит байты и считает бюджет до того, как отдать их дальше.
+struct Output<F: FnMut(&[u8])> {
+    append: F,
+    buffer: Vec<u8>,
+    left: usize,
+}
+
+impl<F: FnMut(&[u8])> Output<F> {
+    fn reserve(&mut self, count: usize) -> Result<(), Error> {
+        self.left = self.left.checked_sub(count).ok_or_else(over_budget)?;
+        Ok(())
+    }
+
+    fn flush_full(&mut self) {
+        if self.buffer.len() >= CHUNK {
+            (self.append)(&self.buffer);
+            self.buffer.clear();
+        }
+    }
+
+    fn extend(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.reserve(bytes.len())?;
+        self.buffer.extend_from_slice(bytes);
+        self.flush_full();
+        Ok(())
+    }
+
+    fn repeat(&mut self, byte: u8, count: usize) -> Result<(), Error> {
+        self.reserve(count)?;
+        self.buffer.resize(self.buffer.len() + count, byte);
+        self.flush_full();
+        Ok(())
+    }
+
+    fn finish(mut self) {
+        if !self.buffer.is_empty() {
+            (self.append)(&self.buffer);
+        }
+    }
+}
+
+fn skip_whitespace(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| !whitespace(*byte))
+        .unwrap_or(bytes.len());
+    bytes.get(start..).unwrap_or_default()
+}
+
+/// После EOD допустимы только пробельные символы §7.2.
+fn whitespace_tail(rest: &[u8], filter: &str) -> Result<(), Error> {
+    if rest.iter().all(|byte| whitespace(*byte)) {
+        Ok(())
+    } else {
+        Err(malformed(format!("data after EOD in {filter}")))
+    }
+}
+
+/// ASCIIHexDecode, §7.4.2: пробелы пропускаются, нечётная последняя цифра дополняется 0.
+fn ascii_hex<F: FnMut(&[u8])>(data: &[u8], out: &mut Output<F>) -> Result<(), Error> {
+    let mut high = None;
+    for (index, &byte) in data.iter().enumerate() {
+        if whitespace(byte) {
+            continue;
+        }
+        if byte == b'>' {
+            if let Some(high) = high {
+                out.extend(&[high << 4])?;
+            }
+            return whitespace_tail(data.get(index + 1..).unwrap_or_default(), "ASCIIHexDecode");
+        }
+        let digit = char::from(byte)
+            .to_digit(16)
+            .ok_or_else(|| malformed("invalid character in ASCIIHexDecode"))?
+            as u8;
+        match high.take() {
+            Some(high) => out.extend(&[high << 4 | digit])?,
+            None => high = Some(digit),
+        }
+    }
+    Err(malformed("ASCIIHexDecode without EOD"))
+}
+
+/// ASCII85Decode, §7.4.3. Ошибки: символ вне `!`…`u`, `z`, `~>` и пробелов; `z` внутри
+/// группы; группа больше 2³²−1; последняя группа из одного символа.
+fn ascii85<F: FnMut(&[u8])>(data: &[u8], out: &mut Output<F>) -> Result<(), Error> {
+    let mut group = [0u8; 5];
+    let mut count = 0;
+    for (index, &byte) in data.iter().enumerate() {
+        match byte {
+            _ if whitespace(byte) => {}
+            b'z' if count == 0 => out.extend(&[0; 4])?,
+            b'z' => return Err(malformed("z inside an ASCII85Decode group")),
+            b'!'..=b'u' => {
+                *group
+                    .get_mut(count)
+                    .ok_or_else(|| malformed("unreadable ASCII85Decode"))? = byte - b'!';
+                count += 1;
+                if count == group.len() {
+                    out.extend(&group_value(&group)?.to_be_bytes())?;
+                    count = 0;
+                }
+            }
+            b'~' => {
+                let rest = skip_whitespace(data.get(index + 1..).unwrap_or_default());
+                let rest = rest
+                    .strip_prefix(b">")
+                    .ok_or_else(|| malformed("invalid EOD in ASCII85Decode"))?;
+                match count {
+                    0 => {}
+                    1 => {
+                        return Err(malformed("last ASCII85Decode group has a single character"));
+                    }
+                    _ => {
+                        for digit in group.iter_mut().skip(count) {
+                            *digit = b'u' - b'!';
+                        }
+                        let bytes = group_value(&group)?.to_be_bytes();
+                        out.extend(
+                            bytes
+                                .get(..count - 1)
+                                .ok_or_else(|| malformed("unreadable ASCII85Decode"))?,
+                        )?;
+                    }
+                }
+                return whitespace_tail(rest, "ASCII85Decode");
+            }
+            _ => return Err(malformed("invalid character in ASCII85Decode")),
+        }
+    }
+    Err(malformed("ASCII85Decode without EOD"))
+}
+
+fn group_value(group: &[u8; 5]) -> Result<u32, Error> {
+    let value = group
+        .iter()
+        .fold(0u64, |value, digit| value * 85 + u64::from(*digit));
+    u32::try_from(value).map_err(|_| malformed("ASCII85Decode group exceeds 2^32-1"))
+}
+
+/// RunLengthDecode, §7.4.5: EOD (128) обязателен, после него ничего.
+fn run_length<F: FnMut(&[u8])>(data: &[u8], out: &mut Output<F>) -> Result<(), Error> {
+    let mut rest = data;
+    loop {
+        let (&length, tail) = rest
+            .split_first()
+            .ok_or_else(|| malformed("RunLengthDecode without EOD"))?;
+        rest = tail;
+        match length {
+            0..=127 => {
+                let (run, tail) = rest
+                    .split_at_checked(usize::from(length) + 1)
+                    .ok_or_else(|| malformed("RunLengthDecode length is beyond the data"))?;
+                out.extend(run)?;
+                rest = tail;
+            }
+            128 => {
+                return if rest.is_empty() {
+                    Ok(())
+                } else {
+                    Err(malformed("data after EOD in RunLengthDecode"))
+                };
+            }
+            _ => {
+                let (&byte, tail) = rest
+                    .split_first()
+                    .ok_or_else(|| malformed("RunLengthDecode length is beyond the data"))?;
+                out.repeat(byte, 257 - usize::from(length))?;
+                rest = tail;
+            }
+        }
+    }
+}
+
+const CLEAR: usize = 256;
+const EOD: usize = 257;
+const FIRST_FREE: usize = 258;
+const FULL_TABLE: usize = 4096;
+
+/// Запись таблицы LZW: предыдущая запись, последний и первый байт, длина.
+#[derive(Clone, Copy)]
+struct Entry {
+    prefix: u16,
+    last: u8,
+    first: u8,
+    length: u16,
+}
+
+/// LZWDecode, §7.4.4.2. Первый код не обязан быть Clear. Код больше размера таблицы и код,
+/// равный размеру, без предыдущего кода — ошибка. После 4096 записей коды до Clear
+/// читаются по 12 бит без новых записей. EOD обязателен; после него — только нулевые
+/// биты до конца байта.
+fn lzw<F: FnMut(&[u8])>(data: &[u8], early_change: bool, out: &mut Output<F>) -> Result<(), Error> {
+    let broken = || malformed("unreadable LZWDecode");
+    let mut table: Vec<Entry> = (0..FIRST_FREE)
+        .map(|code| {
+            let byte = code as u8;
+            Entry {
+                prefix: 0,
+                last: byte,
+                first: byte,
+                length: 1,
+            }
+        })
+        .collect();
+    table.reserve(FULL_TABLE - FIRST_FREE);
+    let mut bits = Bits {
+        data,
+        next: 0,
+        value: 0,
+        count: 0,
+    };
+    let mut previous: Option<usize> = None;
+    let mut scratch = Vec::with_capacity(FULL_TABLE);
+    loop {
+        let width = code_width(table.len(), early_change);
+        let code = bits
+            .read(width)
+            .ok_or_else(|| malformed("LZWDecode without EOD"))?;
+        match code {
+            CLEAR => {
+                table.truncate(FIRST_FREE);
+                previous = None;
+            }
+            EOD => return bits.finish(),
+            _ => {
+                let (source, extra) = match previous {
+                    _ if code < table.len() => (code, None),
+                    Some(previous) if code == table.len() => (
+                        previous,
+                        Some(table.get(previous).ok_or_else(broken)?.first),
+                    ),
+                    _ => return Err(malformed("invalid LZWDecode code")),
+                };
+                entry_bytes(&table, source, &mut scratch).ok_or_else(broken)?;
+                scratch.extend(extra);
+                out.extend(&scratch)?;
+                if let Some(previous) = previous
+                    && table.len() < FULL_TABLE
+                {
+                    let base = *table.get(previous).ok_or_else(broken)?;
+                    let first = *scratch.first().ok_or_else(broken)?;
+                    table.push(Entry {
+                        prefix: previous as u16,
+                        last: first,
+                        first: base.first,
+                        length: base.length + 1,
+                    });
+                }
+                previous = Some(code);
+            }
+        }
+    }
+}
+
+/// Ширина кода по числу записей. При `/EarlyChange 1` ширина растёт на код раньше:
+/// первый 10-битный код идёт после записи 511 (§7.4.4.2, табл. 8).
+fn code_width(entries: usize, early_change: bool) -> u32 {
+    match entries + usize::from(early_change) {
+        ..512 => 9,
+        512..1024 => 10,
+        1024..2048 => 11,
+        _ => 12,
+    }
+}
+
+/// Байты записи `code` в `scratch` в прямом порядке.
+fn entry_bytes(table: &[Entry], code: usize, scratch: &mut Vec<u8>) -> Option<()> {
+    scratch.clear();
+    let mut current = *table.get(code)?;
+    loop {
+        scratch.push(current.last);
+        if current.length <= 1 {
+            break;
+        }
+        current = *table.get(usize::from(current.prefix))?;
+    }
+    scratch.reverse();
+    Some(())
+}
+
+/// Коды LZW от старшего бита к младшему.
+struct Bits<'a> {
+    data: &'a [u8],
+    next: usize,
+    value: u32,
+    count: u32,
+}
+
+impl Bits<'_> {
+    fn read(&mut self, width: u32) -> Option<usize> {
+        while self.count < width {
+            let byte = *self.data.get(self.next)?;
+            self.next += 1;
+            self.value = self.value << 8 | u32::from(byte);
+            self.count += 8;
+        }
+        self.count -= width;
+        let code = self.value >> self.count;
+        self.value &= (1 << self.count) - 1;
+        Some(code as usize)
+    }
+
+    fn finish(&self) -> Result<(), Error> {
+        if self.value != 0 || self.next != self.data.len() {
+            return Err(malformed("data after EOD in LZWDecode"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

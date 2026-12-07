@@ -1,0 +1,308 @@
+//! Flattening of document transparency (brief S1-59): the behaviour of `pdfwrite` with
+//! `-dHaveTransparency=false` and `-dCompatibilityLevel` < 1.4, by the standard where gs departs
+//! from it (decisions 2026-11-29, 2026-12-03 'the standard outranks gs').
+//!
+//! Part P1a: detection by Annex Q of ISO 32000-2 ([`detect`]; T1, T10, T15) and
+//! neutralisation of the residual transparency keys of ISO 15930-4 §6.16 on unflattenable pages and
+//! on kept annotations (T2). Part P1b: a flattenable page (transparent by Q or
+//! named in [`Flatten::force`]) is replaced by a raster of the whole page in the page space
+//! (T3): a DeviceCMYK or DeviceN image with spot colourants (T5), the samples are the renderer
+//! plates
+//! by channels at `dpi`, Flate with the PNG Up predictor (T6). Part P2: `Annotations::Render`
+//! (the drawn annotations of a flattened page go into the raster and out of `/Annots`),
+//! `unavailable`
+//! (spot colourants through the alternate, T14), warnings about layers and structure (T15).
+//!
+//! One pass, atomic (T12): preparation ([`prepare`]) does detection on all pages,
+//! decisions and edits on `&Document`; writing ([`Prepared::commit`]) is in one `edit_pages`
+//! transaction, its own ([`flatten`]) or shared with other steps (`pdfe-transform`, P3, R2);
+//! on a refusal the document is unchanged.
+//! An object is edited in place, with the same number; untouched objects are kept byte for byte.
+//! Writing after
+//! flattening is with `strip_unreachable: true` (T11): removed annotations and keys leave
+//! unreachable objects.
+#![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
+mod detect;
+pub mod error;
+mod neutralize;
+mod raster;
+mod walk;
+
+use std::sync::Arc;
+
+use pdfe_model::{Document, EditOptions, Name, ObjId, PageEdit};
+
+pub use detect::{AnnotDetection, Detection, Reason, Touched, detect};
+pub use error::{Error, Warning};
+
+/// Flattening parameters: all fields are mandatory, there are no defaults (decision 2026-12-02);
+/// the gs mode
+/// sets them explicitly (T17).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flatten {
+    /// Raster resolution, dots per inch (T3; gs mode: `-r` or 720).
+    pub dpi: u32,
+    /// Colour target of the raster (T4, T8).
+    pub color: Color,
+    /// Annotations on a flattenable page (T10).
+    pub annotations: Annotations,
+    /// Spot colourants that the plan converts to process: drawn through the alternate (T14; P2).
+    pub unavailable: Vec<Name>,
+    /// Pages (from 0) that are flattened independently of detection (T19).
+    pub force: Vec<u32>,
+    /// Limit of DeviceN components of the raster, 4…32 (T13).
+    pub max_channels: u8,
+}
+
+/// Colour target: the gray and RGB profiles of the sources and the output P (CMYK, T4). The CMYK of
+/// the renderer sources
+/// is P itself (T8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Color {
+    pub gray: Arc<[u8]>,
+    pub rgb: Arc<[u8]>,
+    pub output: Arc<[u8]>,
+}
+
+/// Annotations on a flattenable page (T10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Annotations {
+    /// Drawn ones stay annotations; a drawn transparent one gives `flatten.annotation`
+    /// (P1b).
+    Keep,
+    /// Drawn ones are flattened into the raster and removed (P2).
+    Render,
+}
+
+/// Flattening limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Run of the page interpreter (detection).
+    pub content: pdfe_content::Limits,
+    /// Dictionary elements per document (pairs of resource dictionaries and `/AP` states, elements
+    /// when searching for places of direct dictionaries). There are three counts, each against its
+    /// own `walk` limit: the judgement
+    /// 'by presence' of the appearance streams (all together), the neutralisation walk, the search
+    /// for places of direct
+    /// dictionaries. Bound: the work of the walks per document is at most 3 × `walk` elements
+    /// (deviation 4 of P1a). In [`Limits::for_dpi`] it is 2²⁴.
+    pub walk: usize,
+    /// Bytes of the compressed raster per document (T16). In [`Limits::for_dpi`] it is 1 GiB.
+    pub bytes: u64,
+    /// Pixels of the page raster (T16). In [`Limits::for_dpi`] it is as for the renderer at the
+    /// same
+    /// resolution (`pdfe_render::Limits::for_dpi(dpi).pixels`).
+    pub pixels: u64,
+}
+
+impl Limits {
+    /// Limits at raster resolution `dpi` (T16; decision from the review of P1a, item 9; values in
+    /// `measurements.md` of S1-59, 'Part 1b', 'Values T16'):
+    /// - `content`: `pdfe_content::Limits::default()`;
+    /// - `walk`: 2²⁴: the census of the P1a corpus ran with this limit, no limit refusals;
+    /// - `bytes`: 1 GiB: the threshold of step 0 of P1b; the largest compressed page raster of the
+    ///   corpus is
+    ///   18.8 MB (720 dpi);
+    /// - `pixels`: the renderer limit at this resolution: the flattening refusal `flatten.limit`
+    ///   happens where the renderer would refuse.
+    ///
+    /// The resolution is in the ticket: the limits do not depend on the machine.
+    pub fn for_dpi(dpi: u32) -> Limits {
+        Limits {
+            content: pdfe_content::Limits::default(),
+            walk: 1 << 24,
+            bytes: 1 << 30,
+            pixels: pdfe_render::Limits::for_dpi(dpi).pixels,
+        }
+    }
+}
+
+/// Address of an annotation: page (from 0), number in `/Annots`, object number (`None` is a direct
+/// dictionary in `/Annots`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AnnotRef {
+    pub page: u32,
+    pub index: usize,
+    pub id: Option<ObjId>,
+}
+
+/// A flattened page (P1b, step 8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageReport {
+    pub page: u32,
+    /// Reasons by Annex Q; empty for a page from `force` without transparency.
+    pub reasons: Vec<Reason>,
+    pub forced: bool,
+    /// Raster size, pixels (T3).
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+    /// Spot colourants of the raster: DeviceN channels after the process ones (T5); empty means
+    /// DeviceCMYK.
+    pub spots: Vec<Name>,
+    /// Bytes of the compressed raster.
+    pub bytes: u64,
+    /// Colourants of `Flatten::unavailable` that were on the page: drawn through the alternate
+    /// (P2, R5).
+    pub unavailable: Vec<Name>,
+    /// Drawn annotations removed at `Render` (flattened into the raster; P2, R8).
+    pub rendered_annotations: Vec<AnnotRef>,
+    /// Popup annotations of the removed markup, removed at `Render` (§12.5.6.14; P2, R8).
+    pub rendered_popups: Vec<AnnotRef>,
+}
+
+/// Result of flattening.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Flattened pages in order.
+    pub pages: Vec<PageReport>,
+    /// Neutralised keys: object and key. A direct dictionary is listed under the number of its
+    /// holder
+    /// (the page dictionary, the `/Annots` array, the form stream).
+    pub neutralized: Vec<(ObjId, Name)>,
+    /// Annotations removed from `/Annots` by the P1a neutralisation (T10); those removed at
+    /// `Render` are in
+    /// [`PageReport`].
+    pub dropped_annotations: Vec<AnnotRef>,
+    /// Images of the flattening raster: the image step does not touch them (T6; P1b).
+    pub images: Vec<ObjId>,
+    /// Nodes taken out of the form field tree (fields and widget kids) because their
+    /// widgets were painted into the raster at `Render`, ascending (P4, D8).
+    pub fields: Vec<ObjId>,
+    /// `/AcroForm` left the catalog: no node of its `/Fields` stays (P4, D8).
+    pub acroform_removed: bool,
+    pub warnings: Vec<Warning>,
+}
+
+/// Prepared flattening (P3, R2): detection, rasters, decisions and edits are made on
+/// `&Document`, all refusals are behind; writing is [`Prepared::commit`] in the caller's
+/// transaction.
+pub struct Prepared {
+    plan: neutralize::Plan,
+}
+
+impl Prepared {
+    /// Nothing to write: no key edits, no removed annotations, no rasters.
+    pub fn is_empty(&self) -> bool {
+        self.plan.is_empty()
+    }
+
+    /// Flattenable pages (from 0) in order: their content is replaced by a raster. The caller sets
+    /// their `/LastModified` (ISO 32000-2 §7.7.3.3, Table 31); `commit` does not.
+    pub fn pages(&self) -> Vec<usize> {
+        self.plan.pages()
+    }
+
+    /// Result without writing.
+    pub fn into_report(self) -> Report {
+        self.plan.into_report()
+    }
+
+    /// Writing in the `edit` transaction: key edits, removal of annotations, rasters of the
+    /// flattened
+    /// pages; [`Report::images`] is filled here. Without its own `edit_pages` and without
+    /// `/LastModified`. An error is a guard only (the edit place is not found): the caller's
+    /// transaction is rolled back.
+    pub fn commit(self, edit: &mut PageEdit<'_>) -> Result<Report, pdfe_model::Error> {
+        self.plan.commit(edit)
+    }
+}
+
+/// Preparation of flattening on `&Document` (P3, R2): checking the call, detection, rendering and
+/// compression of rasters, all refusals. The document does not change.
+pub fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Result<Prepared, Error> {
+    check(doc, flatten)?;
+    let plan = neutralize::prepare(doc, flatten, limits)?;
+    Ok(Prepared { plan })
+}
+
+/// Flattens document transparency (P1a: without flattenable pages, neutralisation only):
+/// [`prepare`], then one transaction: `/LastModified` of the flattenable pages with `/PieceInfo`
+/// (ISO 32000-2 §7.7.3.3, Table 31) and [`Prepared::commit`]. Nothing to write: the document is
+/// not touched.
+pub fn flatten(doc: &mut Document, flatten: &Flatten, limits: &Limits) -> Result<Report, Error> {
+    let prepared = prepare(doc, flatten, limits)?;
+    if prepared.is_empty() {
+        return Ok(prepared.into_report());
+    }
+    // Номера `edit_pages` — с 1.
+    let pages: Vec<usize> = prepared.pages().iter().map(|page| page + 1).collect();
+    Ok(doc.edit_pages(|edit| {
+        edit.touch_contents(&pages, &[], &EditOptions::default())?;
+        prepared.commit(edit)
+    })?)
+}
+
+/// Проверка вызова до обнаружения.
+fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
+    if !(4..=32).contains(&flatten.max_channels) {
+        return Err(Error::new(
+            error::INPUT,
+            format!(
+                "max_channels {} is outside 4…32 (T13)",
+                flatten.max_channels
+            ),
+        ));
+    }
+    let count = doc.page_count();
+    if let Some(page) = flatten
+        .force
+        .iter()
+        .find(|page| usize::try_from(**page).map_or(true, |page| page >= count))
+    {
+        return Err(Error::new(
+            error::INPUT,
+            format!("page {page} (from 0) from force does not exist: {count} pages"),
+        ));
+    }
+    if flatten.dpi == 0 {
+        return Err(Error::new(error::DPI, "dpi 0 (T3)"));
+    }
+    // Заголовок ICC (ICC.1 §7.2.6): пространство данных — байты 16…20.
+    if flatten.color.output.get(16..20) != Some(&b"CMYK"[..]) {
+        return Err(Error::new(
+            error::TARGET,
+            "output P is not a CMYK profile (T4)",
+        ));
+    }
+    // П2, Р5: процессные пластины у цели CMYK есть всегда; `All` и `None` — не краски
+    // (ISO 32000-2 §8.6.6.4).
+    if let Some(name) = flatten.unavailable.iter().find(|name| {
+        matches!(
+            name.as_bytes(),
+            b"Cyan" | b"Magenta" | b"Yellow" | b"Black" | b"All" | b"None"
+        )
+    }) {
+        return Err(Error::new(
+            error::INPUT,
+            format!(
+                "unavailable: /{} is not a spot colourant (T14)",
+                String::from_utf8_lossy(name.as_bytes())
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// `Flatten::unavailable` для рендера: байты имён, без повторов, по сортировке (П2, Р5).
+pub(crate) fn unavailable(flatten: &Flatten) -> Vec<Vec<u8>> {
+    let names: std::collections::BTreeSet<Vec<u8>> = flatten
+        .unavailable
+        .iter()
+        .map(|name| name.as_bytes().to_vec())
+        .collect();
+    names.into_iter().collect()
+}

@@ -1,0 +1,10 @@
+# Источник среза vendor/libjpeg-turbo-3.2.1 (бриф S1-23, п. 2). Срез побайтно
+# равен файлам архива; суммы файлов — SHA256SUMS (пути от корня архива). Правка
+# среза запрещена: исправление ошибки C — заплатка в vendor/patches (бриф, п. 3).
+formula jpeg-turbo
+version 3.2.1
+url https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz
+sha256 c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f
+dir libjpeg-turbo-3.2.1
+date 2026-11-28
+# Заплатки в порядке наложения: «patch <sha256> <имя в vendor/patches>». Пока нет.

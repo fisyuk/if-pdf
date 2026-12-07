@@ -1,0 +1,75 @@
+# Command line
+
+The engine ships as one program, `if-pdf-engine`. It has two ways in:
+
+- **The Ghostscript-style command line**: `if-pdf-engine [switches] [file.pdf ...]`.
+  A command line written for Ghostscript to process PDF files runs here with the same
+  switches, devices and environment variables (`GS_OPTIONS`, `GS_DEVICE`), within what
+  the engine does. The input is PDF only.
+- **`info`**: `if-pdf-engine info <file.pdf>` prints facts about the document as JSON:
+  pages and boxes, inks, colour spaces, fonts and more. It reads the file and never
+  renders it. The JSON follows [`info-schema.json`](info-schema.json) (JSON Schema
+  2020-12), and its field `schema` is the schema number, which grows with any change.
+
+With no arguments, or with `-h`, the program prints its help; `--version` prints the
+engine version.
+
+## Examples
+
+`input.pdf` stands for your file. These commands are run by the test suite on a
+one-page file with a spot colour, so they stay correct as the engine changes.
+
+```sh
+# help and version
+if-pdf-engine -h
+if-pdf-engine --version
+
+# document facts as JSON
+if-pdf-engine info input.pdf
+
+# one TIFF per plate: process inks and each spot ink, page 1 at 72 dpi
+if-pdf-engine -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
+
+# a composite CMYK TIFF of page 1
+if-pdf-engine -q -sDEVICE=tiff32nc -r72 -o composite%d.tif input.pdf
+
+# copy page 1 into a new PDF
+if-pdf-engine -q -sDEVICE=pdfwrite -dFirstPage=1 -dLastPage=1 -o first.pdf input.pdf
+
+# ink coverage per page, printed to standard output
+if-pdf-engine -q -sDEVICE=inkcov -o - input.pdf
+```
+
+## How switches are treated
+
+Every switch the engine knows has a class, and the class depends on the device: the
+help lists one table for raster devices and one for `pdfwrite`.
+
+| Class | What happens | Exit code |
+|---|---|---|
+| supported | The engine does what the switch asks. For `pdfwrite` this class is called "base". | 0 |
+| no action | The output already is what the switch asks for, the value is the Ghostscript default, or the switch only concerns the session. Nothing is printed. | 0 |
+| ignored with a warning | The switch would only change quality or service details, so the page is still drawn correctly without it; a `switch.ignored` warning is printed. With `-difPDFStrict=true` it is an error. | 0, or 1 when strict |
+| refused | Without this feature the output would be of a different kind, so the engine stops before writing anything. | 1 |
+| not ready | The feature is planned but not available yet; the engine stops. | 1 |
+| by file | The class depends on the selected pages of the input: for example a substitute-font switch is refused only when a selected page uses a font that is not embedded. | 0 or 1 |
+
+Documented Ghostscript switches that are not classified yet are refused; switches
+Ghostscript does not document are ignored with a warning.
+
+## Exit codes and messages
+
+- `0`: the run is complete. Warnings may have been printed.
+- `1`: the run stopped on an error. The message starts with `Error: <code>:` on standard
+  error. Unless standard output carries data or `-sstdout=%stderr` is given, the
+  error is repeated on standard output after `**** `, as Ghostscript does.
+
+Warnings start with `Warning: <code>:`. Every code is listed, with what to do about
+it, in [Diagnostic codes](codes.md).
+
+## Full reference
+
+[cli-help.txt](cli-help.txt) is the exact text of `if-pdf-engine -h`: every device,
+every switch with its class for raster devices and for `pdfwrite`, and the list of
+differences from Ghostscript. The file is generated from the code, and a test fails
+when it falls behind.

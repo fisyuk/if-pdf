@@ -1,0 +1,1001 @@
+//! Страница: наследуемые атрибуты (§7.7.3.3, табл. 30), боксы (§14.11.2), поворот,
+//! `/UserUnit`, ресурсы.
+use std::collections::BTreeMap;
+
+use pdfe_cos::{Body, Dict, Error, ObjId, Object, Warning};
+
+use crate::Read;
+use crate::document::Document;
+use crate::read::{Got, Reader, kind_of, malformed, number, warning};
+use crate::resources::Resources;
+use crate::tree::{CROP, Deref, MEDIA, PageEntry, RESOURCES, ROTATE, Raw, Record};
+use crate::value::{Step, Value, empty};
+
+/// Наибольшая сторона страницы, которую Ghostscript 10.08.0 ещё рисует: 524 292 pt
+/// с `/UserUnit` во `float`, как у gs (замер S1-11, таблица «Атрибуты» брифа):
+/// 524 292,03 во `float` — 524 292, gs чист; 524 292,05 — уже нет.
+const GS_PAGE_LIMIT: f32 = 524_292.0;
+
+/// Сторона страницы вне эталона gs. Как у gs, во `float`: углы, их разность и
+/// умножение на `/UserUnit` (ревью диффа S1-11, п. 5: `[0.03 0 524292.06 100]` — в
+/// `f64` 524 292,03, во `float` 524 292,0625, gs не рисует). Порядок умножения на
+/// `/UserUnit` у gs не замерен. Переполнение `float` — тоже вне эталона.
+fn beyond_gs(first: f64, second: f64, user_unit: f64) -> bool {
+    let side = (second as f32 - first as f32).abs() * user_unit as f32;
+    side.is_nan() || side > GS_PAGE_LIMIT
+}
+
+/// A page box (§14.11.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum BoxKind {
+    Media,
+    Crop,
+    Bleed,
+    Trim,
+    Art,
+}
+
+impl BoxKind {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            BoxKind::Media => "MediaBox",
+            BoxKind::Crop => "CropBox",
+            BoxKind::Bleed => "BleedBox",
+            BoxKind::Trim => "TrimBox",
+            BoxKind::Art => "ArtBox",
+        }
+    }
+}
+
+/// Normalized: left ≤ right, bottom ≤ top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub left: f64,
+    pub bottom: f64,
+    pub right: f64,
+    pub top: f64,
+}
+
+impl Rect {
+    pub(crate) fn width(&self) -> f64 {
+        self.right - self.left
+    }
+
+    pub(crate) fn height(&self) -> f64 {
+        self.top - self.bottom
+    }
+}
+
+/// As in the file: `[x1 y1 x2 y2]`, the order of corners does not change (§7.9.5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corners(pub [f64; 4]);
+
+impl Corners {
+    pub fn normalized(&self) -> Rect {
+        let [x1, y1, x2, y2] = self.0;
+        Rect {
+            left: x1.min(x2),
+            bottom: y1.min(y2),
+            right: x1.max(x2),
+            top: y1.max(y2),
+        }
+    }
+}
+
+/// Каждая координата — в пределы MediaBox по своей оси: для непустого пересечения это
+/// пересечение, для пустого — прямоугольник нулевой площади на краю (§14.11.2).
+fn clip(corners: Corners, media: Rect) -> Rect {
+    let rect = corners.normalized();
+    let x = |value: f64| value.max(media.left).min(media.right);
+    let y = |value: f64| value.max(media.bottom).min(media.top);
+    Rect {
+        left: x(rect.left),
+        bottom: y(rect.bottom),
+        right: x(rect.right),
+        top: y(rect.top),
+    }
+}
+
+/// A document page: the attributes of the `page` step are checked, the rest is read by its own
+/// calls. The page dictionary is not copied.
+#[derive(Clone, Debug)]
+pub struct Page<'a> {
+    doc: &'a Document,
+    number: usize,
+    value: Value,
+    media: Corners,
+    crop: Option<Corners>,
+    rotate: u16,
+    user_unit: f64,
+    /// The numbers of MediaBox, CropBox and `/UserUnit` as gs reads them ([`Page::gs_box`]).
+    gs: GsNumbers,
+    resources: Resources<'a>,
+    warnings: Vec<Warning>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GsNumbers {
+    media: [Num; 4],
+    crop: Option<[Num; 4]>,
+    user_unit: Num,
+}
+
+impl Document {
+    /// Page `number` from 1; outside `1..=page_count()` — `None`.
+    pub fn page(&self, number: usize) -> Option<Result<Page<'_>, Error>> {
+        let entry = self.tree.pages.get(number.checked_sub(1)?)?;
+        Some(Page::read(self, number, entry))
+    }
+}
+
+/// Число бокса: точное (`f64` по стандарту) и по чтению Ghostscript (бриф S1-14, Р15).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Num {
+    exact: f64,
+    /// Вещественное — `float32` по `research/21` §1.1, целое — точно; за пределом
+    /// чтения gs — точное.
+    gs: f64,
+    /// За пределом чтения gs: у вещественного |целая часть| ≥ 2³¹, у целого |n| > 2³² − 1.
+    beyond: bool,
+}
+
+fn num_of(object: &Object) -> Option<Num> {
+    match object {
+        Object::Int(value) => Some(Num {
+            exact: *value as f64,
+            gs: *value as f64,
+            beyond: value.unsigned_abs() > u64::from(u32::MAX),
+        }),
+        Object::Real(real) => {
+            let (gs, beyond) = real.gs();
+            Some(Num {
+                exact: real.value(),
+                gs: if beyond { real.value() } else { f64::from(gs) },
+                beyond,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Прямоугольник: массив ровно из 4 чисел, элементы могут быть ссылками. `derefs` —
+/// объекты, прочитанные при открытии; ссылку вне них читает `reader`.
+pub(crate) fn rect_of(
+    reader: &mut Reader<'_>,
+    object: Option<&Object>,
+    key: &str,
+    place: Option<ObjId>,
+    derefs: Option<&BTreeMap<ObjId, Deref>>,
+) -> Result<Corners, Error> {
+    rect_nums(reader, object, key, place, derefs).map(|nums| Corners(nums.map(|n| n.exact)))
+}
+
+/// То же с числами по чтению gs.
+fn rect_nums(
+    reader: &mut Reader<'_>,
+    object: Option<&Object>,
+    key: &str,
+    place: Option<ObjId>,
+    derefs: Option<&BTreeMap<ObjId, Deref>>,
+) -> Result<[Num; 4], Error> {
+    let file = reader.file();
+    let Some(Object::Array(items)) = object else {
+        return Err(malformed(
+            file,
+            place,
+            format!("/{key} is not an array: {}", kind_of(object)),
+        ));
+    };
+    if items.len() != 4 {
+        return Err(malformed(
+            file,
+            place,
+            format!("/{key} is an array of {} items, not of 4", items.len()),
+        ));
+    }
+    let mut corners = [Num {
+        exact: 0.0,
+        gs: 0.0,
+        beyond: false,
+    }; 4];
+    for (slot, item) in corners.iter_mut().zip(items) {
+        let missing = |id: ObjId| {
+            malformed(
+                file,
+                place,
+                format!("/{key} item refers to a missing object {}", number(id)),
+            )
+        };
+        let value = match item {
+            Object::Ref(id) if derefs.is_some_and(|derefs| derefs.contains_key(id)) => {
+                match derefs.and_then(|derefs| derefs.get(id)) {
+                    Some(Deref::Missing) => return Err(missing(*id)),
+                    Some(Deref::Failed(error)) => return Err(error.clone()),
+                    Some(Deref::Object(Raw::Value(object))) => num_of(object),
+                    _ => None,
+                }
+            }
+            Object::Ref(id) => {
+                let parsed = reader.get(*id)?.ok_or_else(|| {
+                    malformed(
+                        file,
+                        place,
+                        format!("/{key} item refers to a missing object {}", number(*id)),
+                    )
+                })?;
+                match &parsed.body {
+                    Body::Object(object) => num_of(object),
+                    Body::Stream(_) => None,
+                }
+            }
+            other => num_of(other),
+        };
+        *slot = value
+            .filter(|value| value.exact.is_finite())
+            .ok_or_else(|| malformed(file, place, format!("/{key} item is not a number")))?;
+    }
+    Ok(corners)
+}
+
+/// The box and `/UserUnit` by Ghostscript's number reading (`docs/research/21_gs_fill_rules.md`
+/// §1.1; brief S1-14, R15): a real is the `float32` value of the gs parse, an integer is exact. The
+/// render reference needs it; exact numbers are in [`Page::declared`] and [`Page::user_unit`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GsBox {
+    /// Corners in file order.
+    pub corners: [f64; 4],
+    /// The page `/UserUnit`; missing — 1.
+    pub user_unit: f64,
+}
+
+/// Поворот по правилу Ghostscript в рабочем диапазоне: целая часть к нулю, кратное 90
+/// к нулю, по модулю 360. Точно на всём `i64` и в `f64`.
+fn rotate_int(value: i64) -> u16 {
+    let rest = (value % 360).abs();
+    let quarter = rest / 90 * 90;
+    let signed = if value < 0 { -quarter } else { quarter };
+    signed.rem_euclid(360) as u16
+}
+
+fn rotate_real(value: f64) -> u16 {
+    let whole = value.trunc();
+    // `%` у `f64` — fmod: точен для целых значений любой величины.
+    let rest = whole.abs() % 360.0;
+    let quarter = (rest / 90.0).floor() as i64 * 90;
+    let signed = if whole < 0.0 { -quarter } else { quarter };
+    signed.rem_euclid(360) as u16
+}
+
+impl<'a> Page<'a> {
+    fn read(doc: &'a Document, number: usize, entry: &'a PageEntry) -> Result<Page<'a>, Error> {
+        let file = &doc.store;
+        let mut reader = doc.reader();
+        let record = doc
+            .tree
+            .records
+            .get(entry.record)
+            .ok_or_else(|| malformed(file, None, "no page entry"))?;
+        // Прямая страница — из держателя, закреплённого при открытии: узел не
+        // разбирается заново на каждой странице (бриф S1-32, Р3). Косвенная — свой
+        // объект, его разбор оплачивает прогон.
+        let parsed = match &record.pinned {
+            Some(pinned) => pinned.0.clone(),
+            None => reader
+                .get(record.holder)?
+                .ok_or_else(|| malformed(file, Some(record.holder), "page object is missing"))?,
+        };
+        let value = Value::new(parsed, record.holder, record.path.clone());
+        let (media_gs, crop_gs, rotate, user_unit_gs, resources) = {
+            let mut attributes = Attributes {
+                doc,
+                entry,
+                page: record,
+                reader: &mut reader,
+            };
+            (
+                attributes.media()?,
+                attributes.crop()?,
+                attributes.rotate()?,
+                attributes.user_unit()?,
+                attributes.resources(&value)?,
+            )
+        };
+        let media = Corners(media_gs.map(|n| n.exact));
+        let crop = crop_gs.map(|nums| Corners(nums.map(|n| n.exact)));
+        let user_unit = user_unit_gs.exact;
+        let [x1, y1, x2, y2] = media.0;
+        if beyond_gs(x1, x2, user_unit) || beyond_gs(y1, y2, user_unit) {
+            reader.warn(warning(
+                file,
+                "pdf.gs_limit",
+                Some(record.holder),
+                "no gs reference: MediaBox width or height with /UserUnit exceeds 524 292 pt — Ghostscript does not draw such a page; size by the standard",
+            ));
+        }
+        Ok(Page {
+            doc,
+            number,
+            value,
+            media,
+            crop,
+            rotate,
+            user_unit,
+            gs: GsNumbers {
+                media: media_gs,
+                crop: crop_gs,
+                user_unit: user_unit_gs,
+            },
+            resources,
+            warnings: reader.warnings,
+        })
+    }
+
+    /// The page number from 1.
+    pub fn number(&self) -> usize {
+        self.number
+    }
+
+    /// `None` — a direct dictionary in `/Kids`.
+    pub fn id(&self) -> Option<ObjId> {
+        self.value.id()
+    }
+
+    /// The object that holds the page dictionary: its number, and for a direct dictionary in
+    /// `/Kids` the nearest indirect object it lies in: a node, an indirect `/Kids` array (`/Kids 7
+    /// 0 R`) or, if the node is direct too, the nearest indirect object above it. Taken from the
+    /// opening tree, does not depend on the cache (brief S1-31, R3).
+    pub fn holder(&self) -> ObjId {
+        self.value.holder()
+    }
+
+    pub fn dict(&self) -> &Dict {
+        self.value.dict().unwrap_or_else(|| empty())
+    }
+
+    /// The page dictionary as a value.
+    pub(crate) fn value(&self) -> &Value {
+        &self.value
+    }
+
+    pub(crate) fn document(&self) -> &'a Document {
+        self.doc
+    }
+
+    /// MediaBox, normalized.
+    pub fn media_box(&self) -> Rect {
+        self.media.normalized()
+    }
+
+    /// The effective CropBox: the given one or the MediaBox, clamped to the MediaBox.
+    pub fn crop_box(&self) -> Rect {
+        clip(self.crop.unwrap_or(self.media), self.media.normalized())
+    }
+
+    /// 0, 90, 180 or 270.
+    pub fn rotate(&self) -> u16 {
+        self.rotate
+    }
+
+    pub fn user_unit(&self) -> f64 {
+        self.user_unit
+    }
+
+    pub fn resources(&self) -> &Resources<'a> {
+        &self.resources
+    }
+
+    /// Warnings of the `page` step.
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
+    fn place(&self) -> Option<ObjId> {
+        Some(self.value.holder())
+    }
+
+    /// The given box with corners in file order. Media and Crop — with inheritance, checked at
+    /// `page`; Bleed, Trim, Art — the page's own keys, `null` — no key.
+    pub fn declared(&self, kind: BoxKind) -> Result<Read<Option<Corners>>, Error> {
+        let mut reader = self.doc.reader();
+        let value = self.own_box(&mut reader, kind)?;
+        Ok(reader.finish(value))
+    }
+
+    fn own_box(&self, reader: &mut Reader<'_>, kind: BoxKind) -> Result<Option<Corners>, Error> {
+        match kind {
+            BoxKind::Media => return Ok(Some(self.media)),
+            BoxKind::Crop => return Ok(self.crop),
+            _ => {}
+        }
+        let key = kind.key();
+        let file = reader.file();
+        match reader.key(&self.value, key.as_bytes())? {
+            Got::Absent => Ok(None),
+            Got::Missing(target) => Err(malformed(
+                file,
+                self.place(),
+                format!("/{key} refers to a missing object {}", number(target)),
+            )),
+            Got::Found(found) if matches!(found.object(), Some(Object::Null)) => Ok(None),
+            Got::Found(found) => rect_of(reader, found.object(), key, self.place(), None).map(Some),
+        }
+    }
+
+    /// The given box and `/UserUnit` with numbers as gs reads them ([`GsBox`]); no box — `None`. A
+    /// number beyond the gs reading limit is taken exact, with `pdf.gs_limit`.
+    pub fn gs_box(&self, kind: BoxKind) -> Result<Read<Option<GsBox>>, Error> {
+        let mut reader = self.doc.reader();
+        let nums = match kind {
+            BoxKind::Media => Some(self.gs.media),
+            BoxKind::Crop => self.gs.crop,
+            _ => {
+                let key = kind.key();
+                let file = reader.file();
+                match reader.key(&self.value, key.as_bytes())? {
+                    Got::Absent => None,
+                    Got::Missing(target) => {
+                        return Err(malformed(
+                            file,
+                            self.place(),
+                            format!("/{key} refers to a missing object {}", number(target)),
+                        ));
+                    }
+                    Got::Found(found) if matches!(found.object(), Some(Object::Null)) => None,
+                    Got::Found(found) => Some(rect_nums(
+                        &mut reader,
+                        found.object(),
+                        key,
+                        self.place(),
+                        None,
+                    )?),
+                }
+            }
+        };
+        let Some(nums) = nums else {
+            return Ok(reader.finish(None));
+        };
+        let unit = self.gs.user_unit;
+        if nums.iter().chain([&unit]).any(|n| n.beyond) {
+            let file = reader.file();
+            reader.warn(warning(
+                file,
+                "pdf.gs_limit",
+                self.place(),
+                format!(
+                    "no gs reference: number /{} or /UserUnit is beyond the Ghostscript reading range (|integer part| ≥ 2^31); value by the standard",
+                    kind.key()
+                ),
+            ));
+        }
+        Ok(reader.finish(Some(GsBox {
+            corners: nums.map(|n| n.gs),
+            user_unit: unit.gs,
+        })))
+    }
+
+    /// The effective box (§14.11.2, Table 30): Crop — the given one or Media; Bleed, Trim, Art —
+    /// the given one or the effective Crop; everything except Media is clamped to the MediaBox.
+    pub fn effective(&self, kind: BoxKind) -> Result<Read<Rect>, Error> {
+        let mut reader = self.doc.reader();
+        let media = self.media.normalized();
+        let rect = match kind {
+            BoxKind::Media => media,
+            BoxKind::Crop => self.crop_box(),
+            _ => match self.own_box(&mut reader, kind)? {
+                Some(corners) => clip(corners, media),
+                None => self.crop_box(),
+            },
+        };
+        Ok(reader.finish(rect))
+    }
+
+    /// The `/Contents` streams in order (Table 30): a reference to a stream or an array of
+    /// references to streams, direct or by reference. An empty array — `pdf.contents`; `null`, a
+    /// dictionary, a non-stream in the array and a reference to a missing object — a refusal.
+    pub fn contents(&self) -> Result<Read<Vec<Value>>, Error> {
+        let mut reader = self.doc.reader();
+        let file = reader.file();
+        let place = self.place();
+        let mut streams = Vec::new();
+        let found = match reader.key(&self.value, b"Contents")? {
+            Got::Absent => return Ok(reader.finish(streams)),
+            Got::Missing(target) => {
+                return Err(malformed(
+                    file,
+                    place,
+                    format!("/Contents refers to a missing object {}", number(target)),
+                ));
+            }
+            Got::Found(found) => found,
+        };
+        if found.stream().is_some() {
+            streams.push(found);
+            return Ok(reader.finish(streams));
+        }
+        let len = match found.object() {
+            Some(Object::Array(items)) => items.len(),
+            Some(Object::Null) => return Err(malformed(file, place, "/Contents null")),
+            other => {
+                return Err(malformed(
+                    file,
+                    place,
+                    format!(
+                        "/Contents is neither a stream nor an array: {}",
+                        kind_of(other)
+                    ),
+                ));
+            }
+        };
+        if len == 0 {
+            reader.warn(warning(
+                file,
+                "pdf.contents",
+                place,
+                "empty /Contents array (Table 30): no streams",
+            ));
+        }
+        // Поток по номеру — один раз за вызов (бриф S1-32, Р1, место 4): повтор — клон.
+        let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
+        for index in 0..len {
+            let raw = match found.object() {
+                Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
+                _ => None,
+            };
+            if let Some(seen) = raw
+                .and_then(|id| known.get(&id))
+                .and_then(|&at| streams.get(at))
+            {
+                let seen = seen.clone();
+                streams.push(seen);
+                continue;
+            }
+            match reader.item(&found, index)? {
+                Got::Found(item) if item.stream().is_some() => {
+                    if let Some(id) = raw {
+                        known.insert(id, streams.len());
+                    }
+                    streams.push(item);
+                }
+                Got::Found(item) => {
+                    return Err(malformed(
+                        file,
+                        place,
+                        format!("/Contents item is not a stream: {}", kind_of(item.object())),
+                    ));
+                }
+                Got::Missing(target) => {
+                    return Err(malformed(
+                        file,
+                        place,
+                        format!(
+                            "/Contents item refers to a missing object {}",
+                            number(target)
+                        ),
+                    ));
+                }
+                Got::Absent => return Err(malformed(file, place, "no /Contents item")),
+            }
+        }
+        Ok(reader.finish(streams))
+    }
+
+    /// The page `/Group`; `null`, a non-dictionary and a reference to a missing object — a refusal.
+    pub fn group(&self) -> Result<Read<Option<Value>>, Error> {
+        let mut reader = self.doc.reader();
+        let file = reader.file();
+        let group = match reader.key(&self.value, b"Group")? {
+            Got::Absent => None,
+            Got::Missing(target) => {
+                return Err(malformed(
+                    file,
+                    self.place(),
+                    format!("/Group refers to a missing object {}", number(target)),
+                ));
+            }
+            Got::Found(found)
+                if found.stream().is_none() && matches!(found.object(), Some(Object::Dict(_))) =>
+            {
+                Some(found)
+            }
+            Got::Found(found) => {
+                return Err(malformed(
+                    file,
+                    self.place(),
+                    format!(
+                        "page /Group is not a dictionary: {}",
+                        kind_of(found.object())
+                    ),
+                ));
+            }
+        };
+        Ok(reader.finish(group))
+    }
+}
+
+/// Наследуемые атрибуты одной страницы из записей узлов-источников.
+struct Attributes<'r, 'd> {
+    doc: &'d Document,
+    entry: &'d PageEntry,
+    page: &'d Record,
+    reader: &'r mut Reader<'d>,
+}
+
+/// `null` для значения по ссылке без копии.
+static NULL: Object = Object::Null;
+
+/// Значение атрибута после разыменования ссылки из записи. Ссылается на запись
+/// документа, а не копирует её: огромное имя в атрибуте не копируется на каждой
+/// странице (ревью диффа S1-11, перепроверка, п. 2).
+enum Resolved<'d> {
+    Null,
+    Object(&'d Object),
+    Parsed(std::sync::Arc<pdfe_cos::Parsed>),
+    Stream,
+    Bad { kind: &'static str, len: usize },
+    Holder,
+}
+
+impl<'d> Resolved<'d> {
+    /// Значение вида сырого: прямое из записи или прочитанное по ссылке при открытии.
+    fn of(raw: &'d Raw) -> Resolved<'d> {
+        match raw {
+            Raw::Absent | Raw::Value(Object::Null) => Resolved::Null,
+            Raw::Value(object) => Resolved::Object(object),
+            Raw::Bad { kind, len } => Resolved::Bad { kind, len: *len },
+            Raw::Holder => Resolved::Holder,
+        }
+    }
+}
+
+impl<'d> Attributes<'_, 'd> {
+    /// Запись-источник атрибута `key` и было ли выше неё значение.
+    fn source(&self, key: usize) -> Option<(&'d Record, bool)> {
+        let source = self.entry.sources.get(key)?;
+        let record = self.doc.tree.records.get(source.record?)?;
+        Some((record, source.above))
+    }
+
+    /// Сырое значение источника; ссылка разыменовывается, отсутствующий — отказ.
+    fn resolve(
+        &mut self,
+        record: &'d Record,
+        key: usize,
+        name: &str,
+    ) -> Result<Resolved<'d>, Error> {
+        match record.attrs.get(key) {
+            Some(raw) => self.resolve_raw(raw, record.holder, name),
+            None => Ok(Resolved::Null),
+        }
+    }
+
+    /// Сырое значение; ссылка — по объектам, прочитанным при открытии, а вне них
+    /// (`/Resources`) — через `reader`.
+    fn resolve_raw(
+        &mut self,
+        raw: &'d Raw,
+        holder: ObjId,
+        name: &str,
+    ) -> Result<Resolved<'d>, Error> {
+        let file = &self.doc.store;
+        let missing = |id: ObjId| {
+            malformed(
+                file,
+                Some(holder),
+                format!("/{name} refers to a missing object {}", number(id)),
+            )
+        };
+        if let Raw::Value(Object::Ref(id)) = raw
+            && let Some(deref) = self.doc.tree.derefs.get(id)
+        {
+            return match deref {
+                Deref::Missing => Err(missing(*id)),
+                Deref::Failed(error) => Err(error.clone()),
+                Deref::Stream => Ok(Resolved::Stream),
+                Deref::Object(Raw::Value(Object::Null)) => Ok(Resolved::Object(&NULL)),
+                Deref::Object(raw) => Ok(Resolved::of(raw)),
+            };
+        }
+        Ok(match raw {
+            Raw::Absent => Resolved::Null,
+            Raw::Value(Object::Null) => Resolved::Null,
+            Raw::Value(Object::Ref(id)) => match self.reader.get(*id)? {
+                Some(parsed) => Resolved::Parsed(parsed),
+                None => return Err(missing(*id)),
+            },
+            Raw::Value(object) => Resolved::Object(object),
+            Raw::Bad { kind, len } => Resolved::Bad { kind, len: *len },
+            Raw::Holder => Resolved::Holder,
+        })
+    }
+
+    /// Прямоугольник из разрешённого значения.
+    fn rect(
+        &mut self,
+        resolved: &Resolved<'_>,
+        name: &str,
+        place: ObjId,
+    ) -> Result<[Num; 4], Error> {
+        let file = &self.doc.store;
+        let derefs = Some(&self.doc.tree.derefs);
+        match resolved {
+            Resolved::Object(object) => {
+                rect_nums(self.reader, Some(object), name, Some(place), derefs)
+            }
+            Resolved::Parsed(parsed) => match &parsed.body {
+                Body::Object(object) => {
+                    rect_nums(self.reader, Some(object), name, Some(place), derefs)
+                }
+                Body::Stream(_) => {
+                    Err(malformed(file, Some(place), format!("/{name} is a stream")))
+                }
+            },
+            Resolved::Stream => Err(malformed(file, Some(place), format!("/{name} is a stream"))),
+            Resolved::Bad { kind, len } if *kind == "array" => Err(malformed(
+                file,
+                Some(place),
+                format!("/{name} is an array of {len} items, not of 4"),
+            )),
+            Resolved::Bad { kind, .. } => Err(malformed(
+                file,
+                Some(place),
+                format!("/{name} is not an array: {kind}"),
+            )),
+            Resolved::Null | Resolved::Holder => {
+                Err(malformed(file, Some(place), format!("/{name} null")))
+            }
+        }
+    }
+
+    /// MediaBox: обязателен; `null` — отказ, как жалоба Ghostscript; нулевая ширина
+    /// или высота — отказ.
+    fn media(&mut self) -> Result<[Num; 4], Error> {
+        let file = &self.doc.store;
+        let Some((record, _)) = self.source(MEDIA) else {
+            return Err(malformed(
+                file,
+                Some(self.page.holder),
+                "the page and its ancestors have no /MediaBox",
+            ));
+        };
+        let place = record.holder;
+        let resolved = self.resolve(record, MEDIA, "MediaBox")?;
+        if matches!(resolved, Resolved::Null) {
+            return Err(malformed(file, Some(place), "/MediaBox null"));
+        }
+        let corners = self.rect(&resolved, "MediaBox", place)?;
+        let rect = Corners(corners.map(|n| n.exact)).normalized();
+        if rect.width() == 0.0 || rect.height() == 0.0 {
+            return Err(malformed(
+                file,
+                Some(place),
+                "/MediaBox has zero width or height",
+            ));
+        }
+        Ok(corners)
+    }
+
+    /// CropBox: `null` прерывает наследование, как у Ghostscript.
+    fn crop(&mut self) -> Result<Option<[Num; 4]>, Error> {
+        let file = &self.doc.store;
+        let Some((record, above)) = self.source(CROP) else {
+            return Ok(None);
+        };
+        let place = record.holder;
+        let resolved = self.resolve(record, CROP, "CropBox")?;
+        if matches!(record.attrs.get(CROP), Some(Raw::Value(Object::Null))) {
+            if above {
+                self.reader.warn(warning(
+                    file,
+                    "pdf.gs_reading",
+                    Some(place),
+                    "standard: /CropBox null is equal to an absent key, CropBox is inherited from an ancestor (§7.3.7); gs: null stops inheritance, no CropBox",
+                ));
+            }
+            return Ok(None);
+        }
+        self.rect(&resolved, "CropBox", place).map(Some)
+    }
+
+    /// `/Rotate` по правилу Ghostscript: имя и иные типы — 0; не кратное 90 или
+    /// вещественное — `pdf.rotate`; вне рабочего диапазона Ghostscript — ещё
+    /// `pdf.gs_limit`, значение точно по формуле.
+    fn rotate(&mut self) -> Result<u16, Error> {
+        let file = &self.doc.store;
+        let Some((record, above)) = self.source(ROTATE) else {
+            return Ok(0);
+        };
+        let place = Some(record.holder);
+        let resolved = self.resolve(record, ROTATE, "Rotate")?;
+        if matches!(record.attrs.get(ROTATE), Some(Raw::Value(Object::Null))) {
+            if above {
+                self.reader.warn(warning(
+                    file,
+                    "pdf.gs_reading",
+                    place,
+                    "standard: /Rotate null is equal to an absent key, /Rotate is inherited from an ancestor (§7.3.7); gs: null stops inheritance, rotation 0",
+                ));
+            }
+            return Ok(0);
+        }
+        let object = match &resolved {
+            Resolved::Object(object) => Some(*object),
+            Resolved::Parsed(parsed) => match &parsed.body {
+                Body::Object(object) => Some(object),
+                Body::Stream(_) => None,
+            },
+            _ => None,
+        };
+        let mut warn = |code: &'static str, text: String| {
+            self.reader.warn(warning(file, code, place, text));
+        };
+        let (rotate, exact, limit) = match object {
+            Some(Object::Int(value)) => (
+                rotate_int(*value),
+                value % 90 == 0,
+                value.unsigned_abs() > 2_000_000_000,
+            ),
+            Some(Object::Real(value)) => {
+                let value = value.value();
+                if !value.is_finite() {
+                    warn(
+                        "pdf.rotate",
+                        String::from(
+                            "/Rotate is not an integer multiple of 90 (Table 30): rotation 0",
+                        ),
+                    );
+                    warn(
+                        "pdf.gs_limit",
+                        String::from(
+                            "no gs reference: /Rotate is outside the number range; rotation 0",
+                        ),
+                    );
+                    return Ok(0);
+                }
+                (rotate_real(value), false, value.abs() >= 16_777_216.0)
+            }
+            other => {
+                let kind = match (&resolved, other) {
+                    (Resolved::Bad { kind, .. }, _) => kind,
+                    (_, other) => kind_of(other),
+                };
+                warn(
+                    "pdf.rotate",
+                    format!("/Rotate is not a number ({kind}): rotation 0, as gs does"),
+                );
+                return Ok(0);
+            }
+        };
+        if !exact {
+            warn(
+                "pdf.rotate",
+                format!(
+                    "/Rotate is not an integer multiple of 90 (Table 30): rotation {rotate}, as gs does"
+                ),
+            );
+        }
+        if limit {
+            warn(
+                "pdf.gs_limit",
+                format!(
+                    "no gs reference: /Rotate is outside the Ghostscript working range; rotation {rotate} exactly by the formula"
+                ),
+            );
+        }
+        Ok(rotate)
+    }
+
+    /// `/UserUnit` — только у страницы (табл. 30): нет или `null` — 1.0; ≤ 0 — отказ;
+    /// иной тип — `pdf.user_unit` и 1.0, как у Ghostscript. Сырое значение — из записи
+    /// страницы, ссылка прочитана при открытии.
+    fn user_unit(&mut self) -> Result<Num, Error> {
+        const ONE: Num = Num {
+            exact: 1.0,
+            gs: 1.0,
+            beyond: false,
+        };
+        let file = &self.doc.store;
+        let place = Some(self.page.holder);
+        let resolved = self.resolve_raw(&self.page.user_unit, self.page.holder, "UserUnit")?;
+        let kind = match &resolved {
+            Resolved::Null => return Ok(ONE),
+            Resolved::Object(Object::Null) => return Ok(ONE),
+            Resolved::Object(object) => kind_of(Some(object)),
+            Resolved::Parsed(parsed) => match &parsed.body {
+                Body::Object(Object::Null) => return Ok(ONE),
+                Body::Object(object) => kind_of(Some(object)),
+                Body::Stream(_) => kind_of(None),
+            },
+            Resolved::Stream => kind_of(None),
+            Resolved::Bad { kind, .. } => kind,
+            Resolved::Holder => kind_of(None),
+        };
+        let number = match &resolved {
+            Resolved::Object(object) => num_of(object),
+            Resolved::Parsed(parsed) => match &parsed.body {
+                Body::Object(object) => num_of(object),
+                Body::Stream(_) => None,
+            },
+            _ => None,
+        };
+        let value = match number {
+            Some(value) => Some(value),
+            None => {
+                self.reader.warn(warning(
+                    file,
+                    "pdf.user_unit",
+                    place,
+                    format!("/UserUnit is not a number ({kind}): 1.0, as gs does"),
+                ));
+                return Ok(ONE);
+            }
+        };
+        match value {
+            Some(value) if value.exact > 0.0 && value.exact.is_finite() => Ok(value),
+            _ => Err(malformed(
+                file,
+                place,
+                "/UserUnit is not a positive number (Table 30)",
+            )),
+        }
+    }
+
+    /// `/Resources`: нет нигде — `pdf.resources` и пустые ресурсы; `null`, не словарь
+    /// и ссылка на отсутствующий — отказ.
+    fn resources(&mut self, page: &Value) -> Result<Resources<'d>, Error> {
+        let doc = self.doc;
+        let file = &doc.store;
+        let Some((record, _)) = self.source(RESOURCES) else {
+            self.reader.warn(warning(
+                file,
+                "pdf.resources",
+                Some(self.page.holder),
+                "the page and its ancestors have no /Resources (Table 30): resources are empty",
+            ));
+            return Ok(Resources::empty(doc));
+        };
+        let place = Some(record.holder);
+        let resolved = self.resolve(record, RESOURCES, "Resources")?;
+        let refuse = |kind: &str| {
+            malformed(
+                file,
+                place,
+                format!("page /Resources is not a dictionary: {kind}"),
+            )
+        };
+        match resolved {
+            Resolved::Null => Err(refuse("null")),
+            Resolved::Parsed(parsed) => {
+                let id = match record.attrs.get(RESOURCES) {
+                    Some(Raw::Value(Object::Ref(id))) => *id,
+                    _ => return Err(refuse("reference")),
+                };
+                match &parsed.body {
+                    Body::Object(Object::Dict(_)) => {
+                        Ok(Resources::new(doc, Value::whole(parsed, id)))
+                    }
+                    Body::Object(other) => Err(refuse(kind_of(Some(other)))),
+                    Body::Stream(_) => Err(refuse("stream")),
+                }
+            }
+            Resolved::Holder if std::ptr::eq(record, self.page) => {
+                Ok(Resources::new(doc, page.child(Step::key(b"Resources"))))
+            }
+            Resolved::Holder => {
+                // Унаследованный прямой `/Resources` — из закреплённого держателя узла
+                // (бриф S1-32, Р3).
+                let parsed = match &record.pinned {
+                    Some(pinned) => pinned.0.clone(),
+                    None => self.reader.get(record.holder)?.ok_or_else(|| {
+                        malformed(file, place, "object with /Resources is missing")
+                    })?,
+                };
+                let mut path = record.path.clone();
+                path.push(Step::key(b"Resources"));
+                Ok(Resources::new(doc, Value::new(parsed, record.holder, path)))
+            }
+            Resolved::Object(object) => Err(refuse(kind_of(Some(object)))),
+            Resolved::Stream => Err(refuse("stream")),
+            Resolved::Bad { kind, .. } => Err(refuse(kind)),
+        }
+    }
+}

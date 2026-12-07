@@ -1,0 +1,2 @@
+# gs 10.08.0: выбор фильтра у серого 2 и 4 бит с понижением ×2 (gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompressPages=false -dWriteObjStms=false -dWriteXRefStm=false -dOmitInfoDate -dOmitID -dOmitXMP -dMaxInlineImageSize=0 -dDownsampleGrayImages=true -dGrayImageResolution=72 -dGrayImageDownsampleType=/Subsample -dGrayImageDepth=8 -o out.pdf in.pdf; квадрат — половина меньшей стороны, pt); вход, sha256 отсчётов, фильтр
+low14 82dafb0ba7f34ba3cc0e833c3c717fad85f803840207b56764cc0d9f94964328 DCTDecode

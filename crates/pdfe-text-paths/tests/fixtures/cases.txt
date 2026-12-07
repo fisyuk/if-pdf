@@ -1,0 +1,65 @@
+# Случаи синтетики S1-55 (бриф, Р10): имя|страниц|вид|содержимое страницы.
+# Вид: - (свой прямой /Resources), annot, shared (общий косвенный /Resources у всех
+# страниц случая), inherit (/Resources наследуется от узла /Pages), widget.
+# {gid:XY} — коды Identity-H/V: GID Liberation Sans букв X, Y (по 4 hex-цифры).
+# Скрипт — docs/tasks/S1-55/method/s155_gs_fixture.py; страницы идут по порядку строк.
+fill|1|-|BT /F1 24 Tf 10 100 Td (AAB AAB) Tj ET
+fill-twice|1|-|BT /F1 24 Tf 10 100 Td (A) Tj ET BT /F1 24 Tf 10 50 Td (A) Tj ET
+stroke-tz|1|-|BT /F1 48 Tf 50 Tz 2 w 1 Tr 0 0 1 RG 10 100 Td (AB) Tj ET
+fillstroke|1|-|BT /F1 48 Tf -15 Tc 2 Tr 4 w 1 0 0 rg 0 0 1 RG 10 100 Td (AB) Tj ET
+invisible|1|-|BT /F1 24 Tf 3 Tr 10 100 Td (AB) Tj 0 Tr (AB) Tj ET
+clip7|1|-|BT /F1 48 Tf 7 Tr 10 100 Td (AB) Tj ET 0 1 0 rg 0 0 200 200 re f
+clip4|1|-|BT /F1 48 Tf 4 Tr 1 0 0 rg 10 100 Td (AB) Tj ET 0 1 0 rg 0 0 200 200 re f
+t3|1|-|BT /T3 40 Tf 10 100 Td (abab) Tj ET
+t3-clip7|1|-|BT /T3 40 Tf 7 Tr 10 100 Td (ab) Tj ET 0 1 0 rg 0 0 200 200 re f
+t3-stroke|1|-|BT /T3 40 Tf 1 Tr 3 w 0 0 1 RG 10 100 Td (ab) Tj ET
+pattern|1|-|BT /F1 60 Tf /Pattern cs /P scn 10 100 Td (AB) Tj ET
+alpha-tk|1|-|BT /F1 60 Tf -20 Tc /A gs 1 0 0 rg 10 100 Td (AB) Tj ET
+alpha-notk|1|-|BT /F1 60 Tf -20 Tc /AF gs 1 0 0 rg 10 100 Td (AB) Tj ET
+cid-h|1|-|BT /C 24 Tf 10 100 Td <{gid:AB}> Tj ET
+cid-v|1|-|BT /V 24 Tf 100 180 Td <{gid:AB}> Tj ET
+form|1|-|q 1 0 0 1 0 0 cm /X Do Q q 1 0 0 1 0 100 cm /X Do Q
+annot|1|annot|
+marked|1|-|/Span << /ActualText (AB) >> BDC BT /F1 24 Tf 10 100 Td (AB) Tj ET EMC
+quote|1|-|BT /F1 24 Tf 30 TL 10 150 Td 5 2 (A B) " (A) ' ET
+tj-kern|1|-|BT /F1 24 Tf 10 100 Td [(A) -500 (B) 300 (A)] TJ ET
+rise-scale|1|-|BT /F1 24 Tf 5 Ts 150 Tz 10 100 Td (AB) Tj ET
+tm-rot|1|-|BT /F1 24 Tf 0.7071 0.7071 -0.7071 0.7071 60 60 Tm (AB) Tj ET
+ctm|1|-|q 2 0 0 2 0 0 cm BT /F1 12 Tf 5 50 Td (AB) Tj ET Q
+mixed|1|-|BT /F1 24 Tf 10 100 Td (A) Tj /T3 24 Tf (a) Tj /F1 24 Tf (B) Tj ET
+t3-d1color|1|-|BT /T4 40 Tf 0 1 0 rg 10 100 Td (a) Tj ET
+t3-d0big|1|-|BT /T4 40 Tf 0 1 0 rg 60 100 Td (b) Tj ET
+gs-in-bt|1|-|BT /F1 24 Tf 10 100 Td 0 0 1 rg (A) Tj /A gs (B) Tj ET 10 10 50 50 re f
+t1|1|-|BT /T1 24 Tf 10 100 Td (ABC) Tj ET
+t1-skew|1|-|BT /T1S 24 Tf 10 100 Td (ABC) Tj ET
+cff-2048|1|-|BT /CF 24 Tf 10 100 Td (ABC) Tj ET
+cid-fdarray|1|-|BT /CD 24 Tf 10 100 Td <{gid:AB}> Tj ET
+tricky|1|-|BT /TR 24 Tf 10 100 Td (AB) Tj ET
+smask-text|1|-|/SM gs 0 0 1 rg 0 0 200 200 re f
+pattern-cell|1|-|/Pattern cs /PC scn 0 0 200 200 re f
+hidden-bdc|1|-|/OC /L1 BDC BT /F1 24 Tf 10 100 Td (AB) Tj ET EMC
+hidden-form|1|-|/XH Do
+shared-res|2|shared|BT /F1 24 Tf 10 100 Td (AB) Tj ET
+inherited-res|1|inherit|BT /F1 24 Tf 10 100 Td (AB) Tj ET
+annot-shared|1|widget|
+td-tl|1|-|BT /F1 24 Tf 10 150 Td (A) Tj 0 -30 TD (B) Tj T* (A) Tj ET
+tz-ctx|1|-|/XT Do 50 Tz q 1 0 0 1 0 80 cm /XT Do Q
+pattern-ctx|1|-|/XP Do q 0.24 0 0 0.24 0 70 cm /XP Do Q q 0.866025 0.5 -0.5 0.866025 60 90 cm /XP Do Q
+note2|1|-|BT /F1 96 Tf 7 Tr 20 50 Td (A) Tj /T1 96 Tf -1 0 0 1 120 50 Tm (A) Tj ET 0 1 0 rg 0 0 200 200 re f
+clip5|1|-|BT /F1 48 Tf 5 Tr 2 w 0 0 1 RG 10 100 Td (AB) Tj ET 0 1 0 rg 0 0 200 200 re f
+dash|1|-|BT /F1 48 Tf 1 Tr 2 w [6 3] 0 d 0 0 1 RG 10 100 Td (AB) Tj ET
+clip-spaces|1|-|BT /F1 48 Tf 7 Tr 10 100 Td (   ) Tj ET 0 1 0 rg 0 0 200 200 re f
+clip-mixed|1|-|BT /F1 48 Tf 10 100 Td (A) Tj 7 Tr (B) Tj ET 0 1 0 rg 0 0 200 200 re f
+clip-cm|1|-|q 2 0 0 2 0 0 cm BT /F1 24 Tf 7 Tr 5 50 Td (AB) Tj ET 0 1 0 rg 0 0 100 100 re f Q
+clip-ctx|1|-|/XC Do q 0.24 0 0 0.24 0 70 cm /XC Do Q q 0.866025 0.5 -0.5 0.866025 60 90 cm /XC Do Q
+tr-ctx|1|-|/XT Do 1 Tr 2 w q 1 0 0 1 0 80 cm /XT Do Q
+pattern-tr6|1|-|BT /F1 60 Tf -20 Tc 6 Tr 2 w /Pattern cs /P scn 0 0 1 RG 10 100 Td (AB) Tj ET 0 1 0 rg 0 0 200 200 re f
+hidden-clip7|1|-|/OC /L1 BDC BT /F1 48 Tf 7 Tr 10 100 Td (AB) Tj ET EMC 0 1 0 rg 0 0 200 200 re f
+dots|1|-|2 w 1 J BT /D 24 Tf 1 Tr 10 160 Td (A) Tj ET 0 J BT /D 24 Tf 1 Tr 10 120 Td (A) Tj ET BT /D 24 Tf 2 Tr 10 80 Td (A) Tj ET BT /D 24 Tf 0 Tr 10 40 Td (A) Tj ET
+t3-hidden|1|-|/OC /L1 BDC BT /T3 40 Tf 10 100 Td (ab) Tj ET EMC
+t3-stencil|1|-|0 0 1 rg BT /T5 40 Tf 10 100 Td (abc) Tj ET
+t3-d1image|1|-|0 0 1 rg BT /T6 80 Tf 10 60 Td (a) Tj ET
+t3-d1out|1|-|0 0 1 rg BT /T6 80 Tf 10 60 Td (b) Tj ET
+t3-d0w|1|-|0 0 1 RG BT /T6 40 Tf 1 w 10 150 Td (c) Tj 40 w 0 -100 Td (c) Tj ET
+t3-clip-mixed|1|-|BT 7 Tr /F1 48 Tf 10 50 Td (A) Tj /T3 48 Tf (a) Tj ET 0 1 0 rg 0 0 200 200 re f
+t3-space|1|-|BT /T6 40 Tf 10 100 Td (ede) Tj ET

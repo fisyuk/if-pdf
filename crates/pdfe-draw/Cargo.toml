@@ -1,0 +1,41 @@
+[package]
+name = "pdfe-draw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "PDF creation for print: new document, canvas, inks, overprint and transparency, layers, forms, fonts, images"
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+# Крючки тестов (подставной сбой подмножества и тег): только для своих тестов.
+testing = []
+
+[dependencies]
+pdfe-cos = { path = "../pdfe-cos" }
+pdfe-model = { path = "../pdfe-model" }
+pdfe-freetype = { path = "../pdfe-freetype" }
+pdfe-jpeg = { path = "../pdfe-jpeg" }
+pdfe-icc = { path = "../pdfe-icc" }
+subsetter = { version = "=0.2.6", default-features = false }
+png = "0.18"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+sha2 = "0.11"
+libm = "0.2"
+
+[dev-dependencies]
+pdfe-draw = { path = ".", features = ["testing"] }
+pdfe-cos = { path = "../pdfe-cos", features = ["testing"] }
+pdfe-content = { path = "../pdfe-content" }
+pdfe-render = { path = "../pdfe-render" }
+pdfe-color = { path = "../pdfe-color" }
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p pdfe-draw --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "bombs"
+required-features = ["probes"]

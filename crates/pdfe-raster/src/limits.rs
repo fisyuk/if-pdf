@@ -1,0 +1,100 @@
+//! Пределы и работа растеризатора (бриф S1-14, Р11): всё, что растёт по данным пути,
+//! считается до выделения.
+
+/// Limits of one fill or clip region, inclusive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+    /// Edges after flattening and the guard box.
+    pub edges: usize,
+    /// Row records: the sum over edges of the number of rows that an edge crosses (§4.3).
+    pub records: u64,
+    /// The work of this fill or region: edges plus records ([`Work::total`]). The page count is
+    /// kept by the caller (brief S1-14, R11, amendment of the intermediate review, item 4 (b)): it
+    /// puts the remainder of the page limit here, and afterwards adds [`Work::total`] to its count.
+    /// The work of foreign drawing is added the same way — a stroke sums the work of the fills of
+    /// its pieces. By default — no limit.
+    pub work: u64,
+    /// Bytes of the working structures of this fill or region (points, records, segments, the
+    /// result) — checked before allocation. The caller puts the remainder of the page memory limit.
+    /// By default — no limit.
+    pub memory: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            edges: 1 << 22,
+            records: 1 << 25,
+            work: u64::MAX,
+            memory: u64::MAX,
+        }
+    }
+}
+
+/// The work of one fill or clip region.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Work {
+    pub edges: usize,
+    pub records: u64,
+    /// An estimate of bytes of the working structures: points, records, rows, the result.
+    pub memory: u64,
+    /// Pixels inside the clip painted twice by the per-row variant (a narrow cut-out; measurement
+    /// S1-20, step 5v): the result does not repeat them, but gs composes them twice.
+    pub double: u64,
+}
+
+impl Work {
+    /// The work for the page count: edges plus records.
+    pub fn total(&self) -> u64 {
+        (self.edges as u64).saturating_add(self.records)
+    }
+
+    /// The largest of each field.
+    pub fn max(self, other: Work) -> Work {
+        Work {
+            edges: self.edges.max(other.edges),
+            records: self.records.max(other.records),
+            memory: self.memory.max(other.memory),
+            double: self.double.max(other.double),
+        }
+    }
+}
+
+/// A rasterizer failure: the limit `what` (`edges`, `records`, `work`, `memory`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Limit {
+        what: &'static str,
+        need: u64,
+        limit: u64,
+    },
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Limit { what, need, limit } => {
+                write!(f, "{what} limit: need {need}, limit {limit}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub(crate) fn check(what: &'static str, need: u64, limit: u64) -> Result<(), Error> {
+    if need > limit {
+        Err(Error::Limit { what, need, limit })
+    } else {
+        Ok(())
+    }
+}
+
+/// Резерв памяти под `count` элементов; отказ ОС — предел `memory`.
+pub(crate) fn reserve<T>(vec: &mut Vec<T>, count: usize) -> Result<(), Error> {
+    vec.try_reserve_exact(count).map_err(|_| Error::Limit {
+        what: "memory",
+        need: (count as u64).saturating_mul(std::mem::size_of::<T>() as u64),
+        limit: 0,
+    })
+}

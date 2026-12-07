@@ -1,0 +1,8 @@
+Чужой входной CMYK для тестов pdfe-color (бриф S1-15, Р13, вопрос 4): набор gsref-foreign.
+
+CGATS001Compat-v2-micro.icc — Compact-ICC-Profiles/profiles/ архива Debian
+icc-profiles-free_2.4.tar.xz (SHA-256 архива 334241ba6fc3e21b20c17cb99cee85914d5bf04a57adaa7798c981e991f156da),
+8464 байт, SHA-256 73e1ba37d2bad5bab2a964f40a9eed96209666efc067c3322626214bbef234a0, без правок.
+Класс scnr, только A2B0: годится как входной CMYK, но не как выходной. Лицензия — CC0 (LICENSE-CC0).
+
+gsref-foreign.txt — умолчания crates/pdfe-color/profiles/, но cmyk — CGATS.

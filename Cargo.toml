@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "Apache-2.0"
+
+[profile.release.package.subsetter]
+overflow-checks = true
+debug-assertions = true
+
+# Test builds: the hot render crates are optimised. Overflow checks and
+# debug_assertions stay on: with an opt-level other than 0 in the test profile, cargo
+# still passes -C debug-assertions=on. Crates are named one by one; the only keys are
+# opt-level and debug.
+[profile.test.package.pdfe-color]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.test.package.pdfe-render]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.test.package.pdfe-blend]
+opt-level = 2
+debug = "line-tables-only"

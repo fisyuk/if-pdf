@@ -1,0 +1,103 @@
+# ifPDF Engine
+
+ifPDF Engine (`if-pdf-engine`) is an open prepress engine for PDF, written in Rust. It is
+made for prepress work, and for developers who build print automation systems around
+PDF: it works on native PDF, with no intermediate format, and changes only what it is
+asked to change.
+
+## What it does
+
+- **Read:** parser, document model, content interpreter, colour, fonts and images (ISO 32000-2).
+- **Render:** pages to separations, one plate per ink, and composite previews.
+- **Inspect:** file information without rendering: pages and boxes, inks, colour spaces, fonts, PDF/X facts.
+- **Write and edit:** writing, page and content editing, moving objects between documents, creating PDF; inks are first-class objects.
+- **Command line:** `if-pdf-engine` has a subcommand of its own, `info`, and a command line compatible with the Ghostscript command line for PDF work, within what the engine does. A Ghostscript command line that processes PDF keeps working when `gs` is replaced with this program, and the engine's own switches come on top. It is not a Ghostscript clone: what the engine does not do, such as PostScript input or devices other than PDF and raster, is refused with a clear message and exit code.
+
+Standards come first: ISO 32000-2, ICC.1 v4 / ISO 15076-1, PDF/X (ISO 15930). Ghostscript 10.08 is a reference for measured comparison, not the norm.
+
+## Status
+
+Early development, version 0.x: while the major version is 0, the command line and the API may change in any version ([Versioning](CHANGELOG.md#versioning) in the changelog). Ready-made archives for macOS, Linux and Windows are on the [Releases](https://github.com/fisyuk/if-pdf-engine/releases) page.
+
+## Install
+
+### Release archives
+
+A release has one archive per platform and a `SHA256SUMS` file:
+
+| Archive | System |
+|---|---|
+| `if-pdf-engine-<version>-aarch64-apple-darwin.tar.gz` | macOS 11 or later, Apple silicon |
+| `if-pdf-engine-<version>-x86_64-apple-darwin.tar.gz` | macOS 10.12 or later, Intel |
+| `if-pdf-engine-<version>-x86_64-unknown-linux-gnu.tar.gz` | Linux x86_64 with glibc 2.17 or later |
+| `if-pdf-engine-<version>-x86_64-pc-windows-msvc.zip` | Windows 10 or later, x86_64 |
+
+Each archive holds a folder with the program, `LICENSE`, `NOTICE`, `README.md`, `THIRD-PARTY-LICENSES.md` and `RUST-STD-COPYRIGHT.html`. Check the download in the folder where it lies next to `SHA256SUMS`:
+
+```text
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+On Windows, compare the hash that `Get-FileHash <archive>` prints with the line of the archive in `SHA256SUMS`.
+
+On macOS the program is not signed, and Gatekeeper stops a downloaded copy. Remove the quarantine attribute after unpacking:
+
+```text
+xattr -d com.apple.quarantine if-pdf-engine
+```
+
+Or allow the program once: on macOS 14 and earlier, Control-click it in Finder and choose Open; on macOS 15 and later, run it once, then choose Open Anyway in System Settings → Privacy & Security.
+
+On Windows the program is not signed either: SmartScreen warns before it runs, and Smart App Control, when it is on, blocks it.
+
+### From source
+
+Build with Rust 1.100 or later and a C compiler:
+
+```sh
+git clone https://github.com/fisyuk/if-pdf-engine.git
+cd if-pdf-engine
+cargo install --locked --path crates/pdfe-engine-cli
+```
+
+`--locked` builds with the dependency versions recorded in `Cargo.lock`. `cargo install` puts the `if-pdf-engine` program into `~/.cargo/bin`, which must be in your `PATH`.
+
+## First commands
+
+`input.pdf` stands for your file; the test suite runs these commands on every change.
+
+```sh
+# help: devices, switches and how each switch is treated
+if-pdf-engine -h
+
+# document facts as JSON, without rendering
+if-pdf-engine info input.pdf
+
+# separations of page 1 at 72 dpi: one TIFF per ink
+if-pdf-engine -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
+
+# a new PDF with the selected pages
+if-pdf-engine -q -sDEVICE=pdfwrite -sPageList=1 -o selected.pdf input.pdf
+```
+
+## Documentation
+
+The guide is in [docs/guide](docs/guide/README.md): [what the engine does](docs/guide/features.md),
+the [command line](docs/guide/cli.md), [Ghostscript compatibility](docs/guide/compatibility.md),
+[output files and determinism](docs/guide/output.md), the [full help text](docs/guide/cli-help.txt), the
+[diagnostic codes](docs/guide/codes.md), the [`info` schema](docs/guide/info-schema.json),
+[limits and protection](docs/guide/limits.md),
+[using the engine as a library](docs/guide/embedding.md) and the
+[fonts and colour profiles](docs/guide/resources.md) built into the program.
+
+Changes between versions are in [CHANGELOG.md](CHANGELOG.md); the licenses of the third-party code in the program are in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+
+## Ghostscript compatibility
+
+The command line is compatible with the Ghostscript command line for PDF work, within what the engine does; [Ghostscript compatibility](docs/guide/compatibility.md) says what is checked against Ghostscript and where the engine differs.
+
+Ghostscript is a trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated with Artifex.
+
+## License
+
+Apache License 2.0; see `LICENSE` and `NOTICE`. Bundled third-party code (C libraries under `crates/*/vendor/`, fonts, ICC profiles and other data) and the Rust crates built into the program keep their own licenses: see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).

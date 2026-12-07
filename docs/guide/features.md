@@ -1,0 +1,294 @@
+# What the engine does
+
+This page lists what ifPDF Engine does, area by area, and how each feature is reached:
+through the command line (`if-pdf-engine`: a device, a switch or the `info`
+subcommand) or only through the Rust API (a crate of this repository, named in
+brackets). Where a feature is not there yet, the page says how the engine answers
+instead: the error or warning code it reports. Every code is described in
+[Diagnostic codes](codes.md); devices and switches are in the
+[command line](cli.md) page and the [full help](cli-help.txt).
+
+## Reading
+
+- Its own PDF parser: objects, classic and stream cross-reference data, files with
+  incremental updates (`pdfe-cos`). Every command reads its input with it.
+- Stream filters Flate, LZW, ASCII85, ASCIIHex and RunLength, with a budget on decoded
+  bytes (`pdfe-cos`); a stream over the budget stops reading with `pdf.limit`.
+- The document model: pages, page boxes, resources and their inheritance, annotations,
+  optional content (`pdfe-model`).
+- Print settings of the document: output intents, which annotations are printed, PDF 2.0
+  files (`pdfe-model`).
+- Damaged input gives an error, never a crash: `pdf.malformed` when the file cannot be
+  read. Encrypted PDF is refused with `pdf.encrypted`.
+- The content interpreter: graphics state, drawing events and the inks a page uses
+  (`pdfe-content`).
+- File facts without rendering: inks, fonts, images, transparency, layers. On the
+  command line `if-pdf-engine info input.pdf` prints them as JSON (`pdfe-info`);
+  a report over a limit stops with `info.limit`.
+
+## Rendering to plates
+
+Every raster device of the command line draws pages with this renderer
+(`pdfe-render`, `pdfe-raster`, `pdfe-color`).
+
+- A comparison bench: the test suite renders synthetic pages with the engine and with
+  Ghostscript 10.08.0 and compares the plates (`gsref`, a development tool that is not
+  part of the program).
+- Paths: filling and clipping (`pdfe-raster`).
+- Strokes and dash patterns: geometry, stroke adjustment (`/SA`) and thin lines by
+  ISO 32000-2 (`pdfe-raster`).
+- Colour: DeviceGray, DeviceRGB, DeviceCMYK, ICC-based spaces, Separation, DeviceN,
+  Indexed, functions and overprint (`pdfe-color`, `pdfe-icc`).
+- Where Ghostscript and the standard disagree, the engine follows the standard and
+  says so with the warning `pdf.by_standard`; see
+  [Ghostscript compatibility](compatibility.md).
+- Images: DCT, JPEG 2000, JBIG2 and CCITT data, masks, `/Decode`, 16-bit samples,
+  interpolation (`pdfe-image`, `pdfe-jpeg`, `pdfe-jpx`).
+- Text: Type 1, TrueType, CFF and Type 3 fonts through FreeType, every text rendering
+  mode (`Tr`), text used as a clip (`pdfe-font`, `pdfe-freetype`).
+- Stroked text (`Tr` 1, 2, 5 and 6), also when it clips; where text is drawn by the
+  standard rather than as Ghostscript draws it, one warning says so.
+- Glyph widths of CID-keyed CFF fonts.
+- Fonts that are not embedded: simple fonts get a substitute chosen by the font flags,
+  with widths fitted to the PDF; `Symbol` and `ZapfDingbats` get the engine's own Type 1
+  substitutes, with their standard encodings and the widths of the Adobe core font
+  metrics; predefined Adobe CMaps and embedded CMap streams, with `usecmap`; CID fonts
+  without a glyph or not embedded are drawn with a bundled CJK substitute (`pdfe-font`).
+  The `info` report gives the CMap of each font; [fonts and colour
+  profiles](resources.md) lists what is bundled.
+- Axial and radial shadings (types 2 and 3) (`pdfe-render`).
+- Function-based and mesh shadings (types 1 and 4 to 7), and strokes painted with a
+  shading.
+- Rare shading cases: sampled functions with two inputs, `Order 3`, more than eight
+  outputs, Lab and ICC spaces with a `Range` outside 0 to 1. An ICC space with a
+  narrow `Range` inside an Indexed table or a soft mask stops with `render.not_ready`.
+- Transparency: groups, soft masks, blend modes (`/BM`), spot inks, text and images with
+  their `/SMask`, strokes and shadings inside groups, the SoftLight blend mode at 8 and
+  16 bits (`pdfe-blend`).
+- Optional content (`/OC`) and the choice of printed annotations; on raster devices
+  `-dShowAnnots=false` leaves annotations out.
+- Annotation appearances (`/AP`) on the plates; form fields without an appearance are
+  drawn as Ghostscript draws them.
+- Anti-aliasing and an sRGB or gray preview made from the plates, written as PNG or
+  JPEG, all with the engine's own renderer (`pdfe-preview`). On the command line this is
+  the print proof: `png16m`, `jpeg`, `pnggray` and the other devices marked `*` in the
+  help, with `-difPDFProof`; without it the same devices draw in the device colour
+  space by the standard, the device profile in the file.
+- Fill and stroke (`B`) with a shading pattern, and overprint inside a shading
+  transparency group, match the Ghostscript output.
+- Patterns: a tiling cell and a shading pattern are drawn from the graphics state of the
+  stream in which the pattern became the colour (ISO 32000-2, 8.7.3); text filled or
+  stroked with a pattern; forms without `/Resources`. Text and paths painted with a
+  pattern under transparency (`Tr` 2, `B`, `b`) are drawn in an implicit group.
+- Colour inside transparency groups: Separation and DeviceN with process colorants,
+  the `All` colorant, a soft mask group whose `/CS` is a CIE-based space.
+- Images painted with overprint under a soft mask, with and without spot inks; a
+  luminosity mask with a CIE-based `/CS` is drawn without colour management, with a
+  warning for Lab.
+- Cases found in public test sets: WinAnsi encoding, strokes inside a `d1` glyph,
+  Multiple Master Type 1 fonts, signature and button widgets without an appearance,
+  cross-reference generations above 65535, `/DefaultRGB` taken from the resources of
+  the current stream.
+- No "cannot do" refusals for the SoftLight blend mode, for `/DefaultGray`,
+  `/DefaultRGB` and `/DefaultCMYK` (ISO 32000-2, 8.6.5.6) and for tiling patterns.
+- Transparency at 16 bits per sample, for 16-bit plates (`pdfe-separate`; on the
+  command line `tiff64nc` and `psdcmyk16`).
+- Rendering in bands at device resolution (1200 to 4000 dpi): memory use does not grow
+  with the resolution, plates are written to TIFF or BigTIFF as they are drawn, and
+  bands are painted on all cores.
+- Render keys on the CMYK raster devices: `-dFILTERIMAGE`, `-dFILTERTEXT` and
+  `-dFILTERVECTOR` leave out the objects of a kind; `-dOverprint=/disable` paints
+  every object without overprint; `-dNOTRANSPARENCY` paints without opacity, blend
+  modes and soft masks.
+- Colour keys on the CMYK raster devices: `-dRenderIntent` replaces the rendering
+  intent of every object; `-sVectorICCProfile`, `-sImageICCProfile` and
+  `-sTextICCProfile`, with the intent, black point and black preservation keys of the
+  same three kinds, set the conversion of the objects of one kind; `-sProofProfile`
+  converts every colour through a proof profile on the way to the output profile;
+  `-dKPreserve=1` or `2` preserves black where CMYK object colour is converted. A
+  page with transparency stops with `render.not_ready` when a proof profile is given.
+  `-sDeviceLinkProfile` sends the process plates of the rendered page through a CMYK to
+  CMYK device link profile; spot plates stay as they are.
+- `-dBlackText` and `-dBlackVector`, with `-dBlackThresholdL` and `-dBlackThresholdC`,
+  on the CMYK raster devices: near-black text and vector objects become pure K before
+  the page is drawn, by the same rules as on `pdfwrite`.
+- Colour by the standard (clauses of ISO 32000-2):
+  - DeviceGray, Lab with its `/WhitePoint` (8.6.5.4), CalRGB and CalGray through a
+    version 4 profile, Indexed (8.6.6.3) and overprint mode 1 (8.6.7);
+  - the rendering intent of a transparency group, also inside a soft mask (11.6.6), and
+    an unknown `/Intent` read as RelativeColorimetric (8.6.5.8);
+  - ink names: `N`, `No`, `Non` and the empty name are inks with their own plate, only
+    `All` and `None` are special (8.6.6.4); Cyan, Magenta, Yellow and Black of a
+    Separation or DeviceN without `/Process` are the process inks (8.6.6.4), and the
+    `/Process` `/Components` of an NChannel space are process components by place
+    (8.6.6.5);
+  - an ICCBased space whose profile cannot be used paints through its `/Alternate`
+    (8.6.5.5);
+  - a form without `/Resources` takes its names from the page (7.8.3);
+  - the blend modes Hue, Saturation, Color and Luminosity in real numbers (11.3.5.3);
+  - a page group whose `/CS` differs from the output composes the page in that space
+    (11.4.7), and device colour in a group with an ICCBased `/CS` is read in the
+    group's space (11.7.2);
+  - `/UseBlackPtComp` of the graphics state (8.6.5.9), and black point compensation by
+    ISO 18619 at the Perceptual and Saturation intents.
+
+  [Ghostscript compatibility](compatibility.md) lists where Ghostscript is known to
+  differ.
+
+## Separations
+
+- CMYK plates as TIFF (LZW), PNG or JPEG files, 8 or 16 bits per sample
+  (`pdfe-plates`, `pdfe-separate`), or as the channels of one PSD file per page. On the
+  command line `tiffsep` writes 8-bit TIFF plates, LZW-compressed or, with
+  `-sCompression=none`, uncompressed, and `psdcmyk` and `psdcmyk16` write the plates of
+  a page as the channels of a PSD file at 8 or 16 bits; PNG, JPEG and 16-bit TIFF plates
+  are in the Rust API only.
+- Spot inks: a plate for each spot ink, and spot inks in the composite through their
+  CMYK equivalents.
+- A composite CMYK image built from the process plates, spot colours through their
+  alternate colour space: `tiff32nc`, `tiff64nc` (16 bits), `pamcmyk32` and `jpegcmyk`.
+- Downscaling: the page rendered at `-r` and each block of N × N pixels reduced to one,
+  plates and composite (`-dDownScaleFactor=N`, N from 1 to 8, on `tiffsep`,
+  `tiffscaled32`, `psdcmyk` and `psdcmyk16`; `jpegcmyk` takes only 1); in the Rust API —
+  the `downscale` field of the separation options, where the JPEG composite above N = 1
+  is not compared with Ghostscript.
+- Resolution per axis and fractional (`-r150x300`, `-r100.5`), a fixed canvas (`-g`,
+  `-dFIXEDMEDIA` with `-sPAPERSIZE`, `-dDEVICEWIDTHPOINTS` or `-dDEVICEWIDTH`) and a page
+  fitted to the canvas (`-dPDFFitPage`, `-dFitPage`) on CMYK devices; in the Rust API —
+  the `resolution` and `media` fields of the render and separation options.
+- A page that uses something rendering does not support yet stops with
+  `render.not_ready`; with `-difPDFDraft` it is skipped instead and listed in
+  `render.draft` warnings.
+
+## Documents and writing
+
+- A document is opened, changed and saved; changes are grouped in transactions that roll
+  back as a whole (`pdfe-model`). A document with a certification signature that forbids
+  changes (DocMDP, P = 1) is not written incrementally with changes.
+- Full writing: untouched objects are copied as raw bytes with their object numbers,
+  `/ID` is kept, and the same input gives the same bytes (`pdfe-cos`). On the command
+  line `pdfwrite` writes this way.
+- Incremental writing: the original file as is, plus a new section (Rust API).
+- Compressed streams of the engine's own, object streams and cross-reference streams in
+  the output.
+- Writing only the objects reachable from the document; with `pdfwrite`, objects of
+  pages left out are not written.
+- Pages placed as forms on a new page (`pdfe-model`).
+- The command line: Ghostscript-style switches and their classes, `-c`, `@` files, exit
+  codes; devices `nullpage`, `pdfwrite` (joining inputs, page selection, page boxes,
+  `-dNoUserUnit`), `tiffsep`, `tiff32nc`, `tiffscaled32`, `tiff64nc`, `pamcmyk32`,
+  `psdcmyk`, `psdcmyk16`, `jpegcmyk`, `inkcov` and `ink_cov` (`-dUsePDFX3Profile`); the
+  print proof on RGB and gray devices with `-difPDFProof`, and output in the device
+  colour space without it; its own version and help; the [diagnostic codes](codes.md).
+- Whole-document changes of the kind Ghostscript's `pdfwrite` makes:
+  - downsampling and recompressing images (`pdfe-downsample`); on the command line the
+    `pdfwrite` switches `-dDownsample*Images`, `-d*ImageResolution` and the image
+    filter switches;
+  - transparency flattening (`pdfe-flatten`, Rust API): finding transparency,
+    neutralising leftover transparency keys, a raster of a flattened page with its spot
+    inks; parts that are not available yet stop with `flatten.not_ready`. On the command
+    line it runs when `pdfwrite` writes a version below PDF 1.4; `-dHaveTransparency=false`
+    is refused with `switch.unsupported`;
+  - keeping, removing or stamping annotations into the page content (`pdfe-content`);
+    on `pdfwrite`, `-dPreserveAnnots`, `-dShowAnnots`, `-dPrinted` and `-dShowAcroForm`
+    choose them as Ghostscript does: an annotation outside the kept set is stamped into
+    the content when it is printable and removed otherwise;
+  - embedding fonts that are not embedded, simple and CID fonts (`pdfe-font`); on the
+    command line `-dEmbedAllFonts` and `-dEmbedSubstituteFonts`;
+  - text to outlines (`pdfe-text-paths`); on the command line `-dNoOutputFonts` on
+    `pdfwrite`;
+  - repairing damaged input (`pdfe-cos`): the command line repairs what Ghostscript
+    repairs, with a warning for each kind; `--repair` adds the repairs where there are
+    several candidates, and `-dPDFSTOPONERROR` narrows them; `info --repair` reports on
+    the repaired file;
+  - lowering the PDF version (`pdfe-version`): on the command line `-dCompatibilityLevel`
+    from 1.3 to 1.7 below the version of the input flattens transparency below PDF 1.4 to
+    a CMYK output profile and resolves optional content below PDF 1.5, removing what is
+    hidden; what the level cannot carry (JBIG2 and JPEG 2000 images, 16-bit images,
+    OpenType fonts, `/UserUnit`) stops the run with `version.lower`;
+    `-dCompatibilityLevel=2` writes the PDF 2.0 header and changes nothing else, and a
+    graphics state with transfer functions stops it with `version.lower`;
+  - converting the colour of a document to CMYK, gray or RGB and keeping black text and
+    vectors black (`pdfe-transform`); on the command line
+    `-sColorConversionStrategy=CMYK`, `=Gray` and `=RGB` convert colour, images,
+    shadings, resources, transparency groups and the page through ICC profiles
+    (`-sOutputICCProfile`, without it the built-in print profile, sGrey or sRGB), drop
+    output intents and the PDF/X and PDF/A claims with a `conform.dropped` warning;
+    `-dPreserveSeparation=false` and `-dPreserveDeviceN=false` convert the spot colours
+    whose alternate is the target space, and `-dKPreserve` preserves black in a CMYK
+    conversion.
+
+  Not yet: converting every spot ink to process colours for the whole document, and
+  device-independent colour (`-sColorConversionStrategy=UseDeviceIndependentColor` and
+  `=sRGB` are refused with `switch.unsupported`).
+
+**Not yet.** The `txtwrite` device (text extraction) is refused with
+`device.unsupported`.
+
+## Editing
+
+- Several edits of one document in memory, written in one pass (`pdfe-model`).
+- Pages: add, remove, reorder; page boxes, rotation, `/UserUnit` (`pdfe-model`). On the
+  command line `pdfwrite` selects pages, applies `-dUseCropBox` and the other box
+  switches, and removes `/UserUnit` with `-dNoUserUnit`.
+- Content placed above or below a page, with the graphics state of the page isolated
+  (`pdfe-content`).
+- Resources and annotations: add and remove.
+- Editing a content stream by span: only the span changes, the rest stays byte for byte.
+
+## Moving between documents
+
+- A page as a form XObject in another document (`pdfe-model`).
+- A page as a page: annotations stay annotations and form fields go into `/AcroForm`.
+  On the command line `pdfwrite` joins several inputs this way; what does not come
+  along is reported with `transfer` warnings.
+- Optional content and output intents come along, with one map of copied objects per
+  target document.
+
+## Creating
+
+All of this is in the Rust API (`pdfe-draw`).
+
+- A new document and pages with page boxes, `/Info` and XMP metadata kept in step.
+- A canvas: paths, fill, stroke, clipping, graphics state.
+- Inks: spot inks, `All` and `None`, DeviceN sets.
+- Overprint, transparency and groups; a soft mask outside the described cases is
+  refused with `draw.mask_group`.
+- Layers: optional content groups and marked content.
+- Forms, and repeats by reference to one form.
+- Fonts: embedded subsets, `ToUnicode`, text as outlines.
+- Images: JPEG without re-encoding, PNG, TIFF, masks, ICC profiles.
+
+## Inks and colour edits
+
+- Replacing a spot ink with process colours while keeping overprint, with a choice of
+  what happens to zero tones under overprint (keep, erase, erase in vectors only); the
+  list of inks and their CMYK equivalents (`pdfe-inks`). The `info` report lists the
+  inks too.
+- Changing the overprint and the colour of content parts chosen by explicit rules:
+  by side, colour and layer; overprint keys; vector colours as gray, CMYK, CMYK from
+  gray or a Separation; images in DeviceGray and Indexed over it as CMYK from gray
+  (`pdfe-inks`). Rules the engine cannot apply stop with a `parts` error.
+- Output intents: set, replace or remove, also from a profile file (Rust API,
+  `pdfe-output-intent`).
+- Facts for PDF/X in the `info` report: version, page boxes, `/Trapped`, font embedding,
+  transparency, output intent.
+
+## Print standards
+
+- PDF/X: a check by the parts of ISO 15930 (`pdfe-pdfx` on the shared mechanism
+  `pdfe-conform`); rules that are not implemented are reported as not checked. Keeping a
+  claim of conformance when a document is edited and written, or dropping the claim;
+  `pdfwrite` drops a claim that its edit breaks or that cannot be checked, with a
+  warning. Conversion to PDF/X (`pdfe-pdfx`): on the command line `-dPDFX=1` (PDF/X-1a)
+  and `=3` (PDF/X-3) make `pdfwrite` write PDF 1.3 with transparency flattened, and `=4`
+  writes PDF/X-4 in PDF 1.6; pages get a TrimBox and, under `=3` and `=4`, a BleedBox
+  where they have none, and transfer functions are removed. The output intent comes from
+  a pdfmark definition file; `=4` writes the PDF/X-4 claim when the written file passes
+  the PDF/X-4 check, `=1` and `=3` only the claim of the definition file's `/DOCINFO`.
+  `-dPDFACompatibilityPolicy` chooses what happens when the file cannot conform.
+- PDF/A: a check by ISO 19005-1, -2 and -3 at levels A, B and U: structure, metadata,
+  graphics and font rules, including XMP extension schemas (`pdfe-pdfa`); conversion to
+  PDF/A (Rust API). On the command line `-dPDFA` makes `pdfwrite` write PDF/A-1b, -2b or
+  -3b, and `-dPDFACompatibilityPolicy` chooses what happens when the file cannot
+  conform.

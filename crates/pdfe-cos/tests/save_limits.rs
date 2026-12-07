@@ -1,0 +1,122 @@
+//! Бомбы и пределы записи (бриф S1-25, A8, Р13): свой выход всегда открывается теми же
+//! пределами. Замеры времени на 10⁶ объектов — стенд `save_stand --bombs` (release).
+//! Пределы дописывания — у продукта (бриф S1-51, Т1): `pdfe-incremental/tests/save_limits.rs`.
+use std::collections::BTreeSet;
+
+use pdfe_cos::testing::compare::{Failure, roundtrip_with};
+use pdfe_cos::testing::{Builder, RED, Row};
+use pdfe_cos::{
+    Bytes, Dict, ErrorKind, Layout, Limits, ObjId, Object, Put, SaveOptions, Store, StreamData,
+    Version,
+};
+
+fn full() -> SaveOptions {
+    SaveOptions {
+        layout: Layout::Classic,
+        ..SaveOptions::default()
+    }
+}
+
+fn base(trailer: &str, extra: impl FnOnce(&mut Builder, &mut Vec<(u32, Row)>)) -> Vec<u8> {
+    let mut builder = Builder::new("1.7");
+    let mut rows = builder.base(RED);
+    extra(&mut builder, &mut rows);
+    let xref = builder.table(&rows, trailer);
+    builder.startxref(xref);
+    builder.0
+}
+
+fn refusal(
+    bytes: &[u8],
+    limits: &Limits,
+    options: &SaveOptions,
+    edit: impl FnOnce(&mut Store) -> Result<(), pdfe_cos::Error>,
+) -> pdfe_cos::Error {
+    match roundtrip_with(bytes, limits, options, &BTreeSet::new(), edit) {
+        Err(Failure::Save(error)) => error,
+        other => panic!("ждали отказ записи, а не {:?}", other.map(|_| ())),
+    }
+}
+
+#[test]
+fn hostile_size_is_a_limit_without_a_table() {
+    // /Size 4·10⁹ при паре объектов: полная запись — Limit, таблица не строится.
+    let bytes = base("/Size 4000000000 /Root 1 0 R", |_, _| {});
+    let started = std::time::Instant::now();
+    let error = refusal(&bytes, &Limits::default(), &full(), |_| Ok(()));
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert!(started.elapsed().as_secs() < 5);
+    // Таблица 0 51 при /Size 10⁶: номер нового объекта — 51, полная запись — Limit.
+    let bytes = base("/Size 1000000 /Root 1 0 R", |builder, rows| {
+        for number in 5..51 {
+            let at = builder.obj(number, 0, b"null");
+            rows.push((number, Row::At(at, 0)));
+        }
+    });
+    let error = refusal(&bytes, &Limits::default(), &full(), |store| {
+        assert_eq!(store.add(Put::Object(Object::Null))?, ObjId::new(51, 0));
+        Ok(())
+    });
+    assert_eq!(error.kind, ErrorKind::Limit);
+}
+
+#[test]
+fn output_above_file_bytes_is_a_limit() {
+    let bytes = base("/Size 5 /Root 1 0 R", |_, _| {});
+    let limits = Limits {
+        file_bytes: bytes.len() + 1_000,
+        ..Limits::default()
+    };
+    // Без сжатия: данные пишутся как есть.
+    let plain = SaveOptions {
+        compress: false,
+        ..full()
+    };
+    let error = refusal(&bytes, &limits, &plain, |store| {
+        store.add(Put::Stream {
+            dict: Dict::default(),
+            data: StreamData::Plain(Bytes::from(vec![b' '; 900])),
+        })?;
+        Ok(())
+    });
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert!(error.message.contains("output"), "{error}");
+}
+
+#[test]
+fn long_reference_chain_is_stripped_without_recursion() {
+    // Цепочка ссылок 1 → 2 → … → N: обход Р10 и запись — без рекурсии по ссылкам.
+    const COUNT: u32 = 200_000;
+    let limits = Limits {
+        entries: 2 * COUNT as usize,
+        ..Limits::default()
+    };
+    let mut store = Store::new(Version { major: 1, minor: 7 }, &limits);
+    for number in 1..=COUNT {
+        let next = if number < COUNT {
+            Object::Array(vec![Object::Ref(ObjId::new(number + 1, 0))])
+        } else {
+            Object::Null
+        };
+        store.add(Put::Object(next)).unwrap();
+    }
+    let lost = store.add(Put::Object(Object::Bool(true))).unwrap();
+    store
+        .set_trailer(
+            pdfe_cos::Name::new("Root"),
+            Some(Object::Ref(ObjId::new(1, 0))),
+        )
+        .unwrap();
+    let saved = store
+        .save(&SaveOptions {
+            layout: Layout::Classic,
+            strip_unreachable: true,
+            verify: false,
+            compress: false,
+        })
+        .unwrap();
+    assert_eq!(saved.summary.dropped.unreachable, 1);
+    assert_eq!(saved.summary.rewritten, COUNT as usize);
+    let output = pdfe_cos::File::open(saved.bytes, &limits).unwrap();
+    assert!(output.get(lost).unwrap().is_none());
+}

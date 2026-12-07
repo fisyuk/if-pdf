@@ -1,0 +1,322 @@
+ifPDF Engine 0.1.0
+
+Usage:
+  if-pdf-engine [switches] [file.pdf ...]  gs-style command line
+  if-pdf-engine info [--repair] <file.pdf> document facts as JSON, no rendering
+  if-pdf-engine --version                  engine version
+  if-pdf-engine -h                         this help (also -? and --help)
+
+Command lines written for Ghostscript 10.08.0 to work on PDF run here with the
+same switches, devices, GS_OPTIONS and GS_DEVICE, as far as the engine goes.
+Switches the engine cannot use are skipped, silently or with a warning, or stop
+the run with exit code 1 and a message; the class of each is listed below.
+
+Common switches:
+  device       -sDEVICE=<name> (list below)
+  output       -o <file> or -sOutputFile=<file>; %d in the name numbers pages, - is stdout
+  resolution   -r<dpi>
+  pages        -dFirstPage=<n> -dLastPage=<n> or -sPageList=<list>
+  quiet        -q: no banner, no progress lines
+  arguments    @<file> takes more arguments from a file
+  = or #       -sDEVICE#tiffsep is the same as -sDEVICE=tiffsep
+
+Devices:
+  available: nullpage pdfwrite tiffsep tiff32nc pamcmyk32 inkcov ink_cov png16m* pngalpha* png16malpha* jpeg* tiff24nc* pnggray* jpeggray* tiffgray* tiff64nc psdcmyk psdcmyk16 jpegcmyk tiffscaled32
+  not available yet:
+  * output in the device colour space; also a print proof with -difPDFProof
+  -dNODISPLAY is nullpage
+  not supported: pbmraw pngmono pngmonod bbox txtwrite tiffsep1 tiff48nc png48 png256 psdrgb psdrgb16 tiffscaled ps2write eps2write docxwrite pdfimage8 pdfocr8 xpswrite
+
+Switches (class on CMYK / RGB and gray devices; on nullpage output switches have no action):
+  -sOutputFile: supported; output file; %d, %0Nd, %Nd, %ld, %x, %%; - for stdout
+  -sDEVICE: supported; device
+  -dNODISPLAY (value: true): supported; null device; stronger than -sDEVICE
+  -r (value: a whole dpi, the same for X and Y): supported; resolution; without -r: 72, inkcov and ink_cov 75
+  -r (value: X and Y from 1 to 1000000): supported / refused (exit 1); fractional resolution or different X and Y; RGB and gray devices, with or without the print proof, take one whole dpi
+  -r: refused (exit 1); resolution above 1000000
+  -g: supported / refused (exit 1); canvas WxH pixels, fixed as with -dFIXEDMEDIA; RGB and gray devices, with or without the print proof, take the page size
+  -dFIXEDMEDIA: supported / refused (exit 1); fixed canvas: the page at the lower left, not scaled; any value, false too, as gs; RGB and gray devices, with or without the print proof, take the page size
+  -dPDFFitPage -dFitPage: supported / refused (exit 1); the page fitted to the canvas: a quarter turn by orientation, scaled and centred; any value, false too, as gs; RGB and gray devices, with or without the print proof, take the page size
+  -dDEVICEWIDTH -dDEVICEHEIGHT (value: an integer 1 to 1000000): supported / refused (exit 1); canvas side in pixels; RGB and gray devices, with or without the print proof, take the page size
+  -dDEVICEWIDTH -dDEVICEHEIGHT: refused (exit 1); a canvas side is a whole number of pixels
+  -dDownScaleFactor (value: an integer 2 to 8) on jpegcmyk: refused (exit 1); a factor above 1 is not supported on jpegcmyk: gs output there is not the JPEG of the tiffscaled32 raster
+  -dDownScaleFactor: supported / refused (exit 1); N x N pixel blocks averaged into one on tiffsep, tiffscaled32, psdcmyk and psdcmyk16, a whole number 1 to 8, -r at least N; jpegcmyk takes 1 only; no effect on the other CMYK devices, as gs; device geometry on RGB and gray devices is not supported
+  -sNupControl (value: , 1x1): no action / refused (exit 1); one page per sheet, as without the switch; device geometry on RGB and gray devices is not supported
+  -sNupControl: refused (exit 1); device geometry is not supported
+  -dFirstPage -dLastPage (value: an integer): supported; pages of each input after the switch
+  -sPageList: supported; pages of each input after the switch, in increasing order; stronger than FirstPage and LastPage
+  -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: true): supported; page box; with several, per page the first of Bleed, Trim, Art, Crop that the page has with an area, else MediaBox
+  -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: false): no action; gs default false; MediaBox
+  -dShowAnnots (value: false): supported; no annotations
+  -dShowAnnots (value: true): no action; gs default true; annotations shown
+  -dPrinted (value: true): no action; gs default true; print mode of annotations and layers
+  -dPrinted (value: false): by file; screen mode: refused if a selected page has an annotation the modes draw differently, or /OCProperties /D has /AS
+  -dNoUserUnit (value: true): supported; /UserUnit removed from the selected pages in memory before rendering
+  -dNoUserUnit (value: false): no action; gs default false; /UserUnit applied
+  -sDefaultGrayProfile: supported; on gray devices: refused (exit 1); without -difPDFProof: supported (the DeviceGray source on RGB devices too, and on gray devices it is not the device profile); ICC profile of DeviceGray; default is ours: sGrey; the gray print proof keeps its own sGrey as the target, so it cannot take another DeviceGray profile
+  -sDefaultCMYKProfile: supported; ICC profile of DeviceCMYK; default is ours: ISO Coated v2
+  -sDefaultRGBProfile: supported / refused (exit 1); on gray devices: supported; without -difPDFProof: supported (the DeviceRGB source on gray devices too, and on RGB devices it is not the device profile); ICC profile of DeviceRGB; default is ours: sRGB; the RGB print proof keeps its own sRGB as the target, so it cannot take another DeviceRGB profile
+  -sOutputICCProfile: supported / refused (exit 1); without -difPDFProof: supported (device profile of RGB and gray devices without the print proof (RGB or GRAY; default is ours: sRGB, sGrey); the file carries it); output (print) profile; default is ours: ISO Coated v2; the print proof always ends in its own sRGB, and gs on RGB devices takes this profile as the device profile, so the colour would differ
+  -dUsePDFX3Profile: by file; output profile and DeviceCMYK source, also of the print proof: the output intent profile (=0 or no number: the first intent, =N: intent N+1); refused unless CMYK or with -sOutputICCProfile; on RGB and gray devices without the print proof refused when the file has the intent (gs proofs with it: use -difPDFProof -dUsePDFX3Profile)
+  -sUseOutputIntent: no action; gs 10.08.0 output does not change with it, alone or with -dUsePDFX3Profile
+  -dBlackPtComp (value: 1): supported / no action; without -difPDFProof: supported; black point compensation with the output profile, passed to the renderer explicitly; without the switch: on (the gs rule at the default relative colorimetric intent); the print proof always uses it
+  -dBlackPtComp (value: 0): supported / refused (exit 1); without -difPDFProof: supported; no black point compensation with the output profile; the print proof always converts print to sRGB with it
+  -dTextAlphaBits -dGraphicsAlphaBits (value: 1): no action / supported; no anti-aliasing; gs default 1, on pngalpha 4
+  -dTextAlphaBits -dGraphicsAlphaBits (value: 2, 4): ignored with a warning / supported; anti-aliasing: RGB and gray devices; plates are drawn without it
+  -dOverprint (value: /simulate): no action; without -difPDFProof: refused (exit 1) (RGB and gray devices without the print proof do not overprint (ISO 32000-2 8.6.7); use -difPDFProof); plates overprint by themselves; the proof always simulates
+  -dOverprint (value: /enable): no action; plates overprint by themselves; the proof always simulates
+  -dOverprint (value: /disable): supported / refused (exit 1); without -difPDFProof: no action (RGB and gray devices without the print proof do not overprint anyway (ISO 32000-2 8.6.7)); every object knocks out: /OP, /op, /OPM of the graphics state are not applied; CMYK devices only
+  -dFILTERIMAGE -dFILTERTEXT -dFILTERVECTOR (value: true): supported / refused (exit 1); objects of the kind are not painted (image: images and stencil masks; text: glyphs; vector: fills, strokes, shadings, text with a stroke); clips and plates stay; nothing is dropped inside a tiling pattern cell; CMYK devices only
+  -dNOTRANSPARENCY (value: true): supported / refused (exit 1); no transparency: opacity, blend modes, soft masks and groups are not applied; overprint stays; CMYK devices only
+  -dFILTERIMAGE -dFILTERTEXT -dFILTERVECTOR -dNOTRANSPARENCY (value: false): no action / refused (exit 1); as without the switch (gs default false)
+  -dBlackText -dBlackVector (value: true): supported / refused (exit 1); text (-dBlackText) or paths (-dBlackVector) become black, or white when L* >= -dBlackThresholdL and |a*|, |b*| <= -dBlackThresholdC, before rendering, as the pdfwrite device writes them (see there); refused with -sProofProfile, -sDeviceLinkProfile, the profile, intent, black point and K keys by object kind, -dKPreserve=1|2, -sICCProfilesDir; every page of the file is changed, also outside -dFirstPage/-dLastPage; CMYK devices only
+  -dBlackText -dBlackVector (value: false): no action / refused (exit 1); as without the switch (gs default false)
+  -dBlackThresholdL -dBlackThresholdC: supported / refused (exit 1); any number, as in gs (default 90 and 3); acts only with -dBlackText or -dBlackVector; CMYK devices only
+  -dMaxSpots (value: 10): no action; gs default 10; spot plates per page
+  -dMaxSpots (value: an integer): by file / no action; refused if a selected page has more spot colours than N; the print proof blends every spot colour
+  -dNumRenderingThreads (value: an integer): supported; threads
+  -sCompression on psdcmyk, psdcmyk16, jpegcmyk: no action; PSD and JPEG files are not compressed on choice
+  -sCompression (value: lzw, none): supported; TIFF compression
+  -sCompression: refused (exit 1); TIFF compression: lzw or none
+  -dJPEGQ (value: an integer 0 to 100) on jpeg, jpeggray, jpegcmyk: supported; JPEG quality; 0 or no switch: 75
+  -dJPEGQ on jpeg, jpeggray, jpegcmyk: refused (exit 1); JPEG quality: an integer 0 to 100
+  -dJPEGQ (value: an integer): no action / supported; JPEG quality
+  -sstdout (value: %stderr): supported; interpreter messages to stderr
+  -dNOPAUSE -dBATCH -dNOPROMPT -dNOPAGEPROMPT -dSAFER -dNOSAFER -dDELAYSAFER -dQUIET: no action; service switch
+  -dPDFSTOPONERROR: supported; any value: inputs after it are repaired only where gs repairs them with this switch
+  -dDeviceGrayToK (value: true): no action; gray is K = 1 - gray by the standard
+  -dDeviceGrayToK (value: false): refused (exit 1); without -difPDFProof: no action (RGB and gray devices without the print proof have no K); gray is K = 1 - gray by the standard
+  -dTIFFDateTime (value: false): no action; no time in TIFF (same input, same bytes)
+  -dTIFFDateTime (value: true): ignored with a warning; no time in TIFF (same input, same bytes)
+  -dMaxBitmap -dBufferSpace -dBandHeight -dBandBufferSpace: no action; memory: the output does not depend on it
+  -sPAPERSIZE (value: 11x17, ledger, legal, letter, lettersmall, archA, archB, archC, archD, archE, a0, a1, a2, a3, a4, a4small, a5, a6, a7, a8, a9, a10, isob0, isob1, isob2, isob3, isob4, isob5, isob6, c0, c1, c2, c3, c4, c5, c6, jisb0, jisb1, jisb2, jisb3, jisb4, jisb5, jisb6, b0, b1, b2, b3, b4, b5, b6, flsa, flse, halfletter, hagaki, tabloid, note): supported / no action; canvas size with -dFIXEDMEDIA or -dPDFFitPage; without them the PDF page size wins
+  -sPAPERSIZE: ignored with a warning / no action; unknown paper size: Letter, as gs; names are case-sensitive
+  -dDEVICEWIDTHPOINTS -dDEVICEHEIGHTPOINTS (value: 0.001 to 1000000): supported / no action; canvas side in points with -dFIXEDMEDIA, -g or -dPDFFitPage; without them the PDF page size wins
+  -dDEVICEWIDTHPOINTS -dDEVICEHEIGHTPOINTS: refused (exit 1) / no action; a canvas side is a number of points above 0
+  -dAutoRotatePages -dCompatibilityLevel -sColorConversionStrategy -dPDFSETTINGS -dPDFA -dPDFX -dCompressPages -dCompressStreams -dCompressFonts -dCompressEntireFile -dEmbedSubstituteFonts -dEncryptionR -dFastWebView -dKeyLength -dNoOutputFonts -dOmitID -dOmitInfoDate -dOmitXMP -sOwnerPassword -sUserPassword -dPermissions -dPreserveAnnots -dPreserveMarkedContent -dWriteObjStms -dWriteXRefStm -dUseBrotli -dDOPDFMARKS -sDocumentUUID -sInstanceUUID -sDocumentTimeSeq -dToUnicodeForStdEnc -dMaxInlineImageSize -sDSCEncoding -dProduceDSC -dHaveTransparency -dHaveTrueTypes -dMaxClipPathSize -dMaxShadingBitmapSize -dDoNumCopies -dDetectDuplicateImages -dASCII85EncodePages -dAlwaysEmbed -dAntiAliasColorImages -dAntiAliasGrayImages -dAntiAliasMonoImages -dAutoFilterColorImages -dAutoFilterGrayImages -dAutoPositionEPSFiles -dBinding -sCalCMYKProfile -sCalGrayProfile -sCalRGBProfile -dCannotEmbedFontPolicy -dColorACSImageDict -dColorImageDepth -dColorImageDict -dColorImageDownsampleThreshold -dColorImageDownsampleType -dColorImageFilter -dColorImageResolution -dConvertCMYKImagesToRGB -dConvertImagesToIndexed -dCoreDistVersion -dCreateJobTicket -dDefaultRenderingIntent -dDetectBlends -dDoThumbnails -dDownsampleColorImages -dDownsampleGrayImages -dDownsampleMonoImages -dEmbedAllFonts -dEmitDSCWarnings -dEncodeColorImages -dEncodeGrayImages -dEncodeMonoImages -dEndPage -dGrayACSImageDict -dGrayImageDepth -dGrayImageDict -dGrayImageDownsampleThreshold -dGrayImageDownsampleType -dGrayImageFilter -dGrayImageResolution -dImageMemory -dLZWEncodePages -dLockDistillerParams -dMaxSubsetPct -dMonoImageDepth -dMonoImageDict -dMonoImageDownsampleThreshold -dMonoImageDownsampleType -dMonoImageFilter -dMonoImageResolution -dNeverEmbed -dOPM -dOffOptimizations -dOptimize -dParseDSCComments -dParseDSCCommentsForDocInfo -dPassThroughJPEGImages -dPassThroughJPXImages -dPreserveCopyPage -dPreserveEPSInfo -dPreserveHalftoneInfo -dPreserveOPIComments -dPreserveOverprintSettings -dStartPage -dSubsetFonts -dTransferFunctionInfo -dUCRandBGInfo -dUseFlateCompression -dUsePrologue -ssRGBProfile: no action; pdfwrite switch: gs does not apply it on raster devices
+  -dPrintSpotCMYK -dNOINTERPOLATE -dInterpolateControl -dDOINTERPOLATE -dGridFitTT -dAlignToPixels -dColorAccuracy -dPDFSTOPONWARNING -dUseCIEColor -dNOCIE -dQFactor -sPDFPassword: ignored with a warning; quality or service switch: not applied
+  -sFONTPATH -sFONTMAP -dNOFONTMAP -dNONATIVEFONTMAP -sCIDFSubstPath -sCIDFSubstFont: by file; substitute fonts: refused if a selected page has a font that is not embedded
+  -sDeviceNProfile -sNamedProfile -sBlendColorProfile -dOverrideICC -sSourceObjectICC -dUseFastColor: refused (exit 1); changes objects or plate colour: not supported
+  -dRenderIntent -dVectorIntent -dTextIntent -dImageIntent: supported / refused (exit 1); rendering intent 0…3 (Perceptual, RelativeColorimetric, Saturation, AbsoluteColorimetric) instead of every intent of the page; by object kind (vector, text, image) it is stronger than -dRenderIntent; other values: switch.value; CMYK devices only
+  -dVectorBlackPt -dTextBlackPt -dImageBlackPt: supported / refused (exit 1); black point compensation of the objects of the kind, 0 or 1, stronger than -dBlackPtComp; other values: switch.value; CMYK devices only
+  -dVectorKPreserve -dTextKPreserve -dImageKPreserve: supported / refused (exit 1); black preservation of the objects of the kind, 0, 1 or 2 as -dKPreserve and stronger than it; other values: switch.value; CMYK devices only
+  -sVectorICCProfile -sTextICCProfile -sImageICCProfile: supported / refused (exit 1); output profile of the objects of the kind (a CMYK profile of class prtr); the kind is the painting operator, not the order of objects as in gs; pages with transparency are not converted once more; the embedded profile stays the output profile; CMYK devices only
+  -sProofProfile: supported / refused (exit 1); proof profile (RGB, CMYK or Gray of class mntr, prtr or scnr): object colour goes source → proof → proof → output; DeviceGray and spot plates unchanged; a page with transparency is refused (render.not_ready) unless -dNOTRANSPARENCY; CMYK devices only
+  -sDeviceLinkProfile: supported / refused (exit 1); device link profile (class link, CMYK to CMYK): the process plates of the rendered page go through it pixel by pixel, after -sProofProfile and before -dDownScaleFactor; spot plates unchanged; a pixel without process ink stays without ink; DeviceCMYK is not converted on the way as in gs; CMYK devices only
+  -dKPreserve (value: 1, 2): supported / refused (exit 1); black preservation for CMYK → CMYK object colour: 1 — lcms K only, 2 — lcms K plane, by the object's rendering intent (not Absolute); group buffers and soft masks unchanged; CMYK devices only
+  -dKPreserve (value: 0): no action; gs default 0; no black preservation
+  -dShowAcroForm (value: false): refused (exit 1); hiding form fields is not supported
+  -dShowAcroForm (value: true): no action; gs default true; form fields shown
+  -dPDFINFO: refused (exit 1); use if-pdf-engine info
+  -dTrapX -dTrapY: refused (exit 1); trapping is not part of the engine
+  -dCCFONTDEBUG -dCFFDEBUG -dCMAPDEBUG -dDEBUG -dDOCIEDEBUG -dEPSDEBUG -dFAPIDEBUG -dINITDEBUG -dPDFDEBUG -dPDFWRDEBUG -dSETPDDEBUG -dSTRESDEBUG -dTTFDEBUG -dVGIFDEBUG -dVJPGDEBUG: no action; gs debugging: none here
+  -difPDFDraft (value: true): supported; draft: what is not ready is skipped and listed as warnings, exit 0
+  -difPDFStrict (value: true): supported; strict: an ignored switch is an error
+  -difPDFProof (value: true): ignored with a warning / supported; print proof on png16m, pngalpha, png16malpha, jpeg, tiff24nc: plates through the print profile (ISO Coated v2, or the CMYK output intent with -dUsePDFX3Profile; -sOutputICCProfile is refused) to sRGB; on pnggray, jpeggray, tiffgray: the composite through the print profile to sGrey, so DeviceGray goes through print too; spot colours by their equivalents, overprint simulated; not the output of gs devices
+  --repair: supported; also repair the kinds where gs picks one of several candidates (gs mode and info)
+  --memory=<size>: supported; memory limit of page rendering (4GiB, 512MiB); by default 3/4 of physical memory; output does not depend on it
+  other documented gs switches: refused (not classified yet); undocumented: ignored with a warning
+  --permit-file-read=<path> --permit-file-all=<path>: the paths a pdfmark definition file input may read: the file, or a folder given with a trailing /; -dNOSAFER: any path
+  -P -I -K -M -N -u -Z -T other --permit-* --debug: no action; -p --saved-pages: refused
+
+pdfwrite switches (base: done by the pdfwrite pipeline):
+  -sOutputFile: base; output file; %d: a file per page; - for stdout
+  -sDEVICE: base; device
+  -dNODISPLAY (value: true): base; null device; stronger than -sDEVICE
+  -dFirstPage -dLastPage (value: an integer): base; pages of each input after the switch
+  -sPageList: base; pages of each input after the switch, in increasing order
+  -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: true): base; MediaBox is the box clipped to MediaBox, other boxes removed; without the box the CropBox stays; with several, the box is chosen per page as on raster devices
+  -dUseCropBox -dUseTrimBox -dUseBleedBox -dUseArtBox (value: false): no action; gs default false; MediaBox
+  -dNoUserUnit (value: true): base; /UserUnit removed
+  -dNoUserUnit (value: false): no action; gs default false; /UserUnit kept
+  -sstdout (value: %stderr): base; interpreter messages to stderr
+  -g -dFIXEDMEDIA: refused (exit 1); gs sets the page to the sheet size and clips the content to the old MediaBox (-dFIXEDMEDIA=false too); not supported
+  -sPAPERSIZE -dDEVICEWIDTHPOINTS -dDEVICEHEIGHTPOINTS -dDEVICEWIDTH -dDEVICEHEIGHT: no action; without -dFIXEDMEDIA the PDF page size wins
+  -r: no action; resolution of rasterized parts; nothing is rasterized
+  -dTextAlphaBits -dGraphicsAlphaBits (value: 1): no action; gs default 1; no anti-aliasing
+  -dTextAlphaBits -dGraphicsAlphaBits (value: 2, 4): refused (exit 1); gs refuses it on pdfwrite (rangecheck, exit 255)
+  -dOverprint (value: /simulate, /enable, /disable): no action; rendering switch: gs does not apply it on pdfwrite
+  -dMaxSpots -dNumRenderingThreads (value: an integer): no action; rendering switch: gs does not apply it on pdfwrite
+  -sCompression -dTIFFDateTime -dPrintSpotCMYK -dDownScaleFactor -dGridFitTT -dAlignToPixels -dColorAccuracy -dMaxBitmap -dBufferSpace -dBandHeight -dBandBufferSpace: no action; rendering switch: gs does not apply it on pdfwrite
+  -dNOINTERPOLATE -dInterpolateControl: refused (exit 1); gs removes /Interpolate from images; not supported
+  -dDOINTERPOLATE (value: true): refused (exit 1); gs sets /Interpolate on images; not supported
+  -dDOINTERPOLATE (value: false): no action; gs default false; /Interpolate kept
+  -sPDFPassword: ignored with a warning; encrypted input is not read
+  -dNOPAUSE -dBATCH -dNOPROMPT -dNOPAGEPROMPT -dSAFER -dNOSAFER -dDELAYSAFER -dQUIET: no action; service switch
+  -sFONTPATH -sFONTMAP -dNOFONTMAP -dNONATIVEFONTMAP -sCIDFSubstPath -sCIDFSubstFont: by file; substitute fonts: refused if a selected page has a font that is not embedded
+  -dPDFINFO: refused (exit 1); use if-pdf-engine info
+  -dTrapX -dTrapY: refused (exit 1); trapping is not part of the engine
+  -dCCFONTDEBUG -dCFFDEBUG -dCMAPDEBUG -dDEBUG -dDOCIEDEBUG -dEPSDEBUG -dFAPIDEBUG -dINITDEBUG -dPDFDEBUG -dPDFWRDEBUG -dSETPDDEBUG -dSTRESDEBUG -dTTFDEBUG -dVGIFDEBUG -dVJPGDEBUG: no action; gs debugging: none here
+  -dDOPDFMARKS (value: true, false): no action; gs output is the same with and without it (measured)
+  -sColorConversionStrategy (value: CMYK): base; converts colour to DeviceCMYK through ICC profiles: the target is -sOutputICCProfile, without it the built-in output profile; DeviceCMYK and DeviceGray stay as they are; output intents are dropped, PDF/X and PDF/A claims are dropped with conform.dropped warnings; a claim the engine cannot identify is transform.not_ready, exit 1, while there is an output intent (gs drops it); with it -dKPreserve=1 and =2 preserve black where ICC CMYK colour other than the output profile is converted (lcms K only and K plane)
+  -sColorConversionStrategy (value: LeaveColorUnchanged): no action; gs default LeaveColorUnchanged; colour unchanged
+  -sColorConversionStrategy (value: Gray, RGB): base; converts colour to DeviceGray or DeviceRGB through ICC profiles: the target is -sOutputICCProfile, without it the built-in sGrey or sRGB; output intents are dropped, PDF/X and PDF/A claims are dropped with conform.dropped warnings; a claim the engine cannot identify is transform.not_ready, exit 1, while there is an output intent (gs drops it)
+  -sColorConversionStrategy (value: UseDeviceIndependentColor, UseDeviceIndependentColorForImages, sRGB): refused (exit 1); not supported yet: device-independent colour and CMYK images to RGB (engine queue)
+  -dConvertCMYKImagesToRGB (value: true): refused (exit 1); not supported yet: device-independent colour and CMYK images to RGB (engine queue)
+  -dConvertCMYKImagesToRGB (value: false): no action; gs default false; CMYK images unchanged
+  -sDefaultGrayProfile -sDefaultRGBProfile -sDefaultCMYKProfile -sOutputICCProfile: base; with -sColorConversionStrategy=CMYK, Gray or RGB: -sDefault*Profile are the sources of Device colour (a profile of another colour space is profile.space, exit 1) and -sOutputICCProfile is the target profile; sources for the -dBlackText/-dBlackVector thresholds, the output profile sets the page CMYK they write in; otherwise no effect
+  -dOverrideICC: no action; with -sColorConversionStrategy=CMYK, Gray or RGB: ICCBased colour is converted from the -sDefault*Profile with the same number of components instead of its embedded profile; no effect without colour conversion; refused with -dBlackText or -dBlackVector
+  -dUseFastColor: no action; with -sColorConversionStrategy=CMYK, Gray or RGB: true is refused (conversion only through ICC profiles), false has no effect; no effect without colour conversion; refused with -dBlackText or -dBlackVector
+  -sProofProfile -sDeviceLinkProfile -sNamedProfile -sDeviceNProfile -sBlendColorProfile -sSourceObjectICC -sVectorICCProfile -sTextICCProfile -sImageICCProfile -dVectorIntent -dTextIntent -dImageIntent -dVectorBlackPt -dTextBlackPt -dImageBlackPt -dVectorKPreserve -dTextKPreserve -dImageKPreserve -sICCOutputColors: no action; refused with -sColorConversionStrategy=CMYK, Gray or RGB (engine queue); no effect without colour conversion; refused with -dBlackText or -dBlackVector
+  -dUseCIEColor -dNOCIE -dNOSUBSTDEVICECOLORS -dDeviceGrayToK: no action; no effect, also with -sColorConversionStrategy=CMYK, Gray or RGB; refused with -dBlackText or -dBlackVector
+  -dRenderIntent (value: 0, 1, 2, 3): no action; with -sColorConversionStrategy=CMYK, Gray or RGB: one rendering intent for all objects (0 perceptual, 1 relative colorimetric, 2 saturation, 3 absolute colorimetric), without it the intent of each object; no effect without colour conversion
+  -dBlackPtComp (value: 0, 1): no action; with -sColorConversionStrategy=CMYK, Gray or RGB: 0 turns off black point compensation where the document does not set it, without it on; no effect without colour conversion
+  -dKPreserve (value: 0, 1, 2): no action; black preservation: with -sColorConversionStrategy=CMYK the last value 1 (lcms K only) or 2 (lcms K plane) acts where ICC CMYK colour other than the output profile is converted (fills, strokes, text, images, shadings, Indexed tables, spot alternates), not on RGB, grey or Lab colour, at the rendering intents other than absolute colorimetric, so not with -dRenderIntent=3; 0, -sColorConversionStrategy=Gray or RGB and no strategy: no effect; 1 and 2 refused with -dBlackText or -dBlackVector
+  -dUsePDFX3Profile -sUseOutputIntent: refused (exit 1); not supported yet: DeviceCMYK through the output intent profile (engine queue)
+  -sICCProfilesDir: no action; gs default gs profile folder; the engine profiles are built in, profile paths are read from the current folder; refused with -sColorConversionStrategy=CMYK, Gray or RGB and with -dBlackText or -dBlackVector
+  -sPostRenderProfile: refused (exit 1); gs does not open pdfwrite with it
+  -sProcessColorModel (value: DeviceGray, DeviceRGB, DeviceCMYK): no action; process colour model: no effect, also with -sColorConversionStrategy=CMYK, Gray or RGB, which sets the target model
+  -sBlendConversionStrategy (value: Simple): no action; gs default Simple; blending space conversion
+  -sBlendConversionStrategy (value: None): no action; with -sColorConversionStrategy=CMYK, Gray or RGB: transparency group colour spaces are kept; no effect without colour conversion
+  -sBlendConversionStrategy (value: Managed): refused (exit 1); not supported yet: ICC-managed blending space conversion (engine queue)
+  -dPreserveSeparation -dPreserveDeviceN (value: true): no action; gs default true; spot colours kept
+  -dPreserveSeparation -dPreserveDeviceN (value: false): base; with -sColorConversionStrategy=CMYK, Gray or RGB: spot colours of this kind whose alternate is the Device space of the strategy are converted to it, other spots are kept; without a strategy: refused (gs writes spots as DeviceRGB)
+  -dPreserveOverprintSettings (value: true): no action; gs default true; overprint kept
+  -dPreserveOverprintSettings (value: false): refused (exit 1); not supported yet: removing overprint, transfer, UCR/BG and halftone settings (engine queue)
+  -dTransferFunctionInfo (value: /Preserve): no action; gs default /Preserve; transfer functions kept
+  -dTransferFunctionInfo (value: /Remove, /Apply): refused (exit 1); not supported yet: removing overprint, transfer, UCR/BG and halftone settings (engine queue)
+  -dUCRandBGInfo (value: /Preserve): no action; gs default /Preserve; UCR and BG kept
+  -dUCRandBGInfo (value: /Remove): refused (exit 1); not supported yet: removing overprint, transfer, UCR/BG and halftone settings (engine queue)
+  -dPreserveHalftoneInfo (value: true): no action; halftones kept
+  -dPreserveHalftoneInfo (value: false): by file; gs default false; gs removes /HT: refused if a selected page has one
+  -dOPM (value: an integer): no action; gs default 1; overprint mode kept
+  -dDefaultRenderingIntent (value: /Default): no action; gs default /Default; rendering intents kept
+  -dDefaultRenderingIntent (value: /Perceptual, /Saturation, /RelativeColorimetric, /AbsoluteColorimetric): refused (exit 1); not supported yet (engine queue: other pdfwrite features)
+  -dBlackText -dBlackVector (value: true): base; text (-dBlackText) or paths (-dBlackVector) in gray, RGB, CMYK, CalGray, CalRGB, Lab or ICC colour become black 0 g, or white 1 g when L* >= -dBlackThresholdL and |a*|, |b*| <= -dBlackThresholdC. Unlike gs: (a) under overprint with /OPM 1 an object in DeviceCMYK or in an ICC CMYK equal to the output profile is written 0 0 0 1 k (0 0 0 0 k) and does not knock out, gs writes 0 g (1 g) and knocks out; (b) under /DefaultGray it is written 0 0 0 1 k, gs writes 0 g; (c) the white area is centred on a* = b* = 0, gs shifts the centre by -0.5; (d) without -sDefault*Profile the thresholds use our profiles: the DeviceCMYK boundary is K 0.155, in gs about 0.122; (e) transform.context, exit 1 and no output file where an object colour cannot be written in place, the error names the kind; (f) a non-CMYK -sOutputICCProfile is profile.space, exit 1, gs takes it; (g) a stream with a filter the engine cannot decode is pdf.unsupported, exit 1 and no output file, gs drops such a form from the page and exits 0
+  -dBlackText -dBlackVector (value: false): base; gs default false; as without the switch
+  -dBlackThresholdL (value: -999999999999.999 to 999999999999.999): base; gs default 90; any number, as in gs; acts only with -dBlackText or -dBlackVector
+  -dBlackThresholdC (value: -999999999999.999 to 999999999999.999): base; gs default 3; any number, as in gs; acts only with -dBlackText or -dBlackVector
+  -dDownsampleColorImages -dDownsampleGrayImages -dDownsampleMonoImages (value: false): no action; images kept
+  -dDownsampleColorImages -dDownsampleGrayImages -dDownsampleMonoImages (value: true): base; downsampling
+  -dAutoFilterColorImages -dAutoFilterGrayImages (value: true, false): base; filter choice of the downsampled (true: lossless images recompressed as gs; false: -d*ImageFilter, /DCTEncode recompresses with loss)
+  -dEncodeColorImages -dEncodeGrayImages -dEncodeMonoImages (value: false): base; rewritten images without a filter
+  -dEncodeColorImages -dEncodeGrayImages -dEncodeMonoImages -dDetectDuplicateImages (value: true, false): no action; write structure: image samples kept
+  -dPassThroughJPEGImages (value: true, false): base; JPEG recompression (true: with /SMask or a color key, as gs; false: all)
+  -dPassThroughJPXImages (value: true): no action; images kept
+  -dPassThroughJPXImages (value: false): base; JPEG 2000 recompression
+  -dColorImageDepth -dGrayImageDepth -dMonoImageDepth (value: -1): no action; image depth kept
+  -dColorImageDepth -dGrayImageDepth (value: 1, 2, 4, 8): base; depth of the downsampled
+  -dColorImageDepth -dGrayImageDepth (value: 16): no action; image depth kept
+  -dMonoImageDepth (value: 1): no action; image depth kept
+  -dColorImageDepth -dGrayImageDepth -dMonoImageDepth (value: an integer): refused (exit 1); this value is not supported
+  -dColorImageResolution -dGrayImageResolution -dMonoImageResolution (value: an integer): base; target resolution of downsampling
+  -dColorImageResolution -dGrayImageResolution -dMonoImageResolution: refused (exit 1); rangecheck: an integer is required, as gs
+  -dColorImageDownsampleThreshold -dGrayImageDownsampleThreshold -dMonoImageDownsampleThreshold: base; downsampling threshold
+  -dColorImageDownsampleType -dGrayImageDownsampleType (value: /Subsample, /Average, /Bicubic): base; downsampling type
+  -dMonoImageDownsampleType (value: /Subsample): base; downsampling type
+  -dMonoImageDownsampleType (value: /Average, /Bicubic): ignored with a warning; monochrome images are downsampled only by /Subsample, as gs
+  -dColorImageFilter -dGrayImageFilter (value: /DCTEncode, /FlateEncode): base; filter of the rewritten with -dAutoFilter*Images=false
+  -dColorImageFilter -dGrayImageFilter (value: /LZWEncode): ignored with a warning; written as /FlateEncode
+  -dColorImageFilter -dGrayImageFilter (value: /RunLengthEncode, /JPXEncode): refused (exit 1); this filter is refused by gs
+  -dMonoImageFilter (value: /CCITTFaxEncode, /FlateEncode): base; filter of the rewritten monochrome images
+  -dMonoImageFilter (value: /RunLengthEncode, /LZWEncode): ignored with a warning; written as /FlateEncode
+  -dJPEGQ -dQFactor -dMaxInlineImageSize -dMaxShadingBitmapSize: no action; no effect without downsampling or recompression
+  -dPDFSETTINGS (value: /default, /screen, /ebook, /printer, /prepress): refused (exit 1); a set of gs defaults that change the content; not supported yet (engine queue: PDFSETTINGS sets)
+  -dColorImageDict -dColorACSImageDict -dGrayImageDict -dGrayACSImageDict -dMonoImageDict -dAlwaysEmbed -dNeverEmbed -dAlwaysOutline -dNeverOutline: refused (exit 1); only through -c setdistillerparams, which is not supported
+  -dEmbedAllFonts (value: true, false): base; embeds the substitutes the engine draws with, except the base 14; warnings for fonts left unembedded
+  -dEmbedSubstituteFonts (value: true): base; embeds the substitutes the engine draws with, except the base 14; warnings for fonts left unembedded
+  -dEmbedSubstituteFonts (value: false): base; substitutes not embedded; cancels -dEmbedAllFonts
+  -dSubsetFonts (value: true, false): no action; with font embedding, false is ignored: subsets written
+  -dCompressFonts -dToUnicodeForStdEnc (value: true, false): no action; write structure: embedded fonts kept
+  -dMaxSubsetPct (value: an integer): no action; write structure: embedded fonts kept
+  -dCannotEmbedFontPolicy: no action; gs default /Warning; no effect
+  -dNoOutputFonts (value: true): base; text to outlines
+  -dNoOutputFonts (value: false): no action; gs default false; text kept as text
+  -sUseOCR (value: Never): no action; gs default Never; no OCR
+  -sUseOCR (value: AsNeeded, Always): refused (exit 1); not supported yet (engine queue: other pdfwrite features)
+  -dPreserveAnnots -dShowAnnots -dPrinted -dShowAcroForm (value: true): base; annotations as gs: kept set stays, others flattened when printable, else removed; /AcroForm removed. By the standard: /OC of an annotation kept, a popup goes with its parent, /Popup and /Parent links kept; an annotation that needs a generated appearance is refused
+  -dShowAcroForm (value: false): base; as -dShowAcroForm=true: gs output does not depend on it
+  -dShowAnnots (value: false): base; all annotations and their appearances removed; /AcroForm removed
+  -dPreserveAnnots (value: false): base; no annotation stays: each is flattened when printable, else removed; /AcroForm removed
+  -dPrinted (value: false): base; annotations outside the kept set are flattened when visible on screen (not Hidden, not NoView) rather than when printable; content layers untouched
+  -dCompatibilityLevel (value: 1.3, 1.4, 1.5, 1.6, 1.7): output version; the output version is N: a higher input version is lowered (transparency flattened below 1.4 to a CMYK output profile, optional content resolved below 1.5); features the level cannot carry are refused (version.lower)
+  -dCompatibilityLevel (value: 2): output version; PDF 2.0 header, nothing else; refused when a graphics state has transfer functions (gs applies them)
+  -dCompatibilityLevel (value: 1 to 1.299): refused (exit 1); the lowest level is 1.3
+  -dCompatibilityLevel (value: 1.701 to 1.999): refused (exit 1); gs writes PDF 2.0 and applies transfer functions; not supported yet (engine queue)
+  -dHaveTransparency (value: true): no action; gs default true; transparency kept
+  -dHaveTransparency (value: false): refused (exit 1); not supported yet: transparency flattening (engine queue)
+  -dHaveTrueTypes -dPatternImagemask -dMaxClipPathSize: no action; acts only below PDF 1.3, which the engine does not write
+  -dPDFX (value: true, false): base; PDF/X: =1 PDF/X-1a mode, =3 (also no value, true, false, 2) PDF/X-3 mode, both PDF 1.3, transparency flattened; =4 PDF/X-4, PDF 1.6; =1 and =3 write no claim of their own (a pdfmark definition file's /DOCINFO gives GTS_PDFXVersion), =4 writes it when the file conforms; -dPDFACompatibilityPolicy is the policy; the output intent comes from the definition file
+  -dPDFX (value: an integer 1 to 4): base; PDF/X: =1 PDF/X-1a mode, =3 (also no value, true, false, 2) PDF/X-3 mode, both PDF 1.3, transparency flattened; =4 PDF/X-4, PDF 1.6; =1 and =3 write no claim of their own (a pdfmark definition file's /DOCINFO gives GTS_PDFXVersion), =4 writes it when the file conforms; -dPDFACompatibilityPolicy is the policy; the output intent comes from the definition file
+  -dPDFX (value: an integer 0 to 0): no action; no PDF/X
+  -dPDFX: refused (exit 1); -dPDFX takes 0 to 4, true, false or no value
+  -dPDFXTrimBoxToMediaBoxOffset -dPDFXBleedBoxToTrimBoxOffset: refused (exit 1); gs takes these offsets only from PostScript setdistillerparams, which the engine does not run
+  -dPDFXSetBleedBoxToMediaBox (value: true, false): no action; no effect without the box offsets, as gs
+  -dPDFXSetBleedBoxToMediaBox: refused (exit 1); -dPDFXSetBleedBoxToMediaBox takes true or false
+  -dPDFA (value: an integer 1 to 3): base; PDF/A-1b, -2b or -3b: level b only, as gs; -dPDFACompatibilityPolicy chooses what happens when the file cannot conform; the output intent comes from a pdfmark definition file given as an input before or after the PDF (/DOCINFO, /OBJ, /PUT); without one the PDF/A rules judge device colour
+  -dPDFA (value: true, false): base; true, false and no value: PDF/A-1b, as gs
+  -dPDFA (value: an integer 0 to 0): no action; no PDF/A; a definition file still applies
+  -dPDFA: refused (exit 1); -dPDFA takes 1, 2, 3, true, false or no value (PDF/A-1b, -2b, -3b) and 0 (no PDF/A); gs: rangecheck
+  -dPDFACompatibilityPolicy (value: an integer): base; with -dPDFA or -dPDFX: 0 (gs default) writes the file without the claim when it cannot conform, 1 removes what breaks the claim, 2 refuses (exit 1, no file; gs writes the claim); other integers act as 0 with a pdfa.policy warning; no effect without -dPDFA or -dPDFX
+  -dPDFSTOPONERROR: base; any value: inputs after it are repaired only where gs repairs them with this switch
+  -dPDFSTOPONWARNING: ignored with a warning; service switch: not applied
+  -dCompressPages -dCompressStreams -dUseFlateCompression -dLZWEncodePages -dASCII85EncodePages -dUseBrotli -dStreamEffort: no action; write structure
+  -dWriteXRefStm -dWriteObjStms (value: true): no action; layout as in the input
+  -dWriteXRefStm -dWriteObjStms (value: false): classic xref table; classic xref table, no object streams
+  -dAutoRotatePages (value: /None): no action; /Rotate kept
+  -dAutoRotatePages (value: /PageByPage, /All): refused (exit 1); not supported yet: fitting, N-up and auto-rotation (engine queue)
+  -dPDFFitPage -dFitPage -sNupControl: refused (exit 1); not supported yet: fitting, N-up and auto-rotation (engine queue)
+  -dModifiesPageSize -dModifiesPageOrder (value: false): no action; gs default false; boxes and outlines kept
+  -dModifiesPageSize -dModifiesPageOrder (value: true): refused (exit 1); not supported yet (engine queue: other pdfwrite features)
+  -dFastWebView (value: false): no action; gs default false; not linearized
+  -dFastWebView (value: true): refused (exit 1); not supported yet: linearization (engine queue)
+  -dOmitInfoDate -dOmitID -dOmitXMP -sDocumentUUID -sInstanceUUID -sDocumentTimeSeq: no action; no new dates, /ID or XMP are written; the input ones stay
+  -sOwnerPassword -sUserPassword -dPermissions -dEncryptionR -dKeyLength: refused (exit 1); not supported yet (engine queue: other pdfwrite features)
+  -dPreserveMarkedContent -dWantsOptionalContent (value: true): no action; gs default true; marked content and layers kept
+  -dPreserveMarkedContent -dWantsOptionalContent (value: false): refused (exit 1); not supported yet (engine queue: other pdfwrite features)
+  -dNO_PDFMARK_OUTLINES -dNOTRANSPARENCY: refused (exit 1); not supported yet (engine queue: other pdfwrite features)
+  -dFILTERIMAGE -dFILTERTEXT -dFILTERVECTOR: refused (exit 1); not supported yet: filtering object kinds (engine queue)
+  -dAntiAliasColorImages -dAntiAliasGrayImages -dAntiAliasMonoImages -dAutoPositionEPSFiles -dBinding -sCalGrayProfile -sCalRGBProfile -sCalCMYKProfile -ssRGBProfile -dConvertImagesToIndexed -dCreateJobTicket -dDetectBlends -dDoThumbnails -dEmitDSCWarnings -dStartPage -dEndPage -dImageMemory -dOptimize -dPreserveCopyPage -dPreserveEPSInfo -dPreserveOPIComments -dUsePrologue -dLockDistillerParams -dCoreDistVersion -dOffOptimizations: no action; no effect (VectorDevices.html)
+  -dParseDSCComments -dParseDSCCommentsForDocInfo -sDSCEncoding -dUNROLLFORMS -dDoNumCopies: no action; PostScript input only
+  -dProduceDSC -dCompressEntireFile -dRotatePages -dFitPages -dCenterPages -dSetPageSize -dPSDocOptions -dPSPageOptions -dTextFormat -dCompressMode: no action; switch of another device
+
+Differences from gs:
+  the program has its own name; the file name of the binary changes nothing
+  --version prints the engine version
+  no arguments: this help (there is no interactive mode)
+  an input file named info is given as ./info: info first is the subcommand
+  only PDF input, and pdfmark definition files (/DOCINFO, /OBJ, /PUT, as the gs PDF/A definition file) whose edits pdfwrite applies; missing or encrypted input is an error and nothing is written
+  broken input is repaired the way gs reads it, with a Warning: pdf.repair_<kind> line for each kind; input the engine cannot repair is an error and nothing is written (gs: exit 0, pdfwrite writes an empty page)
+  three repairs where gs picks one of several candidates (object bodies of one number, trailers, catalogs) are done only with --repair (gs picks silently)
+  -dPDFSTOPONERROR: only four kinds are repaired (19-byte xref entries, an entry numbered /Size, one CR after the stream keyword, a generation mismatch); any other repair is refused: exit 1, nothing is written (gs writes the file up to the error or exits 0 without the repair)
+  -dPDFSTOPONERROR narrows only repairs of the file structure: pdfwrite does not look for content errors such as a Do without its resource (exit 0, the file is written; gs: exit 1)
+  read by the standard, not as gs reads it: offsets count from %PDF- after leading junk, also with -dPDFSTOPONERROR (gs stops); an entry past /Size is no object; a body without an xref entry is not read; an entry and body of generation 1 under a reference of generation 0 are null (gs reads the last three)
+  %PDF- starting at bytes 1019 to 1023 is read (gs: not a PDF); an xref entry with offset 0 is repaired for that number only (gs rebuilds the whole table)
+  pdfwrite without switches copies the selected pages: gs defaults that change content are not applied
+  an empty page selection on pdfwrite and a PageList page past the end are errors (exit 1)
+  MaxSpots: without the switch every spot plate is written (gs: 10)
+  spot colours on CMYK devices without spot plates go through the alternate colour space
+  default profiles are ours: sGrey, sRGB, ISO Coated v2
+  device switches after the first input are not applied, as in gs: a warning switch.ignored (an error in strict mode)
+  errors are also printed to stdout as **** Error: ... unless stdout carries data or -sstdout=%stderr
+  pdfwrite without -dCompatibilityLevel and -dPDFX keeps the input PDF version (gs writes 1.7)
+  pdfwrite keeps /Rotate (gs bakes rotation into the content) and writes no new /ID or XMP; it writes no new dates unless the file claims PDF/X: then an edit sets ModDate, xmp:ModifyDate and xmp:MetadataDate 1 s after the latest date in the file, and a claim that the edit breaks or that cannot be checked is dropped with a warning (gs without -dPDFX or -dPDFA drops the claims and output intents)
+  pdfwrite: references to removed pages (outlines, destinations, links) become null
+  pdfwrite merging inputs: only the first input's outline is kept (a warning for each other input); named destinations of the other inputs become explicit
+  pdfwrite: objects of removed pages are not written
+  pdfwrite -dUse<Box>Box: a page without the box keeps its CropBox and is seen at the CropBox size (gs keeps the MediaBox size and clips the content by the CropBox)
+  pdfwrite -dFIXEDMEDIA (any value) and -g: refused (gs clips the content to the old MediaBox)
+  a page within 0.032 pt of a gs paper size, or of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)
+  pdfwrite with %d builds each page file from the whole input: on large files it is slower than gs
+  tiff32nc, tiffscaled32, tiff64nc, psdcmyk, psdcmyk16 and jpegcmyk embed our output profile (ISO Coated v2 or -sOutputICCProfile), not the gs default profile
+  tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc and tiffgray with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)
+  psdcmyk and psdcmyk16 with more than one page need %d in the output name, also with -o - (gs: an empty file, exit 0)
+  psdcmyk and psdcmyk16: a side over 30000 px, more than 52 spot colours or a spot name over 255 bytes is an error before rendering (gs writes a file outside the PSD format)
+  psdcmyk and psdcmyk16: every spot colour is a channel without -dMaxSpots (gs: 10 channels, the rest merged into CMYK); a spot colour declared but not painted has no channel (gs: an unnamed empty channel)
+  psdcmyk and psdcmyk16: image resource sizes do not count the pad byte (gs counts it)
+  jpegcmyk: -dQFactor is not applied (a warning); the quality is -dJPEGQ, 75 by default
+  -dDownScaleFactor above 8 is an error before rendering (gs: a garbage page, exit 0); so are -r below N (gs: TIFF resolution 0/1) and a page side shorter than N pixels (gs: a broken file, exit 0)
+  -dDownScaleFactor with -r not divisible by N: the TIFF resolution is r/N to 1/1000 (gs: the whole part of r/N)
+  tiffsep, tiff32nc and tiffscaled32 output and plate names longer than 255 bytes are errors before rendering (gs writes them as is); * ? " < > | are written as in gs
+  pdfwrite: an output name that gs refuses (** after %d is replaced by *) leaves no file (gs keeps the first page file)
+  CMYK devices and the print proof: a profile switch with a profile of another colour space is an error before rendering (gs: exit 0)
+  tiffsep: two spot plates whose names differ only in case get distinct names (gs: one name, one plate overwrites the other on case-insensitive volumes)
+  -dUsePDFX3Profile with a non-CMYK output intent or with -sOutputICCProfile: refused (gs proofs with the intent profile)
+  black point compensation: at Relative colorimetric shadow pixels may differ from gs by 1 level; at Perceptual and Saturation it follows ISO 18619 (gs: the lcms rule) and shadows may differ more
+  print proof: one anti-aliasing for text and graphics, the larger of -dTextAlphaBits and -dGraphicsAlphaBits (gs: separate)
+  RGB and gray devices: PNG RGB with the built-in sRGB has sRGB and gAMA chunks (gs: sRGB alone); pnggray names the built-in profile sGrey-v4.icc and carries ours
+  RGB and gray devices without the print proof: anti-aliasing averages everything (gs: fills, strokes and text only); default profiles are ours; -dOverprint=/simulate refused; -dUsePDFX3Profile refused with an output intent (gs proofs with it)
+  gray print proof: every colour, DeviceGray too, goes through the print profile to sGrey (gs gray devices keep DeviceGray as is)
+
+Ghostscript is a registered trademark of Artifex Software, Inc.; ifPDF Engine is not affiliated with Artifex.
+gs documentation: https://ghostscript.readthedocs.io/en/gs10.08.0/Use.html

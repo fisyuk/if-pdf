@@ -1,0 +1,423 @@
+{
+  "schema": 7,
+  "file": {
+    "bytes": 6572,
+    "sha256": "9d52291e4ddc142336618dac767a38135663fd9b76e123d80fe2db25faac3985",
+    "header": "1.6",
+    "version": "1.7",
+    "catalog_version": "1.7",
+    "id": [
+      "0102",
+      "0304"
+    ],
+    "repairs": []
+  },
+  "page_count": 3,
+  "unread": [],
+  "document_info": {
+    "GTS_PDFXVersion": "PDF/X-4",
+    "Producer": "PDF-E",
+    "Title": "Инфо",
+    "Trapped": "False"
+  },
+  "document_info_kinds": {
+    "GTS_PDFXVersion": "string",
+    "Producer": "string",
+    "Title": "string",
+    "Trapped": "name"
+  },
+  "xmp": true,
+  "metadata": {
+    "read": true,
+    "gts_pdfx_version": "PDF/X-4",
+    "trapped": "False"
+  },
+  "output_intents": [
+    {
+      "subtype": "GTS_PDFX",
+      "condition_identifier": "FOGRA39",
+      "condition": "Coated",
+      "profile_components": 4,
+      "registry_name": "http://www.color.org",
+      "info": "Coated FOGRA39",
+      "profile_ref": true,
+      "profile": {
+        "bytes": 198,
+        "sha256": "2baf1b08e97e5e7de82ff216d1e7132156cf33734a51aa295d1a49a8f2283d53",
+        "version": "4.4.0",
+        "class": "prtr",
+        "space": "CMYK",
+        "pcs": "Lab",
+        "id": "30313233343536373839616263646566",
+        "description": "PDF-E CMYK v4"
+      }
+    }
+  ],
+  "layers": [
+    {
+      "name": "Л",
+      "default": "off",
+      "print": "off"
+    }
+  ],
+  "pages": [
+    {
+      "numbers": [
+        [
+          1,
+          1
+        ]
+      ],
+      "size": [
+        841.89,
+        595.276
+      ],
+      "rotate": 90,
+      "user_unit": 1.0,
+      "boxes": {
+        "media": [
+          0.0,
+          0.0,
+          595.276,
+          841.89
+        ],
+        "crop": [
+          0.0,
+          0.0,
+          595.276,
+          841.89
+        ],
+        "bleed": [
+          0.0,
+          0.0,
+          595.276,
+          841.89
+        ],
+        "trim": [
+          10.0,
+          10.0,
+          585.276,
+          831.89
+        ],
+        "art": [
+          0.0,
+          0.0,
+          595.276,
+          841.89
+        ]
+      },
+      "declared": [
+        "MediaBox",
+        "BleedBox",
+        "TrimBox"
+      ],
+      "declared_boxes": {
+        "crop": null,
+        "bleed": [
+          -5.0,
+          -5.0,
+          600.276,
+          846.89
+        ],
+        "trim": [
+          10.0,
+          10.0,
+          585.276,
+          831.89
+        ],
+        "art": null
+      },
+      "annotations": {
+        "Square": {
+          "count": 1,
+          "printed": 1
+        },
+        "Text": {
+          "count": 1,
+          "printed": 0
+        }
+      },
+      "transparency": true,
+      "overprint": true,
+      "features": [
+        "path",
+        "device_cmyk",
+        "device_rgb",
+        "icc",
+        "indexed",
+        "separation",
+        "overprint",
+        "image",
+        "image_raw",
+        "image_bits_8",
+        "image_soft_mask",
+        "text_truetype",
+        "text_type3",
+        "form_group",
+        "constant_alpha",
+        "annotation",
+        "optional_content"
+      ],
+      "error": null
+    },
+    {
+      "numbers": [
+        [
+          2,
+          3
+        ]
+      ],
+      "size": [
+        200.0,
+        200.0
+      ],
+      "rotate": 0,
+      "user_unit": 1.0,
+      "boxes": {
+        "media": [
+          0.0,
+          0.0,
+          200.0,
+          200.0
+        ],
+        "crop": [
+          0.0,
+          0.0,
+          200.0,
+          200.0
+        ],
+        "bleed": [
+          0.0,
+          0.0,
+          200.0,
+          200.0
+        ],
+        "trim": [
+          0.0,
+          0.0,
+          200.0,
+          200.0
+        ],
+        "art": [
+          0.0,
+          0.0,
+          200.0,
+          200.0
+        ]
+      },
+      "declared": [
+        "MediaBox"
+      ],
+      "declared_boxes": {
+        "crop": null,
+        "bleed": null,
+        "trim": null,
+        "art": null
+      },
+      "annotations": {},
+      "transparency": false,
+      "overprint": false,
+      "features": [
+        "path",
+        "device_gray"
+      ],
+      "error": null
+    }
+  ],
+  "inks": [
+    {
+      "name": "Spot",
+      "kind": "spot",
+      "plates": [
+        [
+          1,
+          1
+        ]
+      ],
+      "painted": [
+        [
+          1,
+          1
+        ]
+      ],
+      "dropped": null,
+      "order": 5,
+      "definitions": [
+        {
+          "source": "separation",
+          "alternate": "DeviceCMYK",
+          "components": 4,
+          "function": 2,
+          "equivalent": null,
+          "pages": [
+            [
+              1,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Black",
+      "kind": "process",
+      "plates": null,
+      "painted": [
+        [
+          1,
+          1
+        ]
+      ],
+      "dropped": null,
+      "order": 4,
+      "definitions": []
+    }
+  ],
+  "color_spaces": [
+    {
+      "family": "DeviceCMYK",
+      "components": 4,
+      "contexts": [
+        "page",
+        "annotation"
+      ],
+      "pages": [
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "family": "DeviceGray",
+      "components": 1,
+      "contexts": [
+        "page"
+      ],
+      "pages": [
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "family": "DeviceRGB",
+      "components": 3,
+      "contexts": [
+        "page"
+      ],
+      "pages": [
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "family": "ICCBased",
+      "components": 3,
+      "contexts": [
+        "page"
+      ],
+      "pages": [
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  ],
+  "fonts": [
+    {
+      "object": "100 0",
+      "name": "ABCDEF+Sans",
+      "subtype": "TrueType",
+      "descendant": null,
+      "cmap": null,
+      "program": "TrueType",
+      "embedded": true,
+      "subset": true,
+      "substitute": null,
+      "contexts": [
+        "page"
+      ],
+      "pages": [
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "object": "110 0",
+      "name": "Glyphs",
+      "subtype": "Type3",
+      "descendant": null,
+      "cmap": null,
+      "program": null,
+      "embedded": true,
+      "subset": false,
+      "substitute": null,
+      "contexts": [
+        "page"
+      ],
+      "pages": [
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  ],
+  "images": [
+    {
+      "object": "102 0",
+      "roles": [
+        "image"
+      ],
+      "width": 2,
+      "height": 1,
+      "bits": 8,
+      "space": {
+        "family": "DeviceCMYK",
+        "components": 4,
+        "colorants": []
+      },
+      "image_mask": false,
+      "contexts": [
+        "page"
+      ],
+      "pages": [
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "object": "103 0",
+      "roles": [
+        "smask"
+      ],
+      "width": 2,
+      "height": 1,
+      "bits": 8,
+      "space": {
+        "family": "DeviceGray",
+        "components": null,
+        "colorants": []
+      },
+      "image_mask": false,
+      "contexts": [
+        "page"
+      ],
+      "pages": [
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  ]
+}

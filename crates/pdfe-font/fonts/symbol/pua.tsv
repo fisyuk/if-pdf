@@ -1,0 +1,34 @@
+# Замены имён Symbol (D.5), у которых в AGL glyphlist.txt код из области частного
+# использования или нет глифа в DejaVu Sans 2.37 (бриф S1-74, Р4). Имя<TAB>юникод.
+# Юникода нет в DejaVu Sans — глиф пустой, ширина по AFM (build.py печатает такие имена).
+parenlefttp	239B
+parenleftex	239C
+parenleftbt	239D
+parenrighttp	239E
+parenrightex	239F
+parenrightbt	23A0
+bracketlefttp	23A1
+bracketleftex	23A2
+bracketleftbt	23A3
+bracketrighttp	23A4
+bracketrightex	23A5
+bracketrightbt	23A6
+bracelefttp	23A7
+braceleftmid	23A8
+braceleftbt	23A9
+braceex	23AA
+bracerighttp	23AB
+bracerightmid	23AC
+bracerightbt	23AD
+integralex	23AE
+radicalex	203E
+arrowvertex	2502
+arrowhorizex	2500
+copyrightsans	00A9
+copyrightserif	00A9
+registersans	00AE
+registerserif	00AE
+trademarksans	2122
+trademarkserif	2122
+angleleft	27E8
+angleright	27E9

@@ -1,0 +1,513 @@
+//! Execution of the plan (brief S1-47, R7, R10, P1 step 4): all inputs are opened and checked
+//! before the first output; the pages are by the keys of each input; `nullpage` rewrites
+//! the selected pages with the interpreter (`pdfe_content::Interpreter::census`).
+
+use std::io::Read;
+
+use pdfe_content::{Interpreter, Options, Sink};
+use pdfe_model::{Bytes, Document, Limits, Repair, RepairKind, Warning};
+
+use super::cond;
+use super::devices::Family;
+use super::pages;
+use super::parse::{Input, Switch};
+use super::pdfmark;
+use super::plan::{Plan, Source};
+use super::switches::{Cond, Kind};
+use crate::CliError;
+
+/// An open input.
+pub struct Opened {
+    pub label: String,
+    /// `None` — a dummy input (only PostScript white-space characters or empty, R6).
+    pub doc: Option<Document>,
+    /// The bytes of the input: `pdfwrite` opens a fresh document from them for every output (R8).
+    pub bytes: Bytes,
+    /// The selected pages.
+    pub pages: Vec<u32>,
+    /// A definition file (brief S1-86, C5): its run; no document, no pages.
+    pub definition: Option<pdfmark::Run>,
+}
+
+/// The progress lines, warnings and execution data.
+#[derive(Default)]
+pub struct Report {
+    /// To stdout (or to stderr with `-sstdout=%stderr`) without `-q`.
+    pub progress: Vec<String>,
+    /// `Warning: …` to stderr.
+    pub warnings: Vec<String>,
+    /// Lines of the `print` and `=` text of definition files, each with the number of
+    /// progress lines before it: on the progress route, with or without `-q` (brief S1-86,
+    /// C5; research/33, run S).
+    pub printed: Vec<(usize, String)>,
+    /// The device data to stdout (`-o -`): written after the progress lines, if the run succeeds.
+    pub data: Vec<u8>,
+    /// The repair warnings of documents that the device opened itself (`pdfwrite`):
+    /// the input number and `Document::repair_warnings` (S1-61 P4).
+    pub repairs: Vec<(usize, Vec<Warning>)>,
+}
+
+/// The repair set of an input (S1-61 P4, R2): with `-dPDFSTOPONERROR` before the input — the STOP
+/// kinds;
+/// otherwise with `--repair` — all kinds; otherwise — all except the 'Choice' kinds.
+pub fn repair_set(stop: bool, repair: bool) -> Repair {
+    let kinds = Repair::gs().kinds();
+    if stop {
+        Repair::only(kinds.filter(|kind| kind.stop()))
+    } else if repair {
+        Repair::gs()
+    } else {
+        Repair::only(kinds.filter(|kind| !kind.choice()))
+    }
+}
+
+/// Код предупреждения починки: печатается только строкой конца ([`repair_lines`]).
+pub(crate) fn repair_code(code: &str) -> bool {
+    code.starts_with("pdf.repair_")
+}
+
+/// Строки починки (S1-61 П4, Р1): у каждого открытого входа по порядку — одна строка на
+/// код по порядку `RepairKind`, текст — первого предупреждения с этим кодом среди
+/// документов входа (открытого здесь и открытых устройством).
+fn repair_lines(opened: &[Opened], report: &mut Report) {
+    for (index, o) in opened.iter().enumerate() {
+        let mut all: Vec<Warning> = o
+            .doc
+            .as_ref()
+            .map(Document::repair_warnings)
+            .unwrap_or_default();
+        for (_, warnings) in report.repairs.iter().filter(|(i, _)| *i == index) {
+            all.extend(warnings.iter().cloned());
+        }
+        for kind in RepairKind::ALL {
+            if let Some(w) = all.iter().find(|w| w.code == kind.code()) {
+                report
+                    .warnings
+                    .push(format!("Warning: {}: {}: {}", w.code, o.label, w.text));
+            }
+        }
+    }
+}
+
+fn model(label: &str, e: pdfe_model::Error) -> CliError {
+    CliError::new(e.kind.code(), format!("{label}: {}", e.message))
+}
+
+/// Пробельные символы PostScript.
+fn blank(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0'))
+}
+
+/// Окно заголовка с длиной `%PDF-`: `%PDF-` начинается в первых `Limits::header_window`
+/// байтах, как у движка (S1-61 Т4).
+fn head_len() -> usize {
+    Limits::default().header_window.saturating_add(4)
+}
+
+/// Начало файла PDF: `%PDF-` начинается в окне `Limits::header_window`.
+fn pdf_head(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(head_len())]
+        .windows(5)
+        .any(|w| w == b"%PDF-")
+}
+
+/// Прочитать файл входа. Размер — по метаданным до чтения: файл больше предела целиком
+/// не читается (ревью диффа П1, п. 8); не PDF и тогда — `input.not_pdf`.
+fn read_file(path: &str, limit: usize) -> Result<Vec<u8>, CliError> {
+    let not_found = |e: std::io::Error| CliError::new("input.not_found", format!("{path}: {e}"));
+    let file = std::fs::File::open(path).map_err(not_found)?;
+    let len = file.metadata().map_err(not_found)?.len();
+    let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+    if len >= cap {
+        let mut head = Vec::new();
+        file.take(head_len() as u64)
+            .read_to_end(&mut head)
+            .map_err(not_found)?;
+        if !pdf_head(&head) {
+            return Err(CliError::new(
+                "input.not_pdf",
+                format!("{path}: only PDF input is supported"),
+            ));
+        }
+        return Err(CliError::new(
+            "pdf.limit",
+            format!("{path}: input is larger than {limit} bytes"),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+    file.take(cap).read_to_end(&mut bytes).map_err(not_found)?;
+    Ok(bytes)
+}
+
+/// Open an input (R6, R7): no file — `input.not_found`; not a PDF — `input.not_pdf`; broken,
+/// encrypted — the core code; no pages — `pages.*`.
+pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
+    match open_input(source, &[], stdin)? {
+        (_, Some(e)) => Err(e),
+        (opened, None) => Ok(opened),
+    }
+}
+
+/// [`open`] для [`run`]: ошибка выбора страниц (`pages.*`) — вторым элементом, документ
+/// входа остаётся, его строки починки печатаются перед `Error:` (S1-61 П4, ревью диффа п. 3).
+fn open_input(
+    source: &Source,
+    before: &[Switch],
+    stdin: &mut dyn Read,
+) -> Result<(Opened, Option<CliError>), CliError> {
+    let limit = pdfe_model::Limits::default().file_bytes;
+    let (label, bytes) = match &source.input {
+        Input::File(path) => (path.clone(), read_file(path, limit)?),
+        Input::Stdin => {
+            let mut bytes = Vec::new();
+            stdin
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| CliError::new("input.read", format!("stdin: {e}")))?;
+            ("-".to_owned(), bytes)
+        }
+    };
+    if blank(&bytes) {
+        let opened = Opened {
+            label,
+            doc: None,
+            bytes: Bytes::from(bytes),
+            pages: Vec::new(),
+            definition: None,
+        };
+        return Ok((opened, None));
+    }
+    if !pdf_head(&bytes) && pdfmark::is_definition(&bytes) {
+        let cwd = std::env::current_dir()
+            .map_err(|e| CliError::new("input.read", format!("{label}: current folder: {e}")))?;
+        let context = pdfmark::Context {
+            label: &label,
+            switches: before,
+            cwd: &cwd,
+        };
+        let run = pdfmark::run(&bytes, &context)?;
+        let opened = Opened {
+            label,
+            doc: None,
+            bytes: Bytes::from(bytes),
+            pages: Vec::new(),
+            definition: Some(run),
+        };
+        return Ok((opened, None));
+    }
+    if !pdf_head(&bytes) {
+        return Err(CliError::new(
+            "input.not_pdf",
+            format!("{label}: only PDF input is supported"),
+        ));
+    }
+    if bytes.len() > limit {
+        return Err(CliError::new(
+            "pdf.limit",
+            format!("{label}: input is larger than {limit} bytes"),
+        ));
+    }
+    let bytes = Bytes::from(bytes);
+    let k = &source.keys;
+    let doc = Document::open_with(
+        bytes.clone(),
+        &Limits::default(),
+        repair_set(k.stop, k.repair),
+    )
+    .map_err(|e| model(&label, e))?;
+    let count = u32::try_from(doc.page_count()).unwrap_or(u32::MAX);
+    let (pages, error) = match pages::select(k.first, k.last, k.list.as_deref(), count) {
+        Ok(pages) => (pages, None),
+        Err(e) => (
+            Vec::new(),
+            Some(CliError::new(e.code, format!("{label}: {}", e.text))),
+        ),
+    };
+    let opened = Opened {
+        label,
+        doc: Some(doc),
+        bytes,
+        pages,
+        definition: None,
+    };
+    Ok((opened, error))
+}
+
+/// The profile of a key: the file is read, the ICC header is 128 bytes and the signature `acsp` is
+/// in bytes
+/// 36–39 (ICC.1:2022, 7.2.1, 7.2.9). A profile that does not exist or is not ICC is an error
+/// on any device, as in gs (`measurements.md`, part P1, Table G: 255 for
+/// `-sOutputICCProfile`, 1 for `-sDefault*Profile`; for us — 1).
+///
+/// On CMYK, RGB and gray devices (brief P5a, R5; P5b, item 6) the profile space (header bytes
+/// 16–19, `cond::icc_space`)
+/// must match the key: `DefaultGray` — `GRAY`, `DefaultRGB` — `RGB `, `DefaultCMYK` and
+/// `OutputICC` — `CMYK`; otherwise `profile.space`, code 1 before the render (diff review of P3,
+/// item 3; gs —
+/// code 0, a deliberate difference: the render will not take such a profile). On RGB and gray
+/// devices
+/// without the print proof `OutputICC` is the device profile: `RGB ` and `GRAY` (brief S1-71
+/// P2b, item 4).
+pub fn profile(name: &str, raw: &str, path: &str, kind: Kind) -> Result<(), CliError> {
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(128).read_to_end(&mut head))
+        .map_err(|e| CliError::new("profile.read", format!("{raw}: {e}")))?;
+    if head.len() < 128 || &head[36..40] != b"acsp" {
+        return Err(CliError::new(
+            "profile.not_icc",
+            format!("{raw}: not an ICC profile"),
+        ));
+    }
+    // Brief S1-78-P3, п. 10: the profile of an object kind is CMYK of class `prtr`; the
+    // proof profile is RGB, CMYK or Gray of class `mntr`, `prtr` or `scnr` (п. 6). The
+    // class is bytes 12–15 of the header (ICC.1:2022, 7.2.5). The device link (п. 7) is
+    // of class `link`, CMYK on both sides: bytes 16–19 and 20–23 (7.2.6, 7.2.7). The keys
+    // come here on the CMYK devices only (`plan::COLOR_PROFILE_KEYS`).
+    let wrong = |code: &'static str, what: &str, got: &[u8], want: &str| {
+        CliError::new(
+            code,
+            format!(
+                "{raw}: the profile {what} is {:?}, the switch needs {want}",
+                String::from_utf8_lossy(got).trim_end()
+            ),
+        )
+    };
+    let (spaces, classes): (&[&[u8]], &[&[u8]]) = match name {
+        "VectorICCProfile" | "TextICCProfile" | "ImageICCProfile" => (&[b"CMYK"], &[b"prtr"]),
+        "ProofProfile" => (&[b"RGB ", b"CMYK", b"GRAY"], &[b"mntr", b"prtr", b"scnr"]),
+        "DeviceLinkProfile" => (&[b"CMYK"], &[b"link"]),
+        _ => (&[], &[]),
+    };
+    if !spaces.is_empty() {
+        let link = name == "DeviceLinkProfile";
+        let space = cond::icc_space(&head).unwrap_or_default();
+        let class = &head[12..16];
+        // The class first for the link: a profile of another class has a connection
+        // space, not a second device space, in bytes 20–23.
+        if link && !classes.contains(&class) {
+            return Err(wrong("profile.class", "class", class, "link"));
+        }
+        if !spaces.contains(&space) {
+            return Err(wrong(
+                "profile.space",
+                "colour space",
+                space,
+                if link {
+                    "CMYK"
+                } else {
+                    "CMYK, or RGB and GRAY as a proof"
+                },
+            ));
+        }
+        if link && &head[20..24] != b"CMYK" {
+            return Err(wrong(
+                "profile.space",
+                "output colour space",
+                &head[20..24],
+                "CMYK",
+            ));
+        }
+        if !classes.contains(&class) {
+            return Err(wrong(
+                "profile.class",
+                "class",
+                class,
+                "prtr, or mntr and scnr as a proof",
+            ));
+        }
+        return Ok(());
+    }
+    let want: &[u8] = match (name, kind) {
+        ("DefaultGrayProfile", _) | ("OutputICCProfile", Kind::GrayDevice) => b"GRAY",
+        ("DefaultRGBProfile", _) | ("OutputICCProfile", Kind::RgbDevice) => b"RGB ",
+        ("DefaultCMYKProfile" | "OutputICCProfile", _) => b"CMYK",
+        _ => return Ok(()),
+    };
+    let got = cond::icc_space(&head).unwrap_or_default();
+    let checked = matches!(
+        kind,
+        Kind::Cmyk | Kind::Rgb | Kind::Gray | Kind::RgbDevice | Kind::GrayDevice
+    );
+    if checked && got != want {
+        return Err(CliError::new(
+            "profile.space",
+            format!(
+                "{raw}: the profile colour space is {:?}, the switch needs {:?}",
+                String::from_utf8_lossy(got).trim_end(),
+                String::from_utf8_lossy(want).trim_end()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Execute the plan: profiles, inputs, pages, conditions on the file, the device.
+pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(), CliError> {
+    // Ключи раньше входов (Р10): файлы профилей — до первого входа.
+    for (name, raw, path) in &plan.profiles {
+        profile(name, raw, path, plan.kind)?;
+    }
+    // Все входы — до первого вывода (Р7); ошибка страниц — после открытия всех.
+    let mut opened = Vec::new();
+    let mut pages_error = None;
+    for (index, source) in plan.inputs.iter().enumerate() {
+        let before = plan.before.get(index).map_or(&[][..], Vec::as_slice);
+        match open_input(source, before, stdin) {
+            Ok((o, error)) => {
+                // A definition file's `print` and `=` text goes to stdout in command-line
+                // order, also under `-q`; its warnings to stderr (brief S1-86, C5).
+                if let Some(run) = &o.definition {
+                    let at = report.progress.len();
+                    report
+                        .printed
+                        .extend(run.printed.lines().map(|line| (at, line.to_owned())));
+                    report.warnings.extend(run.warnings.iter().cloned());
+                }
+                // Вход с ошибкой страниц — в списке ради строк починки; устройство не идёт.
+                if let Some(e) = error {
+                    pages_error.get_or_insert(e);
+                }
+                opened.push(o);
+            }
+            Err(e) => {
+                // Строки починки открытых входов — перед `Error:` (S1-61 П4).
+                repair_lines(&opened, report);
+                return Err(e);
+            }
+        }
+    }
+    let result = match pages_error {
+        Some(e) => Err(e),
+        None => device(plan, &mut opened, report),
+    };
+    // Строки починки — после работы устройства, по порядку входов (S1-61 П4).
+    repair_lines(&opened, report);
+    result
+}
+
+/// Входы открыты: проверки и устройство.
+fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(), CliError> {
+    let pdfwrite = plan.device.family == Family::Pdfwrite;
+    if pdfwrite && opened.iter().all(|o| o.doc.is_none() || o.pages.is_empty()) {
+        // Р8: без страниц у `pdfwrite` — код 1, файла нет (gs пишет пустую страницу).
+        return Err(CliError::new("pages.none", "no pages selected"));
+    }
+    for o in opened.iter() {
+        if o.doc.is_some() && o.pages.is_empty() {
+            // Текст — по брифу (Р5): без имени файла.
+            report
+                .warnings
+                .push("Warning: pages.none: no pages selected".to_owned());
+        }
+    }
+    checks(plan, opened)?;
+    match plan.device.family {
+        Family::Null => census(opened, report),
+        Family::Pdfwrite => crate::pdfwrite::run(plan, opened, report),
+        Family::Cmyk => super::raster::run(plan, opened, report),
+        Family::Rgb | Family::Gray => super::proof::run(plan, opened, report),
+    }
+}
+
+/// Условия по файлу (Р5), по порядку ключей.
+fn checks(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
+    for check in &plan.checks {
+        let sources = plan.inputs.iter().zip(opened).skip(check.from);
+        for (source, o) in sources {
+            let Some(doc) = &o.doc else { continue };
+            let reason = match check.cond {
+                Cond::Printed if source.keys.screen => {
+                    cond::printed(doc, &o.pages, !source.keys.hide_annots)?
+                }
+                Cond::Printed => None,
+                Cond::Fonts => cond::fonts(doc, &o.pages)?,
+                Cond::MaxSpots => {
+                    cond::spots(doc, &o.pages, check.switch.value.int().unwrap_or(0))?
+                }
+                Cond::OutputIntent if matches!(plan.kind, Kind::RgbDevice | Kind::GrayDevice) => {
+                    cond::device_intent(doc, &plan.switches)?
+                }
+                Cond::OutputIntent => cond::intent(doc, &plan.switches)?,
+                Cond::Halftone => cond::halftone(doc, &o.pages)?,
+            };
+            if let Some(reason) = reason {
+                return Err(CliError::new(
+                    "switch.unsupported",
+                    format!("{}: {}: {reason}", check.switch.raw, o.label),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Discard;
+impl Sink for Discard {}
+
+/// `nullpage`: перепись выбранных страниц без вывода; ошибка чтения — код 1 (Р3).
+fn census(opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
+    for o in opened {
+        let Some(doc) = &o.doc else { continue };
+        let (Some(first), Some(last)) = (o.pages.first(), o.pages.last()) else {
+            continue;
+        };
+        let read = Interpreter::new(doc, Options::default()).map_err(|e| model(&o.label, e))?;
+        for w in read.warnings.iter().filter(|w| !repair_code(w.code)) {
+            report
+                .warnings
+                .push(format!("Warning: {}: {}: {}", w.code, o.label, w.text));
+        }
+        report
+            .progress
+            .push(format!("Processing pages {first} through {last}."));
+        for &number in &o.pages {
+            report.progress.push(format!("Page {number}"));
+            let page = doc
+                .page(number as usize)
+                .ok_or_else(|| {
+                    CliError::new("pages.not_found", format!("{}: page {number}", o.label))
+                })?
+                .map_err(|e| model(&format!("{}: page {number}", o.label), e))?;
+            let outcome = read
+                .value
+                .census(&page, &mut Discard)
+                .map_err(|e| model(&format!("{}: page {number}", o.label), e))?;
+            let all = outcome.warnings.iter().chain(&outcome.repairs);
+            for w in all.filter(|w| !repair_code(w.code)) {
+                report.warnings.push(format!(
+                    "Warning: {}: {}: page {number}: {}",
+                    w.code, o.label, w.text
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ветка больших файлов `read_file` (S1-61 П4, Т4): окно заголовка — как у малых;
+    /// `%PDF-` с 1 023-го байта — PDF больше предела, с 1 024-го — не PDF.
+    #[test]
+    fn large_file_header_window() {
+        let dir = std::env::temp_dir().join(format!("pdfe-s161-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("папка");
+        let code = |junk: usize| {
+            let mut data = vec![b'x'; junk - 1];
+            data.push(b'\n');
+            data.extend_from_slice(b"%PDF-1.7\n%%EOF\n");
+            let path = dir.join(format!("{junk}.pdf"));
+            std::fs::write(&path, data).expect("файл");
+            let path = path.to_str().expect("UTF-8").to_owned();
+            read_file(&path, 16).err().map(|e| e.code.to_string())
+        };
+        assert_eq!(code(1023).as_deref(), Some("pdf.limit"));
+        assert_eq!(code(1024).as_deref(), Some("input.not_pdf"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

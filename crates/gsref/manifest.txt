@@ -1,0 +1,17 @@
+# Манифест эталонной сборки Ghostscript (бриф S1-13, Р3). Пишет `gsref manifest --write`.
+# Смена файла — только решением Ильи. Хешируются строки bin, lib, share.
+bin ghostscript/10.08.0/bin/gs d57bb373324bf7e72c5b3fb1a6cc8a9f876eb6f8d2eec23a5a3809a8a108bf9e
+lib freetype/2.15.0 libfreetype.6.dylib 1bf70387c4ef59accba8116c847cb87d2018ded2672db551686b95dce4c5d931
+lib jbig2dec/0.20 libjbig2dec.0.dylib 08a19f3947950ab356117299be70c05641a6374f2d83f8ec2741710fd9497df4
+lib jpeg-turbo/3.2.1 libjpeg.8.3.2.dylib 14f622f5c236df60a7f97b3146785497f990a39f0481d4a53ccc0e5cb8a0df3d
+lib libpng/1.6.59 libpng16.16.dylib 90d0355e32b2a6bda0d9556b7f93b7c0cadc99815944ba83145c901b4787ae73
+lib libtiff/4.7.2 libtiff.6.dylib 01ad3e6a7fa258bd1008bccf8b840aa1c5d580caebd6650da2b9319018fa304f
+lib little-cms2/2.19.1 liblcms2.2.dylib faf9c8f2322a2bb47d04d3077a79cc7103fba68a186697cf91e5f6ef467d1b77
+lib openjpeg/2.5.4_1 libopenjp2.2.5.4.dylib d14b253005ed1fb47b7a3ef79e73e4e02c912a4defa25ca189d903031832986f
+share ghostscript/10.08.0/share/ghostscript 559 80c2a1e3b7f7c048fb1b46f7b5021a4ffd0c4c40854f50963777855fa799ad5f
+ignored fontconfig/2.18.3
+ignored leptonica/1.87.0
+ignored libarchive/3.8.11
+ignored libidn/1.44
+ignored tesseract/5.5.4
+os 26A434

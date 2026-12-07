@@ -1,0 +1,191 @@
+//! Потоки объектов (§7.5.7). Заголовок — `/N`, `/First`, оглавление из N пар —
+//! проверяется при открытии; значения членов — при чтении.
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use crate::error::{Error, Limits, limit, malformed};
+use crate::lexer::{self, Lexer, delimiter, whitespace};
+use crate::object::{ObjId, Object, Parsed, Values};
+
+/// Распакованный `/ObjStm` и диапазоны его членов в распакованных данных.
+#[derive(Debug)]
+pub(crate) struct Container {
+    /// Сам поток: номер и смещение в файле.
+    pub(crate) id: ObjId,
+    pub(crate) offset: usize,
+    pub(crate) data: Vec<u8>,
+    /// Номер члена и его байты без внешних пробельных.
+    pub(crate) members: Vec<(u32, Range<usize>)>,
+}
+
+/// Оглавление `/ObjStm`: N пар «номер, смещение»; смещения возрастают, первое 0,
+/// номера не 0, меньше `/Size` и не повторяются.
+pub(crate) fn read(
+    id: ObjId,
+    offset: usize,
+    data: Vec<u8>,
+    count: usize,
+    first: usize,
+    size: u32,
+) -> Result<Container, Error> {
+    let broken = || malformed("/ObjStm number–offset pairs do not match /N or /First");
+    let bad_member = || malformed("invalid number or offset of a compressed object in /ObjStm");
+    let (header, body) = data
+        .split_at_checked(first)
+        .ok_or_else(|| malformed("/First is beyond /ObjStm"))?;
+    let mut lexer = Lexer::new(header, 0);
+    let mut pairs: Vec<(u32, usize)> = Vec::with_capacity(count.min(header.len() / 4 + 1));
+    let mut numbers = BTreeSet::new();
+    for _ in 0..count {
+        let number = unsigned(&mut lexer).ok_or_else(broken)?;
+        let start = unsigned(&mut lexer).ok_or_else(broken)?;
+        let number = u32::try_from(number).map_err(|_| bad_member())?;
+        let start = usize::try_from(start).map_err(|_| bad_member())?;
+        let ordered = pairs
+            .last()
+            .map_or(start == 0, |(_, previous)| start > *previous);
+        if number == 0
+            || number >= size
+            || !numbers.insert(number)
+            || !ordered
+            || start >= body.len()
+        {
+            return Err(bad_member());
+        }
+        pairs.push((number, start));
+    }
+    if !matches!(lexer.next(), Ok(None))
+        || (count == 0 && !body.iter().all(|byte| whitespace(*byte)))
+        || (first > 0
+            && header.last().is_some_and(|byte| !separator(*byte))
+            && body.first().is_some_and(|byte| !separator(*byte)))
+    {
+        return Err(broken());
+    }
+    let mut members = Vec::with_capacity(pairs.len());
+    let mut ordered = pairs.iter().peekable();
+    while let Some(&(number, start)) = ordered.next() {
+        let end = ordered.peek().map_or(body.len(), |(_, next)| *next);
+        let span = body
+            .get(start..end)
+            .ok_or_else(|| malformed("compressed object of /ObjStm is out of bounds"))?;
+        if ordered.peek().is_some()
+            && span.last().is_some_and(|byte| !separator(*byte))
+            && body.get(end).is_some_and(|byte| !separator(*byte))
+        {
+            return Err(malformed("compressed objects of /ObjStm are not separated"));
+        }
+        let lead = span.iter().take_while(|byte| whitespace(**byte)).count();
+        let trail = span
+            .iter()
+            .rev()
+            .take_while(|byte| whitespace(**byte))
+            .count();
+        let from = first + start + lead;
+        let to = (first + end - trail).max(from);
+        members.push((number, from..to));
+    }
+    Ok(Container {
+        id,
+        offset,
+        data,
+        members,
+    })
+}
+
+fn separator(byte: u8) -> bool {
+    whitespace(byte) || delimiter(byte)
+}
+
+fn unsigned(lexer: &mut Lexer<'_>) -> Option<u64> {
+    let token = lexer.next().ok()??;
+    if !token.is_unsigned(lexer.source()) {
+        return None;
+    }
+    u64::try_from(lexer::integer(token.bytes(lexer.source())).ok()?).ok()
+}
+
+impl Container {
+    /// Байты члена `index`, если его номер — `number`.
+    pub(crate) fn member(&self, number: u32, index: u32) -> Result<&[u8], Error> {
+        let (owner, span) = self
+            .members
+            .get(index as usize)
+            .ok_or_else(|| malformed("xref index is beyond the /ObjStm number–offset pairs"))?;
+        if *owner != number {
+            return Err(malformed(
+                "compressed object number does not match the /ObjStm slot",
+            ));
+        }
+        self.data
+            .get(span.clone())
+            .ok_or_else(|| malformed("compressed object of /ObjStm goes beyond the stream"))
+    }
+
+    /// Значение члена: ровно одно значение, не одна ссылка и не поток. Элементы — в
+    /// счёт `items_left`.
+    pub(crate) fn parse(
+        &self,
+        id: ObjId,
+        index: u32,
+        limits: &Limits,
+        items_left: &mut usize,
+    ) -> Result<Parsed, Error> {
+        let offset = self.offset;
+        let container = self.id.num;
+        let span = self
+            .members
+            .get(index as usize)
+            .map(|(_, span)| span.clone())
+            .unwrap_or_default();
+        let bytes = self
+            .member(id.num, index)
+            .map_err(|error| error.at(Some(id), offset))?;
+        // Смещение ошибки у члена — смещение самого потока в файле; место внутри
+        // распакованных данных — в тексте.
+        let mut values =
+            Values::new(Lexer::new(bytes, 0), Some(id), limits, |at| at).sharing(*items_left);
+        let parsed = values.single();
+        *items_left = values.items_left;
+        let place = |at: Option<usize>| {
+            format!(
+                "compressed object in /ObjStm {container}, byte {}",
+                span.start + at.unwrap_or(0)
+            )
+        };
+        let object = parsed.map_err(|error| Error {
+            message: format!("{} ({})", error.message, place(error.offset)),
+            offset: Some(offset),
+            ..error
+        })?;
+        if matches!(object, Object::Ref(_)) {
+            return Err(
+                malformed("compressed object of /ObjStm is a single reference")
+                    .at(Some(id), offset),
+            );
+        }
+        let warnings = values
+            .warnings
+            .into_iter()
+            .map(|warning| crate::error::Warning {
+                text: format!("{} ({})", warning.text, place(warning.offset)),
+                offset: Some(offset),
+                ..warning
+            })
+            .collect();
+        Ok(Parsed {
+            body: crate::object::Body::Object(object),
+            warnings,
+            items: 1,
+        })
+    }
+}
+
+/// Предел членов всех `/ObjStm` файла.
+pub(crate) fn count_members(total: &mut usize, count: usize, limits: &Limits) -> Result<(), Error> {
+    *total = total
+        .checked_add(count)
+        .filter(|total| *total <= limits.entries)
+        .ok_or_else(|| limit("too many compressed objects of /ObjStm"))?;
+    Ok(())
+}

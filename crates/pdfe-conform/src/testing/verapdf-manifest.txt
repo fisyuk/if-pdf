@@ -1,0 +1,6 @@
+# veraPDF, закреплённая сборка (бриф S1-53, Р7; бриф S1-60, «Сверка с veraPDF», п. 2).
+# Смена — только решением Ильи. Хеши jar сняты на маке 2026-12-04 (measurements.md, «Посадка P1a», шаг 0).
+version 1.30.4
+archive 04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23
+bin/cli-1.30.4.jar 61f833f6766ca277784fe70b2048161b2ca65ee0de2f3ba092b822ba883c63ac
+bin/gui-1.30.4.jar 28c7f1d0171f556dfe93d4e3758a731d4bac209eb443d82c5b3d28e0157ea30c

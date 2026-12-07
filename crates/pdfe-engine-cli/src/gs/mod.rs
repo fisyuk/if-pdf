@@ -1,0 +1,482 @@
+//! The mode compatible with the Ghostscript 10.08.0 command line (brief S1-47, R1, R2, R10).
+
+mod black;
+pub mod boxes;
+pub mod cond;
+pub mod devices;
+pub mod exec;
+pub mod keys;
+pub mod output;
+pub mod pages;
+pub mod paper;
+pub mod parse;
+pub mod pdfmark;
+pub mod plan;
+pub mod proof;
+pub mod ps;
+pub mod raster;
+pub mod switches;
+
+use std::ffi::OsString;
+use std::io::{Read, Write};
+
+use crate::{BIN, CliError, GS_COMPAT, GsEnv, PREFIX, VERSION, banner, fail, strings};
+use parse::{Item, Value};
+
+/// The trademark line is only in the `-h` help (R1).
+pub const TRADEMARK: &str = "Ghostscript is a registered trademark of Artifex Software, Inc.; \
+     ifPDF Engine is not affiliated with Artifex";
+
+/// The address of the gs help of the version from which the tables were taken.
+pub const GS_DOCS: &str = "https://ghostscript.readthedocs.io/en/gs10.08.0/Use.html";
+
+/// The output streams by the command line (R10): `-q`; `-sstdout=%stderr`; data to stdout.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Streams {
+    pub quiet: bool,
+    /// The lines that would go to stdout go to stderr.
+    pub to_stderr: bool,
+    /// stdout is taken by the device data (`-o -`, `%stdout`).
+    pub data: bool,
+}
+
+impl Streams {
+    /// By the parsed items, with the keys from `@` files (diff review of P1, item 2): `-q`,
+    /// `-dQUIET`; `-sstdout=%stderr`; the last output — `-`, `%stdout`.
+    pub fn of_items(items: &[Item]) -> Streams {
+        let mut s = Streams::default();
+        for item in items {
+            let Item::Switch(switch) = item else { continue };
+            match (switch.name.as_str(), &switch.value) {
+                ("QUIET", Value::None | Value::Bool(true)) => s.quiet = true,
+                ("stdout", v) if v.text() == Some("%stderr") => s.to_stderr = true,
+                ("OutputFile", v) => s.data = v.text().is_some_and(stdout_name),
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// A look at the arguments as they are — for parse and environment errors, when there are no
+    /// items.
+    pub fn of(args: &[String]) -> Streams {
+        let mut s = Streams::default();
+        let stdout = stdout_name;
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            let arg = arg.as_str();
+            let def = arg
+                .strip_prefix("-d")
+                .or_else(|| arg.strip_prefix("-D"))
+                .or_else(|| arg.strip_prefix("-s"))
+                .or_else(|| arg.strip_prefix("-S"))
+                .map(|rest| match rest.find(['=', '#']) {
+                    Some(i) => (&rest[..i], Some(&rest[i + 1..])),
+                    None => (rest, None),
+                });
+            match (arg, def) {
+                ("-q", _) | (_, Some(("QUIET", _))) => s.quiet = true,
+                (_, Some(("stdout", Some("%stderr")))) => s.to_stderr = true,
+                (_, Some(("OutputFile", Some(v)))) if stdout(v) => s.data = true,
+                ("-o", _) => s.data |= it.next().is_some_and(|v| stdout(v)),
+                _ if arg.starts_with("-o") => s.data |= stdout(&arg[2..]),
+                _ => {}
+            }
+        }
+        s
+    }
+}
+
+/// Вывод в stdout: `-`, `%stdout`, `%stdout%`.
+fn stdout_name(v: &str) -> bool {
+    matches!(v, "-" | "%stdout" | "%stdout%")
+}
+
+/// An error: to stderr; duplicated as `**** Error: …` to stdout, if it is not taken by data and not
+/// redirected to stderr (R10). Code 1.
+pub fn report(error: &CliError, streams: Streams, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let code = fail(error, err);
+    if !streams.data && !streams.to_stderr {
+        let _ = writeln!(out, "**** {error}");
+    }
+    code
+}
+
+/// Execute a gs command line. `env` is the gs environment: `GS_OPTIONS` goes before the
+/// arguments, `GS_DEVICE` is the device if the line has none (brief P4, T1).
+pub fn run(
+    args: &[OsString],
+    env: &GsEnv,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let cmd = match strings(args) {
+        Ok(args) => args,
+        Err(e) => return fail(&e, err),
+    };
+    let all = match with_env(cmd.clone(), env) {
+        Ok(all) => all,
+        Err(env_error) => {
+            // Порядок проверок Р10: разбор раньше окружения.
+            let e = parse::parse(&cmd, &mut read_args)
+                .err()
+                .unwrap_or(env_error);
+            return report(&e, Streams::of(&cmd), out, err);
+        }
+    };
+    for arg in &all {
+        match arg.as_str() {
+            "--version" => {
+                let _ = writeln!(out, "{BIN} {VERSION}");
+                return 0;
+            }
+            "-v" => {
+                let _ = writeln!(out, "{}", banner());
+                return 0;
+            }
+            "-h" | "-?" | "--help" => {
+                let _ = out.write_all(help().as_bytes());
+                return 0;
+            }
+            _ => {}
+        }
+    }
+    let parsed = parse::parse(&all, &mut read_args);
+    let streams = match &parsed {
+        Ok(items) => Streams::of_items(items),
+        Err(_) => Streams::of(&all),
+    };
+    // A line on the progress route; with `-o -` the route is `TO MEASURE` against gs.
+    let tell = |out: &mut dyn Write, err: &mut dyn Write, line: &str| {
+        let _ = if streams.to_stderr {
+            writeln!(err, "{line}")
+        } else {
+            writeln!(out, "{line}")
+        };
+    };
+    let say = |out: &mut dyn Write, err: &mut dyn Write, line: &str| {
+        if !streams.quiet {
+            tell(out, err, line);
+        }
+    };
+    say(out, err, &banner());
+    let mut progress = exec::Report::default();
+    let result = parsed
+        .and_then(|items| plan::plan(&items, env.device.as_deref()))
+        .and_then(|plan| {
+            for w in &plan.warnings {
+                let _ = writeln!(err, "{w}");
+            }
+            exec::run(&plan, stdin, &mut progress)
+        });
+    // Definition file text keeps its place among the progress lines and is not hidden by
+    // `-q` (brief S1-86, C5).
+    let mut printed = progress.printed.iter().peekable();
+    for (i, line) in progress.progress.iter().enumerate() {
+        while let Some((_, text)) = printed.next_if(|(at, _)| *at <= i) {
+            tell(out, err, text);
+        }
+        say(out, err, line);
+    }
+    for (_, text) in printed {
+        tell(out, err, text);
+    }
+    for w in &progress.warnings {
+        let _ = writeln!(err, "{w}");
+    }
+    match result {
+        Ok(()) => {
+            // Данные устройства в stdout (`-o -`) — после строк хода, как у gs.
+            if !progress.data.is_empty() {
+                let _ = out.write_all(&progress.data);
+                let _ = out.flush();
+            }
+            0
+        }
+        Err(e) => report(&e, streams, out, err),
+    }
+}
+
+fn read_args(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// `GS_OPTIONS` делится по пробелам и встаёт перед аргументами (`Use.html`; §2 G).
+/// Двойная кавычка в нём — `env.quote` (gs: «Unterminated quote», код 1).
+fn with_env(args: Vec<String>, env: &GsEnv) -> Result<Vec<String>, CliError> {
+    let Some(options) = env.options.as_deref() else {
+        return Ok(args);
+    };
+    if options.contains('"') {
+        return Err(CliError::new(
+            "env.quote",
+            format!("double quote in GS_OPTIONS is not supported: {options}"),
+        ));
+    }
+    Ok(options
+        .split_whitespace()
+        .map(str::to_owned)
+        .chain(args)
+        .collect())
+}
+
+/// Раздел справки `pdfwrite` (Р12): строки `crate::pdfwrite::keys::KEYS`.
+fn pdfwrite_help() -> String {
+    use crate::pdfwrite::keys::{KEYS, State};
+    let mut s = String::from("pdfwrite switches (base: done by the pdfwrite pipeline):\n");
+    for key in KEYS {
+        let names: Vec<String> = key.names.iter().map(|n| spelled(n)).collect();
+        let when = values(key.names[0], key.when);
+        let state = match key.state {
+            State::Base => "base".to_owned(),
+            State::NoAction => "no action".to_owned(),
+            State::Ignored => "ignored with a warning".to_owned(),
+            State::Cond(_) => "by file".to_owned(),
+            State::With(name, value) => format!("no action only with -d{name}=/{value}"),
+            State::Classic => "classic xref table".to_owned(),
+            State::Version => "output version".to_owned(),
+            State::Refused => "refused (exit 1)".to_owned(),
+            State::NotReady => "not ready (exit 1)".to_owned(),
+        };
+        let default = key
+            .default
+            .map(|(v, _)| format!("; gs default {v}"))
+            .unwrap_or_default();
+        s.push_str(&format!(
+            "  {}{when}: {state}{default}; {}\n",
+            names.join(" "),
+            key.hint
+        ));
+    }
+    s
+}
+
+/// Значения строки в справке: ` (value: …)`; любое значение — пусто (ревью диффа П2,
+/// п. 11: без отладочной печати Rust).
+fn values(name: &str, when: switches::When) -> String {
+    use switches::When;
+    let s_key = spelled(name).starts_with("-s");
+    let text = |v: &str| {
+        if s_key { v.to_owned() } else { format!("/{v}") }
+    };
+    let milli = |n: i64| format!("{}", n as f64 / 1000.0);
+    let join = |items: Vec<String>| items.join(", ");
+    let list = match when {
+        When::Any => return String::new(),
+        When::Bool(b) => b.to_string(),
+        When::Boolean => "true, false".to_owned(),
+        When::Int(n) => n.to_string(),
+        When::Ints(ns) => join(ns.iter().map(i64::to_string).collect()),
+        When::Integer => "an integer".to_owned(),
+        When::Name(n) => text(n),
+        When::Names(ns) => join(ns.iter().map(|n| text(n)).collect()),
+        When::Whole => "a whole dpi, the same for X and Y".to_owned(),
+        When::Res => "X and Y from 1 to 1000000".to_owned(),
+        When::Levels(ns) => join(ns.iter().map(|n| milli(*n)).collect()),
+        When::Range(lo, hi) => format!("{} to {}", milli(lo), milli(hi)),
+        When::IntIn(lo, hi) => format!("an integer {lo} to {hi}"),
+    };
+    format!(" (value: {list})")
+}
+
+/// Как ключ пишется в справке: `-d`/`-s` по снимку справки gs; `-sstdout` — по
+/// `Use.html` («-sstdout=filename»), в снимке его нет.
+fn spelled(name: &str) -> String {
+    match name {
+        "r" | "g" => format!("-{name}"),
+        "stdout" => "-sstdout".to_owned(),
+        _ if switches::DOC_KEYS.contains(&format!("s{name}").as_str()) => format!("-s{name}"),
+        _ => format!("-d{name}"),
+    }
+}
+
+/// The help (R12; brief P4, T5): the top is in our own words; the devices and the keys by class are
+/// from
+/// the same tables as the parse. Printed on `-h`, `-?`, `--help` and without arguments.
+pub fn help() -> String {
+    use switches::{Class, ROWS};
+    let mut s = format!(
+        "{}\n\n\
+         Usage:\n  \
+         {BIN} [switches] [file.pdf ...]  gs-style command line\n  \
+         {BIN} info [--repair] <file.pdf> document facts as JSON, no rendering\n  \
+         {BIN} --version                  engine version\n  \
+         {BIN} -h                         this help (also -? and --help)\n\n\
+         Command lines written for Ghostscript {GS_COMPAT} to work on PDF run here with the\n\
+         same switches, devices, GS_OPTIONS and GS_DEVICE, as far as the engine goes.\n\
+         Switches the engine cannot use are skipped, silently or with a warning, or stop\n\
+         the run with exit code 1 and a message; the class of each is listed below.\n\n\
+         Common switches:\n  \
+         device       -sDEVICE=<name> (list below)\n  \
+         output       -o <file> or -sOutputFile=<file>; %d in the name numbers pages, - is stdout\n  \
+         resolution   -r<dpi>\n  \
+         pages        -dFirstPage=<n> -dLastPage=<n> or -sPageList=<list>\n  \
+         quiet        -q: no banner, no progress lines\n  \
+         arguments    @<file> takes more arguments from a file\n  \
+         = or #       -sDEVICE#tiffsep is the same as -sDEVICE=tiffsep\n\n",
+        banner()
+    );
+    s.push_str("Devices:\n");
+    for (title, ready) in [("  available:", true), ("  not available yet:", false)] {
+        s.push_str(title);
+        for d in devices::DEVICES
+            .iter()
+            .filter(|d| (d.ready || d.proof) == ready)
+        {
+            s.push(' ');
+            s.push_str(d.name);
+            if d.proof {
+                s.push('*');
+            }
+        }
+        s.push('\n');
+    }
+    s.push_str(&format!(
+        "  * output in the device colour space; also a print proof with -d{PREFIX}Proof\n"
+    ));
+    s.push_str("  -dNODISPLAY is nullpage\n  not supported:");
+    for d in devices::NOT_SUPPORTED {
+        s.push(' ');
+        s.push_str(d);
+    }
+    s.push_str(
+        "\n\nSwitches (class on CMYK / RGB and gray devices; on nullpage output switches have no action):\n",
+    );
+    let class = |c: Class| match c {
+        Class::Supported => "supported",
+        Class::NoAction => "no action",
+        Class::Ignored => "ignored with a warning",
+        Class::Refused => "refused (exit 1)",
+        Class::NotReady => "not ready (exit 1)",
+    };
+    let own: Vec<_> = switches::OWN_ROWS.iter().map(|r| (r, true)).collect();
+    for (row, mine) in ROWS.iter().map(|r| (r, false)).chain(own) {
+        let names: Vec<String> = row
+            .names
+            .iter()
+            .map(|n| {
+                if mine {
+                    format!("-d{PREFIX}{n}")
+                } else {
+                    spelled(n)
+                }
+            })
+            .collect();
+        let when = if mine {
+            values("", row.when)
+        } else {
+            values(row.names[0], row.when)
+        };
+        let (cmyk, rgb) = match row.cond {
+            Some(_) if row.rgb_cond => ("by file", "by file"),
+            Some(_) => ("by file", class(row.rgb)),
+            None => (class(row.cmyk), class(row.rgb)),
+        };
+        let classes = if cmyk == rgb {
+            cmyk.to_owned()
+        } else {
+            format!("{cmyk} / {rgb}")
+        };
+        let default = row
+            .default
+            .map(|(v, _)| format!("; gs default {v}"))
+            .unwrap_or_default();
+        // Серые и строки отдельных устройств (бриф П5б, п. 5, 6).
+        let gray = row
+            .gray
+            .filter(|&g| g != row.rgb)
+            .map(|g| format!("; on gray devices: {}", class(g)))
+            .unwrap_or_default();
+        // Без цветопробы (brief S1-71 P2b, item 6).
+        let device = row
+            .device
+            .map(|(c, hint)| {
+                let hint = if hint.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({hint})")
+                };
+                format!("; without -d{PREFIX}Proof: {}{hint}", class(c))
+            })
+            .unwrap_or_default();
+        let on = if row.devices.is_empty() {
+            String::new()
+        } else {
+            format!(" on {}", row.devices.join(", "))
+        };
+        s.push_str(&format!(
+            "  {}{when}{on}: {classes}{gray}{device}{default}; {}\n",
+            names.join(" "),
+            row.hint
+        ));
+    }
+    s.push_str(&format!(
+        "  {}: supported; {}\n",
+        parse::REPAIR,
+        switches::REPAIR_HINT
+    ));
+    s.push_str(&format!(
+        "  {}=<size>: supported; {}\n",
+        parse::MEMORY,
+        switches::MEMORY_HINT
+    ));
+    s.push_str(
+        "  other documented gs switches: refused (not classified yet); \
+         undocumented: ignored with a warning\n  \
+         --permit-file-read=<path> --permit-file-all=<path>: the paths a pdfmark definition file input may read: the file, or a folder given with a trailing /; -dNOSAFER: any path\n  \
+         -P -I -K -M -N -u -Z -T other --permit-* --debug: no action; -p --saved-pages: refused\n\n",
+    );
+    s.push_str(&pdfwrite_help());
+    s.push_str(
+        "\nDifferences from gs:\n  \
+         the program has its own name; the file name of the binary changes nothing\n  \
+         --version prints the engine version\n  \
+         no arguments: this help (there is no interactive mode)\n  \
+         an input file named info is given as ./info: info first is the subcommand\n  \
+         only PDF input, and pdfmark definition files (/DOCINFO, /OBJ, /PUT, as the gs PDF/A definition file) whose edits pdfwrite applies; missing or encrypted input is an error and nothing is written\n  \
+         broken input is repaired the way gs reads it, with a Warning: pdf.repair_<kind> line for each kind; input the engine cannot repair is an error and nothing is written (gs: exit 0, pdfwrite writes an empty page)\n  \
+         three repairs where gs picks one of several candidates (object bodies of one number, trailers, catalogs) are done only with --repair (gs picks silently)\n  \
+         -dPDFSTOPONERROR: only four kinds are repaired (19-byte xref entries, an entry numbered /Size, one CR after the stream keyword, a generation mismatch); any other repair is refused: exit 1, nothing is written (gs writes the file up to the error or exits 0 without the repair)\n  \
+         -dPDFSTOPONERROR narrows only repairs of the file structure: pdfwrite does not look for content errors such as a Do without its resource (exit 0, the file is written; gs: exit 1)\n  \
+         read by the standard, not as gs reads it: offsets count from %PDF- after leading junk, also with -dPDFSTOPONERROR (gs stops); an entry past /Size is no object; a body without an xref entry is not read; an entry and body of generation 1 under a reference of generation 0 are null (gs reads the last three)\n  \
+         %PDF- starting at bytes 1019 to 1023 is read (gs: not a PDF); an xref entry with offset 0 is repaired for that number only (gs rebuilds the whole table)\n  \
+         pdfwrite without switches copies the selected pages: gs defaults that change content are not applied\n  \
+         an empty page selection on pdfwrite and a PageList page past the end are errors (exit 1)\n  \
+         MaxSpots: without the switch every spot plate is written (gs: 10)\n  \
+         spot colours on CMYK devices without spot plates go through the alternate colour space\n  \
+         default profiles are ours: sGrey, sRGB, ISO Coated v2\n  \
+         device switches after the first input are not applied, as in gs: a warning switch.ignored (an error in strict mode)\n  \
+         errors are also printed to stdout as **** Error: ... unless stdout carries data or -sstdout=%stderr\n  \
+         pdfwrite without -dCompatibilityLevel and -dPDFX keeps the input PDF version (gs writes 1.7)\n  \
+         pdfwrite keeps /Rotate (gs bakes rotation into the content) and writes no new /ID or XMP; it writes no new dates unless the file claims PDF/X: then an edit sets ModDate, xmp:ModifyDate and xmp:MetadataDate 1 s after the latest date in the file, and a claim that the edit breaks or that cannot be checked is dropped with a warning (gs without -dPDFX or -dPDFA drops the claims and output intents)\n  \
+         pdfwrite: references to removed pages (outlines, destinations, links) become null\n  \
+         pdfwrite merging inputs: only the first input's outline is kept (a warning for each other input); named destinations of the other inputs become explicit\n  \
+         pdfwrite: objects of removed pages are not written\n  \
+         pdfwrite -dUse<Box>Box: a page without the box keeps its CropBox and is seen at the CropBox size (gs keeps the MediaBox size and clips the content by the CropBox)\n  \
+         pdfwrite -dFIXEDMEDIA (any value) and -g: refused (gs clips the content to the old MediaBox)\n  \
+         a page within 0.032 pt of a gs paper size, or of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)\n  \
+         pdfwrite with %d builds each page file from the whole input: on large files it is slower than gs\n  \
+         tiff32nc, tiffscaled32, tiff64nc, psdcmyk, psdcmyk16 and jpegcmyk embed our output profile (ISO Coated v2 or -sOutputICCProfile), not the gs default profile\n  \
+         tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc and tiffgray with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)\n  \
+         psdcmyk and psdcmyk16 with more than one page need %d in the output name, also with -o - (gs: an empty file, exit 0)\n  \
+         psdcmyk and psdcmyk16: a side over 30000 px, more than 52 spot colours or a spot name over 255 bytes is an error before rendering (gs writes a file outside the PSD format)\n  \
+         psdcmyk and psdcmyk16: every spot colour is a channel without -dMaxSpots (gs: 10 channels, the rest merged into CMYK); a spot colour declared but not painted has no channel (gs: an unnamed empty channel)\n  \
+         psdcmyk and psdcmyk16: image resource sizes do not count the pad byte (gs counts it)\n  \
+         jpegcmyk: -dQFactor is not applied (a warning); the quality is -dJPEGQ, 75 by default\n  \
+         -dDownScaleFactor above 8 is an error before rendering (gs: a garbage page, exit 0); so are -r below N (gs: TIFF resolution 0/1) and a page side shorter than N pixels (gs: a broken file, exit 0)\n  \
+         -dDownScaleFactor with -r not divisible by N: the TIFF resolution is r/N to 1/1000 (gs: the whole part of r/N)\n  \
+         tiffsep, tiff32nc and tiffscaled32 output and plate names longer than 255 bytes are errors before rendering (gs writes them as is); * ? \" < > | are written as in gs\n  \
+         pdfwrite: an output name that gs refuses (** after %d is replaced by *) leaves no file (gs keeps the first page file)\n  \
+         CMYK devices and the print proof: a profile switch with a profile of another colour space is an error before rendering (gs: exit 0)\n  \
+         tiffsep: two spot plates whose names differ only in case get distinct names (gs: one name, one plate overwrites the other on case-insensitive volumes)\n  \
+         -dUsePDFX3Profile with a non-CMYK output intent or with -sOutputICCProfile: refused (gs proofs with the intent profile)\n  \
+         black point compensation: at Relative colorimetric shadow pixels may differ from gs by 1 level; at Perceptual and Saturation it follows ISO 18619 (gs: the lcms rule) and shadows may differ more\n  \
+         print proof: one anti-aliasing for text and graphics, the larger of -dTextAlphaBits and -dGraphicsAlphaBits (gs: separate)\n  \
+         RGB and gray devices: PNG RGB with the built-in sRGB has sRGB and gAMA chunks (gs: sRGB alone); pnggray names the built-in profile sGrey-v4.icc and carries ours\n  \
+         RGB and gray devices without the print proof: anti-aliasing averages everything (gs: fills, strokes and text only); default profiles are ours; -dOverprint=/simulate refused; -dUsePDFX3Profile refused with an output intent (gs proofs with it)\n  \
+         gray print proof: every colour, DeviceGray too, goes through the print profile to sGrey (gs gray devices keep DeviceGray as is)\n\n",
+    );
+    s.push_str(&format!("{TRADEMARK}.\ngs documentation: {GS_DOCS}\n"));
+    s
+}

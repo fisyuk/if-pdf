@@ -1,0 +1,40 @@
+[package]
+name = "pdfe-content"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "PDF page content interpreter: graphics state, drawing events with the source colour, areas, spans, page inks"
+
+[dependencies]
+pdfe-model = { path = "../pdfe-model" }
+pdfe-cos = { path = "../pdfe-cos" }
+# Распаковка блоба предопределённых CMap (бриф S1-41, Р1, Р11); BSD-3/MIT, уже в Cargo.lock.
+brotli-decompressor = "5.0.3"
+
+[dev-dependencies]
+pdfe-cos = { path = "../pdfe-cos", features = ["testing"] }
+
+# Thread CPU clock of the linearity tests (`pdfe-cos/tests/cpu_time`, brief S1-81-P3).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p pdfe-content --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "edit_annots_bombs"
+required-features = ["probes"]
+
+[[test]]
+name = "edit_bombs"
+required-features = ["probes"]

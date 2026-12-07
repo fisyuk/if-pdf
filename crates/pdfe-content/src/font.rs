@@ -1,0 +1,1356 @@
+//! Шрифты для показа текста: коды и ширины там, где их даёт PDF (бриф S1-12, п. 5;
+//! §9.4.4, §9.7.4.3), с решениями чтения Ghostscript (бриф S1-18, Р7, Р10;
+//! `docs/research/25_gs_text_rules.md` §12.4, §13, §14). Программ шрифтов здесь нет:
+//! ширины из программы даёт приёмник ([`crate::Sink::width`]).
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use pdfe_model::{Error, Name, Object, Value};
+
+use crate::cmap::{self, CMap};
+use crate::matrix::Matrix;
+use crate::memo::{ENTRY, Memo, Place};
+use crate::read::{Reads, gs_number, number, resolve};
+use crate::substitute::Substitute;
+
+/// A glyph of a showing: the code, the width in text space units (`w0` §9.4.4: `/Widths` / 1000,
+/// for Type 3 through `/FontMatrix`; without widths in the PDF, from the program, the answer of
+/// [`crate::Sink::width`]) and the `Trm` of the exact chain. Where there is no width it is `None`,
+/// and the positions up to the next `Td`, `TD`, `Tm`, `T*`, `BT` are `None` too, in both chains.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glyph {
+    pub code: u32,
+    /// The code of a string (a big-endian value) and its length in bytes: for a simple font, a
+    /// byte; for Type0, the code before the CMap (`/ToUnicode` of the substitution of a CID font,
+    /// brief S1-41, R7).
+    pub raw: u64,
+    pub len: u8,
+    pub width: Option<f64>,
+    pub matrix: Option<Matrix>,
+    /// The gs chain (brief S1-18, R7).
+    pub gs: Option<GlyphGs>,
+}
+
+/// A glyph in the gs position chain (`research/25` §3, §10): the start is the current device point
+/// (`f64`) rounded to 24.8 (`round½↑(v·256)`; for WMode 1, with the v offset by §10.4), and the
+/// showing matrix Trm × CTM as `f32` (§4.1), one for the whole string. To a whole pixel (§3) the
+/// start is rounded by the renderer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphGs {
+    pub origin: [i64; 2],
+    pub matrix: [f32; 6],
+}
+
+/// The kind of a font for showing and the census.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum FontKind {
+    Type1,
+    MMType1,
+    TrueType,
+    Type3,
+    Type0,
+}
+
+/// The Type0 encoding.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CMapKind {
+    IdentityH,
+    IdentityV,
+    /// A predefined CMap by name (brief S1-41, R1).
+    Predefined(Name),
+    /// A CMap stream (brief S1-41, R2).
+    Stream,
+}
+
+/// Код строки (бриф S1-41, Р2): выбор глифа, значение и длина.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Code {
+    /// Выбор глифа: байт простого шрифта, CID у Type0.
+    pub(crate) code: u32,
+    /// Значение кода строки (у Type0 — до CMap).
+    pub(crate) raw: u64,
+    /// Длина кода в байтах строки.
+    pub(crate) len: usize,
+    /// Неполный последний код Type0: CID 0, как gs (`research/25` §12.4, замер e10).
+    pub(crate) partial: bool,
+    /// Неверный или неотображённый код: CID по ISO 32000-1 §9.7.6.2–9.7.6.3, gs делит
+    /// иначе (замер S1-41, шаг 2.1).
+    pub(crate) by_standard: bool,
+}
+
+/// Число словаря: точное и по чтению gs (`research/21` §1.1; бриф S1-14, Р15).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Num {
+    pub(crate) exact: f64,
+    pub(crate) gs: f32,
+}
+
+impl Num {
+    const fn new(value: f32) -> Num {
+        Num {
+            exact: value as f64,
+            gs: value,
+        }
+    }
+
+    fn of(object: &Object) -> Option<Num> {
+        let exact = number(object)?;
+        let (gs, _) = gs_number(object)?;
+        Some(Num {
+            exact,
+            gs: gs as f32,
+        })
+    }
+}
+
+/// Ширины шрифта.
+#[derive(Clone, Debug)]
+enum Widths {
+    /// Простой шрифт: `/FirstChar`, `/LastChar`, `/Widths`, `/MissingWidth` (§13).
+    Simple {
+        first: i64,
+        last: i64,
+        widths: Vec<Num>,
+        missing: Num,
+    },
+    /// Type0 с известной CMap: `/W` по CID (первое совпадение, §12.4) и `/DW`.
+    Cid { default: Num, ranges: Index<Num> },
+    /// Из программы шрифта: нет `/Widths`, они отброшены (§13) или `/W` не по
+    /// табл. 117 (§12.4).
+    Program,
+    /// Не известны: CMap неизвестна или не разобрана (отказ шрифта, бриф S1-41, Р5).
+    Unknown,
+}
+
+/// Откуда ширина кода.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Width {
+    /// `/Widths` простого шрифта: в тысячных (у Type 3 — в единицах глифа).
+    Widths(Num),
+    /// `/W` или `/DW` CID-шрифта, в тысячных.
+    Cid(Num),
+    /// Из программы: спросить приёмник.
+    Program,
+    Unknown,
+}
+
+/// Вертикальные метрики WMode 1 (§10.4): `/DW2`, `/W2`.
+#[derive(Clone, Debug)]
+struct Vertical {
+    /// `vy`, `w1y` из `/DW2`; по умолчанию 880 и −1000.
+    default: [Num; 2],
+    /// `/W2`: `w1y`, `vx`, `vy`. `None` — элемент не по табл. 118: gs берёт метрики из
+    /// программы (не замерено) — у нас позиции неизвестны.
+    ranges: Option<Index<[Num; 3]>>,
+}
+
+/// Метрики WMode 1 кода в тысячных: `w1y` и вектор `v`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct VMetrics {
+    pub(crate) w1y: Num,
+    pub(crate) vx: Num,
+    pub(crate) vy: Num,
+}
+
+/// Отрезок CID: одно значение на всех или своё у каждого.
+#[derive(Clone, Debug)]
+struct Range<T> {
+    first: u32,
+    value: RangeValue<T>,
+}
+
+#[derive(Clone, Debug)]
+enum RangeValue<T> {
+    Same(T),
+    Each(Vec<T>),
+}
+
+/// Отрезки CID → значение с правилом gs «первое совпадение в порядке массива»
+/// (§12.4, §10.4): куски без перекрытий, каждая точка — у первого в файле отрезка,
+/// который её покрывает. Строится за O(n log n): покрытое хранится слитыми
+/// интервалами, каждый сливается один раз.
+#[derive(Clone, Debug)]
+struct Index<T> {
+    ranges: Vec<Range<T>>,
+    /// Куски `[first, last]` → номер отрезка, по возрастанию `first`.
+    pieces: Vec<(u32, u32, u32)>,
+}
+
+impl<T: Copy> Index<T> {
+    /// Отрезки `(first, last, value)` в порядке файла; пустые (`last < first`) — мимо.
+    fn new(ranges: Vec<(u32, u32, RangeValue<T>)>) -> Index<T> {
+        let mut covered: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut pieces = Vec::new();
+        let mut kept = Vec::new();
+        for (first, last, value) in ranges {
+            if last < first {
+                continue;
+            }
+            let (a, b) = (u64::from(first), u64::from(last));
+            let mut overlap: Vec<(u64, u64)> = Vec::new();
+            if let Some((&s, &e)) = covered.range(..a).next_back()
+                && e >= a
+            {
+                overlap.push((s, e));
+            }
+            overlap.extend(covered.range(a..=b).map(|(&s, &e)| (s, e)));
+            let index = kept.len() as u32;
+            let mut cursor = a;
+            for &(s, e) in &overlap {
+                if s > cursor {
+                    pieces.push((cursor as u32, (s - 1) as u32, index));
+                }
+                cursor = cursor.max(e + 1);
+            }
+            if cursor <= b {
+                pieces.push((cursor as u32, last, index));
+            }
+            let lo = overlap.first().map_or(a, |&(s, _)| s.min(a));
+            let hi = overlap.last().map_or(b, |&(_, e)| e.max(b));
+            for (s, _) in &overlap {
+                covered.remove(s);
+            }
+            covered.insert(lo, hi);
+            kept.push(Range { first, value });
+        }
+        pieces.sort_unstable_by_key(|piece| piece.0);
+        Index {
+            ranges: kept,
+            pieces,
+        }
+    }
+
+    fn get(&self, cid: u32) -> Option<T> {
+        let at = self.pieces.partition_point(|piece| piece.0 <= cid);
+        let &(_, last, index) = self.pieces.get(at.checked_sub(1)?)?;
+        if cid > last {
+            return None;
+        }
+        let range = self.ranges.get(index as usize)?;
+        match &range.value {
+            RangeValue::Same(value) => Some(*value),
+            RangeValue::Each(values) => values.get((cid - range.first) as usize).copied(),
+        }
+    }
+
+    /// Байты отрезков и кусков: элементы — по `size_of` (ревью безопасности S1-18).
+    fn weight(&self) -> usize {
+        let each = std::mem::size_of::<T>();
+        std::mem::size_of::<(u32, u32, u32)>() * self.pieces.len()
+            + self
+                .ranges
+                .iter()
+                .map(|range| {
+                    32 + match &range.value {
+                        RangeValue::Same(_) => 0,
+                        RangeValue::Each(values) => each * values.len(),
+                    }
+                })
+                .sum::<usize>()
+    }
+}
+
+/// Type 3: `/FontMatrix`, the glyph procedures by code.
+#[derive(Clone, Debug)]
+pub struct Type3 {
+    pub matrix: [f64; 6],
+    /// `/FontMatrix` as gs reads it.
+    pub matrix_gs: [f32; 6],
+    /// A degenerate `/FontMatrix` (A: SG9).
+    pub degenerate: bool,
+    /// The glyph procedure by code (§14): the name from `/Encoding` (`/Differences` over
+    /// `/BaseEncoding`, without it StandardEncoding) → `/CharProcs`. The name from `/Differences`
+    /// is not in `/CharProcs`: there is no glyph (ISO 32000-1 §9.6.5: 'no glyph shall be painted';
+    /// gs draws `/.notdef`); a code outside `/Differences` (the encoding is not complete, the input
+    /// violates Table 112) is as in gs: no procedure, `/.notdef`.
+    pub procs: BTreeMap<u32, Value>,
+    /// The codes whose `/CharProcs` value is not a stream (broken input, Table 112: 'each value
+    /// shall be a content stream'): gs gives a showing operator error, the rest of the string is
+    /// not drawn, the position is as before the operator (measurement: the `*-proc-*` cases of
+    /// `pdfe-render/tests/text.tsv`; diff review of step 4, N11).
+    pub broken: BTreeSet<u32>,
+    /// Whether the font has its own `/Resources`.
+    pub resources: bool,
+    /// gs does not load the font and substitutes its own from the distribution (measurement S1-18,
+    /// `measurements.md`: no `/Encoding`, the name `/ZapfDingbatsEncoding` or an unknown one): the
+    /// renderer refuses with 'gs draws, we do not'.
+    pub substituted: bool,
+    /// The codes whose name from `/Differences` is not in `/CharProcs` while `/.notdef` is: by the
+    /// standard there is no glyph, gs draws `/.notdef` (`pdf.by_standard`, brief S1-18, step 5).
+    pub(crate) gs_notdef: BTreeSet<u32>,
+    /// `/MissingWidth` of the descriptor: the gs width of the codes outside FirstChar…LastChar (by
+    /// the standard, 0, Table 112).
+    pub(crate) gs_missing: f64,
+}
+
+/// The font of the `Tf` resource.
+#[derive(Clone, Debug)]
+pub struct Font {
+    /// The font dictionary.
+    pub value: Value,
+    pub kind: FontKind,
+    pub cmap: Option<CMapKind>,
+    pub type3: Option<Type3>,
+    /// There is a program (`FontFile*` of the descriptor; for Type0, of the descendant). Type 3
+    /// always has one.
+    pub embedded: bool,
+    /// The substitution of a non-embedded font (brief S1-41): a simple `Type1`, `TrueType` is R6,
+    /// Type0 with a non-embedded descendant is [`Substitute::Cjk`] (R7; for a refusal by CMap,
+    /// `None`); for an embedded one, Type 3 and `MMType1`, `None`.
+    pub substitute: Option<Substitute>,
+    /// The parsed CMap of a Type0, not `Identity-*` (brief S1-41, R1, R2); `Err` is the text of the
+    /// font refusal (an unknown name, a broken stream; R5).
+    table: Option<Result<Arc<CMap>, String>>,
+    widths: Widths,
+    vertical: Option<Vertical>,
+    /// The warnings of reading the font (code, text): set at `Tf`.
+    pub(crate) notes: Vec<(&'static str, String)>,
+    /// The place of the dictionary: the key of the font memory and the owner of the resources of a
+    /// direct Type 3 (diff review S1-12, items 2 and 10).
+    pub(crate) place: Place,
+}
+
+impl Font {
+    /// The notdef entry of the CMap for the code `raw` of length `len` (Type0 not `Identity-*`;
+    /// §9.7.6.3, paragraph 1: a CID without a glyph in the CIDFont, brief S1-41, R2). `None`: there
+    /// is no entry or no CMap.
+    pub fn notdef_cid(&self, raw: u64, len: u8) -> Option<u32> {
+        match &self.table {
+            Some(Ok(table)) => table.notdef_of(usize::from(len), raw),
+            _ => None,
+        }
+    }
+
+    /// An estimate of the bytes of a parsed font for `Spent::held`: the width indexes and the table
+    /// of Type 3 procedures.
+    pub(crate) fn weight(&self) -> usize {
+        let widths = match &self.widths {
+            Widths::Simple { widths, .. } => std::mem::size_of::<Num>() * widths.len(),
+            Widths::Cid { ranges, .. } => ranges.weight(),
+            Widths::Program | Widths::Unknown => 0,
+        };
+        let vertical = self
+            .vertical
+            .as_ref()
+            .and_then(|v| v.ranges.as_ref())
+            .map_or(0, |ranges| ranges.weight());
+        let procs = self
+            .type3
+            .as_ref()
+            .map_or(0, |type3| 2 * ENTRY * type3.procs.len());
+        let notes: usize = self.notes.iter().map(|(_, text)| ENTRY + text.len()).sum();
+        2 * ENTRY + widths + vertical + procs + notes
+    }
+
+    /// There are no widths in the PDF or they do not apply (the `font_program_metrics` feature):
+    /// from the font program; for an unknown or broken CMap they are unknown.
+    pub fn program_widths(&self) -> bool {
+        matches!(self.widths, Widths::Program | Widths::Unknown)
+    }
+
+    /// The `/Widths` element of a code of a simple font in thousandths: only a code inside
+    /// FirstChar…LastChar with an array element (the fit of the width of the substitution, brief
+    /// S1-41, R6; `research/25` §15.1 item 6); otherwise `None`.
+    pub fn listed_width(&self, code: u32) -> Option<f64> {
+        let Widths::Simple {
+            first,
+            last,
+            widths,
+            ..
+        } = &self.widths
+        else {
+            return None;
+        };
+        let code = i64::from(code);
+        if code < *first || code > *last {
+            return None;
+        }
+        let index = usize::try_from(code - first).ok()?;
+        widths.get(index).map(|w| w.exact)
+    }
+
+    /// One-byte codes: a simple font.
+    pub fn single_byte(&self) -> bool {
+        self.kind != FontKind::Type0
+    }
+
+    /// Vertical writing: `Identity-V` or `/WMode 1` of the CMap body (brief S1-41, R3).
+    pub fn vertical(&self) -> bool {
+        self.vertical.is_some()
+    }
+
+    /// A font refusal by CMap (brief S1-41, R5): an unknown name or a broken stream.
+    pub fn cmap_refusal(&self) -> Option<&str> {
+        match &self.table {
+            Some(Err(why)) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// The choice of a glyph by the codes of a string: a byte for a simple font, a CID for Type0.
+    pub fn codes<'s>(&'s self, bytes: &'s [u8]) -> impl Iterator<Item = u32> + 's {
+        let mut at = 0;
+        std::iter::from_fn(move || {
+            let rest = bytes.get(at..).filter(|rest| !rest.is_empty())?;
+            let code = self.next_code(rest);
+            at += code.len.max(1);
+            Some(code.code)
+        })
+    }
+
+    /// The next code of a non-empty string `bytes`: a byte for a simple font; for Type0, two bytes
+    /// for `Identity-*`, otherwise by the CMap (brief S1-41, R2). An incomplete last code of Type0
+    /// is CID 0 (`research/25` §12.4, measurement e10).
+    pub(crate) fn next_code(&self, bytes: &[u8]) -> Code {
+        let first = bytes.first().copied().unwrap_or(0);
+        if self.single_byte() {
+            return Code {
+                code: u32::from(first),
+                raw: u64::from(first),
+                len: 1,
+                partial: false,
+                by_standard: false,
+            };
+        }
+        if let Some(Ok(table)) = &self.table {
+            let d = table.decode(bytes);
+            return Code {
+                code: d.cid,
+                raw: d.code,
+                len: d.len,
+                partial: d.kind == cmap::Kind::Partial,
+                by_standard: d.gs_differs,
+            };
+        }
+        match bytes {
+            [high, low, ..] => {
+                let code = u32::from(*high) << 8 | u32::from(*low);
+                Code {
+                    code,
+                    raw: u64::from(code),
+                    len: 2,
+                    partial: false,
+                    by_standard: false,
+                }
+            }
+            _ => Code {
+                code: 0,
+                raw: 0,
+                len: bytes.len(),
+                partial: true,
+                by_standard: false,
+            },
+        }
+    }
+
+    /// The width `w0` of a code in text space units by the standard; `None` means it is not in the
+    /// PDF (from the program or unknown).
+    pub fn width(&self, code: u32) -> Option<f64> {
+        match self.raw_width(code) {
+            Width::Widths(w) | Width::Cid(w) => Some(self.text_width(w.exact)),
+            Width::Program | Width::Unknown => None,
+        }
+    }
+
+    /// The width `w0` in text units from thousandths. For Type 3 it is the length of the vector
+    /// FontMatrix·(W, 0) with the sign of W, an offset along x, as gs does (`research/25` §13;
+    /// measurement S1-18, diff review, item 3): at a < 0 or b ≠ 0 the standard offsets along the
+    /// vector, gs along x (class 1≠, a `Tf` note).
+    pub(crate) fn text_width(&self, raw: f64) -> f64 {
+        match &self.type3 {
+            Some(type3) => type3_width(raw, type3.matrix[0], type3.matrix[1]),
+            None => raw / 1000.0,
+        }
+    }
+
+    /// The width of a Type 3 code by the standard (0 outside FirstChar…LastChar, Table 112) is not
+    /// the one of gs (`/MissingWidth`).
+    pub(crate) fn type3_width_differs(&self, code: u32) -> bool {
+        let Some(type3) = &self.type3 else {
+            return false;
+        };
+        let Widths::Simple {
+            first,
+            last,
+            widths,
+            ..
+        } = &self.widths
+        else {
+            return false;
+        };
+        let code = i64::from(code);
+        let outside = code < *first
+            || code > *last
+            || usize::try_from(code - first).map_or(true, |k| k >= widths.len());
+        outside && type3.gs_missing != 0.0
+    }
+
+    /// Where the width of a code comes from, and its value (§12.4, §13).
+    pub(crate) fn raw_width(&self, code: u32) -> Width {
+        match &self.widths {
+            Widths::Unknown => Width::Unknown,
+            Widths::Program => Width::Program,
+            Widths::Simple {
+                first,
+                last,
+                widths,
+                missing,
+            } => {
+                let code = i64::from(code);
+                if code < *first || code > *last {
+                    return Width::Widths(*missing);
+                }
+                usize::try_from(code - first)
+                    .ok()
+                    .and_then(|index| widths.get(index).copied())
+                    .map_or(Width::Widths(*missing), Width::Widths)
+            }
+            Widths::Cid { default, ranges } => Width::Cid(ranges.get(code).unwrap_or(*default)),
+        }
+    }
+
+    /// The WMode 1 metrics of the CID `code` (§10.4) with the horizontal width `w0` in thousandths;
+    /// `None` means `/W2` with an error (the metrics from the program, not measured).
+    pub(crate) fn vmetrics(&self, code: u32, w0: Num) -> Option<VMetrics> {
+        let vertical = self.vertical.as_ref()?;
+        let half = Num {
+            exact: w0.exact / 2.0,
+            gs: w0.gs / 2.0,
+        };
+        let ranges = vertical.ranges.as_ref()?;
+        Some(match ranges.get(code) {
+            Some([w1y, vx, vy]) => VMetrics { w1y, vx, vy },
+            None => VMetrics {
+                w1y: vertical.default[1],
+                vx: half,
+                vy: vertical.default[0],
+            },
+        })
+    }
+}
+
+/// Отказ разбора шрифта: класс Г у `Tf` (текст причины).
+pub(crate) type Refusal = String;
+
+/// Разобрать словарь шрифта `value` (уже разыменованный).
+pub(crate) fn load(
+    memo: &mut Memo<'_>,
+    value: Value,
+    place: Place,
+) -> Result<Result<Font, Refusal>, Error> {
+    let reads: &mut dyn Reads = memo;
+    let Some(dict) = value.dict() else {
+        return Ok(Err("font resource is not a dictionary".into()));
+    };
+    let subtype = match dict.get(b"Subtype") {
+        Some(Object::Name(name)) => name.clone(),
+        Some(Object::Ref(_)) => match value.key(b"Subtype") {
+            Some(child) => match resolve(reads, child)? {
+                Some(found) => match found.object() {
+                    Some(Object::Name(name)) => name.clone(),
+                    _ => return Ok(Err("font /Subtype is not a name".into())),
+                },
+                None => return Ok(Err("font /Subtype refers to a missing object".into())),
+            },
+            None => return Ok(Err("font has no /Subtype".into())),
+        },
+        _ => return Ok(Err("font has no /Subtype".into())),
+    };
+    let kind = match subtype.as_bytes() {
+        b"Type1" => FontKind::Type1,
+        b"MMType1" => FontKind::MMType1,
+        b"TrueType" => FontKind::TrueType,
+        b"Type3" => FontKind::Type3,
+        b"Type0" => FontKind::Type0,
+        _ => return Ok(Err("font /Subtype is not from Table 110".into())),
+    };
+    match kind {
+        FontKind::Type0 => type0(memo, value, place),
+        FontKind::Type3 => type3(memo, value, place),
+        _ => {
+            let mut notes = Vec::new();
+            let widths = match simple_widths(reads, &value, &mut notes)? {
+                Ok(widths) => widths,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            let embedded = embedded(reads, &value)?;
+            let substitute = match kind {
+                FontKind::Type1 | FontKind::TrueType if !embedded => {
+                    Some(substitute_of(reads, &value)?)
+                }
+                _ => None,
+            };
+            Ok(Ok(Font {
+                value,
+                kind,
+                cmap: None,
+                type3: None,
+                embedded,
+                substitute,
+                table: None,
+                widths,
+                vertical: None,
+                notes,
+                place,
+            }))
+        }
+    }
+}
+
+/// Значение ключа после разыменования; нет ключа — `None`.
+fn get(reads: &mut dyn Reads, value: &Value, key: &[u8]) -> Result<Option<Value>, Error> {
+    match value.key(key) {
+        Some(child) => resolve(reads, child),
+        None => Ok(None),
+    }
+}
+
+/// Число значения (после разыменования).
+fn number_of(reads: &mut dyn Reads, value: Option<Value>) -> Result<Option<Num>, Error> {
+    match value {
+        Some(value) => {
+            Ok(resolve(reads, value)?.and_then(|found| found.object().and_then(Num::of)))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Массив чисел; элемент — число или ссылка на число. `None` — не массив или есть
+/// нечисло.
+fn numbers(reads: &mut dyn Reads, value: &Value) -> Result<Option<Vec<Num>>, Error> {
+    let Some(Object::Array(items)) = value.object() else {
+        return Ok(None);
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let found = match item {
+            Object::Ref(_) => number_of(reads, value.item(index))?,
+            other => Num::of(other),
+        };
+        match found {
+            Some(found) => out.push(found),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(out))
+}
+
+/// Есть ли у дескриптора шрифта `font` программа (`FontFile`, `FontFile2`,
+/// `FontFile3`; ISO 32000-1 §9.9).
+fn embedded(reads: &mut dyn Reads, font: &Value) -> Result<bool, Error> {
+    let Some(descriptor) = get(reads, font, b"FontDescriptor")? else {
+        return Ok(false);
+    };
+    for key in [&b"FontFile"[..], b"FontFile2", b"FontFile3"] {
+        if get(reads, &descriptor, key)?.is_some_and(|found| found.stream().is_some()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Подстановка невстроенного простого шрифта по `/BaseFont` и `/Flags` дескриптора
+/// (бриф S1-41, Р6): не имя `/BaseFont` — пустое имя, нет дескриптора или `/Flags` не
+/// число — флаги 0; дробные флаги — целая часть, как `pdfe-font`.
+fn substitute_of(reads: &mut dyn Reads, font: &Value) -> Result<Substitute, Error> {
+    let base = match get(reads, font, b"BaseFont")? {
+        Some(found) => match found.object() {
+            Some(Object::Name(name)) => name.as_bytes().to_vec(),
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    let flags = match get(reads, font, b"FontDescriptor")? {
+        Some(descriptor) => {
+            number_of(reads, descriptor.key(b"Flags"))?.map_or(0, |n| n.exact as i64)
+        }
+        None => 0,
+    };
+    Ok(crate::substitute::choose(&base, flags))
+}
+
+/// Целое значение ключа; `Err` — не целое.
+fn integer_of(
+    reads: &mut dyn Reads,
+    value: Option<Value>,
+) -> Result<Result<Option<i64>, ()>, Error> {
+    Ok(match number_of(reads, value)? {
+        Some(n) if n.exact.fract() == 0.0 && n.exact.abs() < 1e9 => Ok(Some(n.exact as i64)),
+        Some(_) => Err(()),
+        None => Ok(None),
+    })
+}
+
+/// `/FirstChar`, `/LastChar`, `/Widths`, `/MissingWidth` простого шрифта по правилам
+/// gs (`research/25` §13): умолчания 0 и 255, при FirstChar > LastChar — тоже они;
+/// `/Widths` нет, не массив чисел или короче LastChar − FirstChar + 1 — ширины из
+/// программы.
+fn simple_widths(
+    reads: &mut dyn Reads,
+    value: &Value,
+    notes: &mut Vec<(&'static str, String)>,
+) -> Result<Result<Widths, Refusal>, Error> {
+    let first = match integer_of(reads, value.key(b"FirstChar"))? {
+        Ok(first) => first,
+        Err(()) => return Ok(Err("font /FirstChar is not an integer".into())),
+    };
+    let last = match integer_of(reads, value.key(b"LastChar"))? {
+        Ok(last) => last,
+        Err(()) => return Ok(Err("font /LastChar is not an integer".into())),
+    };
+    let (mut first, mut last) = (first.unwrap_or(0), last.unwrap_or(255));
+    if first > last {
+        notes.push((
+            "pdf.content",
+            "/FirstChar is greater than /LastChar: 0 and 255, as gs does (research/25 §13)".into(),
+        ));
+        (first, last) = (0, 255);
+    }
+    let Some(widths) = get(reads, value, b"Widths")? else {
+        return Ok(Ok(Widths::Program));
+    };
+    let Some(widths) = numbers(reads, &widths)? else {
+        notes.push((
+            "pdf.content",
+            "font /Widths is not an array of numbers: widths from the program, as gs does (research/25 §13)".into(),
+        ));
+        return Ok(Ok(Widths::Program));
+    };
+    if (widths.len() as i64) < last - first + 1 {
+        notes.push((
+            "pdf.content",
+            "/Widths is shorter than /LastChar − /FirstChar + 1: widths from the program, as gs does (research/25 §13)"
+                .into(),
+        ));
+        return Ok(Ok(Widths::Program));
+    }
+    let missing = match get(reads, value, b"FontDescriptor")? {
+        Some(descriptor) => number_of(reads, descriptor.key(b"MissingWidth"))?,
+        None => None,
+    }
+    .unwrap_or(Num::new(0.0));
+    Ok(Ok(Widths::Simple {
+        first,
+        last,
+        widths,
+        missing,
+    }))
+}
+
+fn type0(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font, Refusal>, Error> {
+    let mut notes = Vec::new();
+    let (cmap, table) = match get(memo, &value, b"Encoding")? {
+        Some(encoding) if encoding.stream().is_some() => {
+            let table = stream_cmap(memo, &encoding, 0)?;
+            if let Ok(table) = &table {
+                notes.extend(table.notes.iter().map(|n| ("pdf.content", n.clone())));
+                if let Ok(Some(dict)) = integer_of(memo, encoding.key(b"WMode"))?
+                    && dict != i64::from(table.wmode)
+                {
+                    // Табл. 120: «shall be the same as the value of WMode in the CMap
+                    // file»; gs берёт тело (замер S1-41, шаг 2.1).
+                    notes.push((
+                        "pdf.content",
+                        format!(
+                            "/WMode of the CMap dictionary ({dict}) is not the one in the body ({}): by the body, as gs does",
+                            table.wmode
+                        ),
+                    ));
+                }
+            }
+            (CMapKind::Stream, Some(table))
+        }
+        Some(encoding) => match encoding.object() {
+            Some(Object::Name(name)) => match name.as_bytes() {
+                b"Identity-H" => (CMapKind::IdentityH, None),
+                b"Identity-V" => (CMapKind::IdentityV, None),
+                other => {
+                    let table = match cmap::predefined(other) {
+                        Some(found) => found,
+                        None => Err(format!(
+                            "CMap /{} is unknown",
+                            String::from_utf8_lossy(other)
+                        )),
+                    };
+                    (CMapKind::Predefined(name.clone()), Some(table))
+                }
+            },
+            _ => {
+                return Ok(Err(
+                    "Type0 font /Encoding is neither a name nor a stream".into()
+                ));
+            }
+        },
+        None => return Ok(Err("Type0 font has no /Encoding".into())),
+    };
+    let reads: &mut dyn Reads = memo;
+    let descendant = match get(reads, &value, b"DescendantFonts")? {
+        Some(array) => match array.item(0) {
+            Some(first) => resolve(reads, first)?,
+            None => None,
+        },
+        None => None,
+    };
+    let Some(descendant) = descendant.filter(|found| found.dict().is_some()) else {
+        return Ok(Err("Type0 font has no /DescendantFonts dictionary".into()));
+    };
+    let known = !matches!(table, Some(Err(_)));
+    let widths = if known {
+        let default = number_of(reads, descendant.key(b"DW"))?.unwrap_or(Num::new(1000.0));
+        match get(reads, &descendant, b"W")? {
+            Some(w) => match w_ranges(reads, &w)? {
+                Some(ranges) => Widths::Cid {
+                    default,
+                    ranges: Index::new(ranges),
+                },
+                None => {
+                    notes.push((
+                        "pdf.content",
+                        "CID font /W is not by Table 117: widths from the program, as gs does (research/25 §12.4)"
+                            .into(),
+                    ));
+                    Widths::Program
+                }
+            },
+            None => Widths::Cid {
+                default,
+                ranges: Index::new(Vec::new()),
+            },
+        }
+    } else {
+        Widths::Unknown
+    };
+    let wmode1 = match &table {
+        Some(Ok(table)) => table.wmode == 1,
+        _ => cmap == CMapKind::IdentityV,
+    };
+    let vertical = if wmode1 {
+        let default = match get(reads, &descendant, b"DW2")? {
+            Some(dw2) => match numbers(reads, &dw2)? {
+                Some(values) if values.len() >= 2 => [
+                    values.first().copied().unwrap_or(Num::new(880.0)),
+                    values.get(1).copied().unwrap_or(Num::new(-1000.0)),
+                ],
+                _ => [Num::new(880.0), Num::new(-1000.0)],
+            },
+            None => [Num::new(880.0), Num::new(-1000.0)],
+        };
+        let ranges = match get(reads, &descendant, b"W2")? {
+            Some(w2) => {
+                let found = w2_ranges(reads, &w2)?.map(Index::new);
+                if found.is_none() {
+                    notes.push((
+                        "pdf.content",
+                        "CID font /W2 is not by Table 118: gs takes the metrics from the program (not measured), the positions are unknown"
+                            .into(),
+                    ));
+                }
+                found
+            }
+            None => Some(Index::new(Vec::new())),
+        };
+        Some(Vertical { default, ranges })
+    } else {
+        None
+    };
+    let embedded = embedded(reads, &descendant)?;
+    // Невстроенный CID-шрифт — PDFE CJK Sans (бриф S1-41, Р7); у отказа по CMap — нет.
+    let substitute = (!embedded && known).then_some(Substitute::Cjk);
+    Ok(Ok(Font {
+        value,
+        kind: FontKind::Type0,
+        cmap: Some(cmap),
+        type3: None,
+        embedded,
+        substitute,
+        table: table.map(|t| t.map_err(|why| why.to_string())),
+        widths,
+        vertical,
+        notes,
+        place,
+    }))
+}
+
+/// CMap-поток `encoding` (бриф S1-41, Р2): раз за прогон на объект, вес — в `held`;
+/// основа — `usecmap` тела, иначе `/UseCMap` словаря (имя или поток, глубина ≤ 8, круг —
+/// отказ). `Err` — текст отказа шрифта.
+fn stream_cmap(
+    memo: &mut Memo<'_>,
+    encoding: &Value,
+    depth: usize,
+) -> Result<Result<Arc<CMap>, String>, Error> {
+    let id = encoding.id().unwrap_or_else(|| encoding.holder());
+    if let Some(found) = memo.cmaps.get(&id) {
+        return Ok(found.clone());
+    }
+    if depth > cmap::MAX_DEPTH {
+        return Ok(Err("CMap stream: /UseCMap deeper than 8".into()));
+    }
+    // Пока поток разбирается, ссылка на него — круг.
+    memo.cmaps
+        .insert(id, Err("CMap stream: /UseCMap is circular".into()));
+    let data = memo.decode(encoding)?;
+    let built = match cmap::parse_body(&data) {
+        Err(why) => Err(format!("CMap stream not parsed: {why}")),
+        Ok(parsed) => {
+            let base = match parsed.usecmap() {
+                Some(name) => Some(match cmap::predefined(name) {
+                    Some(found) => found,
+                    None => Err(format!(
+                        "CMap stream: usecmap /{} is unknown",
+                        String::from_utf8_lossy(name)
+                    )),
+                }),
+                None => match get(memo, encoding, b"UseCMap")? {
+                    Some(base) if base.stream().is_some() => {
+                        Some(stream_cmap(memo, &base, depth + 1)?)
+                    }
+                    Some(base) => match base.object() {
+                        Some(Object::Name(name)) => Some(match cmap::predefined(name.as_bytes()) {
+                            Some(found) => found,
+                            None => Err(format!(
+                                "CMap stream: /UseCMap /{} is unknown",
+                                String::from_utf8_lossy(name.as_bytes())
+                            )),
+                        }),
+                        _ => None,
+                    },
+                    None => None,
+                },
+            };
+            match base.transpose() {
+                Ok(base) => cmap::assemble(parsed, base)
+                    .map(Arc::new)
+                    .map_err(|why| format!("CMap stream not parsed: {why}")),
+                Err(why) => Err(why),
+            }
+        }
+    };
+    if let Ok(table) = &built {
+        memo.retain(ENTRY + table.weight(), Some(encoding.holder()))?;
+    }
+    memo.cmaps.insert(id, built.clone());
+    Ok(built)
+}
+
+/// CID из числа: целое 0…2³² − 1.
+fn cid_of(value: Num) -> Option<u32> {
+    let v = value.exact;
+    (v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v)).then_some(v as u32)
+}
+
+/// Отрезки `/W` (§9.7.4.3, табл. 117) в порядке файла; `None` — не по таблице.
+#[allow(clippy::type_complexity)]
+fn w_ranges(
+    reads: &mut dyn Reads,
+    w: &Value,
+) -> Result<Option<Vec<(u32, u32, RangeValue<Num>)>>, Error> {
+    let Some(Object::Array(items)) = w.object() else {
+        return Ok(None);
+    };
+    let len = items.len();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < len {
+        let Some(first) = number_of(reads, w.item(index))?.and_then(cid_of) else {
+            return Ok(None);
+        };
+        let Some(next) = w.item(index + 1) else {
+            return Ok(None);
+        };
+        let next = resolve(reads, next)?;
+        match next.as_ref().and_then(Value::object) {
+            Some(Object::Array(_)) => {
+                let Some(next) = next else {
+                    return Ok(None);
+                };
+                let Some(widths) = numbers(reads, &next)? else {
+                    return Ok(None);
+                };
+                if !widths.is_empty() {
+                    let last = first.saturating_add(widths.len() as u32 - 1);
+                    ranges.push((first, last, RangeValue::Each(widths)));
+                }
+                index += 2;
+            }
+            Some(other) => {
+                let Some(last) = Num::of(other).and_then(cid_of) else {
+                    return Ok(None);
+                };
+                let Some(width) = number_of(reads, w.item(index + 2))? else {
+                    return Ok(None);
+                };
+                ranges.push((first, last, RangeValue::Same(width)));
+                index += 3;
+            }
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(ranges))
+}
+
+/// Отрезки `/W2` (§9.7.4.3, табл. 118) в порядке файла: `c [w1y vx vy …]` (только целое
+/// число троек) и `c_first c_last w1y vx vy`; `None` — не по таблице.
+#[allow(clippy::type_complexity)]
+fn w2_ranges(
+    reads: &mut dyn Reads,
+    w2: &Value,
+) -> Result<Option<Vec<(u32, u32, RangeValue<[Num; 3]>)>>, Error> {
+    let Some(Object::Array(items)) = w2.object() else {
+        return Ok(None);
+    };
+    let len = items.len();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < len {
+        let Some(first) = number_of(reads, w2.item(index))?.and_then(cid_of) else {
+            return Ok(None);
+        };
+        let Some(next) = w2.item(index + 1) else {
+            return Ok(None);
+        };
+        let next = resolve(reads, next)?;
+        match next.as_ref().and_then(Value::object) {
+            Some(Object::Array(_)) => {
+                let Some(next) = next else {
+                    return Ok(None);
+                };
+                let Some(values) = numbers(reads, &next)? else {
+                    return Ok(None);
+                };
+                let triples: Vec<[Num; 3]> = values.as_chunks::<3>().0.to_vec();
+                if !triples.is_empty() {
+                    let last = first.saturating_add(triples.len() as u32 - 1);
+                    ranges.push((first, last, RangeValue::Each(triples)));
+                }
+                index += 2;
+            }
+            Some(other) => {
+                let Some(last) = Num::of(other).and_then(cid_of) else {
+                    return Ok(None);
+                };
+                let mut triple = [Num::new(0.0); 3];
+                for (slot, offset) in triple.iter_mut().zip(2..5) {
+                    let Some(found) = number_of(reads, w2.item(index + offset))? else {
+                        return Ok(None);
+                    };
+                    *slot = found;
+                }
+                ranges.push((first, last, RangeValue::Same(triple)));
+                index += 5;
+            }
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(ranges))
+}
+
+/// Базовая кодировка Type 3 по имени (замер S1-18: gs берёт и `/StandardEncoding`,
+/// и `/SymbolEncoding`); `None` — неизвестное имя.
+fn base_encoding(name: &[u8]) -> Option<&'static str> {
+    Some(match name {
+        b"StandardEncoding" => STANDARD,
+        b"WinAnsiEncoding" => WIN_ANSI,
+        b"MacRomanEncoding" => MAC_ROMAN,
+        b"MacExpertEncoding" => MAC_EXPERT,
+        b"SymbolEncoding" => SYMBOL,
+        _ => return None,
+    })
+}
+
+/// Имя кода в кодировке (таблица — 256 имён через пробел, «.» — нет имени).
+fn encoding_name(table: &'static str, code: u32) -> Option<&'static str> {
+    table
+        .split(' ')
+        .nth(code as usize)
+        .filter(|name| *name != ".")
+}
+
+/// Имена кодов 0…255 кодировки по имени (ISO 32000-1, приложение D) — для сверки с
+/// таблицами `pdfe-font`.
+#[doc(hidden)]
+pub fn encoding_names(name: &[u8]) -> Option<Vec<Option<&'static str>>> {
+    let table = base_encoding(name)?;
+    Some((0..256).map(|code| encoding_name(table, code)).collect())
+}
+
+fn type3(memo: &mut Memo<'_>, value: Value, place: Place) -> Result<Result<Font, Refusal>, Error> {
+    let reads: &mut dyn Reads = memo;
+    let Some(matrix) = get(reads, &value, b"FontMatrix")? else {
+        return Ok(Err("Type 3 font has no /FontMatrix".into()));
+    };
+    // Длина — до обхода: общий массив на миллион чисел иначе обходился бы на каждый
+    // шрифт (перепроверка ревью диффа, Н6).
+    if !matches!(matrix.object(), Some(Object::Array(items)) if items.len() == 6) {
+        return Ok(Err("Type 3 font /FontMatrix is not 6 numbers".into()));
+    }
+    let numbers6 = match numbers(reads, &matrix)? {
+        Some(numbers) => match <[Num; 6]>::try_from(numbers) {
+            Ok(matrix) => matrix,
+            Err(_) => return Ok(Err("Type 3 font /FontMatrix is not 6 numbers".into())),
+        },
+        None => return Ok(Err("Type 3 font /FontMatrix is not 6 numbers".into())),
+    };
+    let matrix = numbers6.map(|n| n.exact);
+    let matrix_gs = numbers6.map(|n| n.gs);
+    let degenerate = Matrix::new(matrix).singular();
+    let mut notes = Vec::new();
+    if matrix[0] < 0.0 || matrix[1] != 0.0 {
+        notes.push((
+            "pdf.gs_reading",
+            "Type 3 font FontMatrix with a < 0 or b ≠ 0: the glyph is moved along x by sign(W)·|(W·a, W·b)|, as gs does (research/25 §13), not along the vector (ISO 32000-1 §9.6.5)"
+                .into(),
+        ));
+    }
+    // Четыре ключа Type 3 обязательны (§14): без `/FontBBox` из четырёх чисел gs шрифт
+    // не грузит и подставляет свой (замер ревью диффа S1-18, п. 5).
+    let bbox = match get(reads, &value, b"FontBBox")? {
+        Some(bbox) => {
+            matches!(bbox.object(), Some(Object::Array(items)) if items.len() == 4)
+                && numbers(reads, &bbox)?.is_some()
+        }
+        None => false,
+    };
+    let mut widths = match simple_widths(reads, &value, &mut notes)? {
+        Ok(widths) => widths,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    // Код вне FirstChar…LastChar у Type 3 — ширина 0 (ISO 32000-1 табл. 112: «the width
+    // shall be 0»); `/MissingWidth` дескриптора здесь не действует. gs берёт
+    // `/MissingWidth` (замер `Т-w-outside-mw`) — стандарт сильнее gs (ревью диффа шага 4,
+    // Н12).
+    let mut gs_missing = 0.0;
+    if let Widths::Simple { missing, .. } = &mut widths {
+        gs_missing = missing.exact;
+        *missing = Num::new(0.0);
+    }
+    let Some(procs) = get(reads, &value, b"CharProcs")? else {
+        return Ok(Err("Type 3 font has no /CharProcs".into()));
+    };
+    if procs.dict().is_none() {
+        return Ok(Err("Type 3 font /CharProcs is not a dictionary".into()));
+    }
+    // Кодировка (§14; замер S1-18): словарь — `/BaseEncoding` (неверное имя — жалоба
+    // gs и StandardEncoding), без неё — StandardEncoding, затем `/Differences`; имя —
+    // та же база без `/Differences`. Нет `/Encoding`, `/ZapfDingbatsEncoding` или
+    // неизвестное имя — gs шрифт не грузит и подставляет свой.
+    let encoding = get(memo, &value, b"Encoding")?;
+    let mut substituted = false;
+    if !bbox {
+        substituted = true;
+        notes.push((
+            "pdf.content",
+            "Type 3 font /FontBBox is missing or not 4 numbers (Table 112): gs substitutes its own font"
+                .into(),
+        ));
+    }
+    let mut unknown = false;
+    let (base, names) = match &encoding {
+        Some(encoding) => match encoding.object() {
+            Some(Object::Name(name)) => match base_encoding(name.as_bytes()) {
+                Some(base) => {
+                    notes.push((
+                        "pdf.content",
+                        "Type 3 font /Encoding is a name, not a dictionary (Table 112): the encoding by name, as gs does"
+                            .into(),
+                    ));
+                    (Some(base), Arc::new(BTreeMap::new()))
+                }
+                None => {
+                    unknown = true;
+                    (None, Arc::new(BTreeMap::new()))
+                }
+            },
+            _ => {
+                let reads: &mut dyn Reads = memo;
+                let base = match get(reads, encoding, b"BaseEncoding")? {
+                    Some(found) => match found.object() {
+                        Some(Object::Name(name)) => match base_encoding(name.as_bytes()) {
+                            Some(base) => base,
+                            None => {
+                                // Стандарт поведения при неверном имени не задаёт; gs чинит
+                                // с жалобой — правило (3), Г до решения Ильи (ревью диффа
+                                // S1-18, п. 10; QUEUE).
+                                notes.push((
+                                    "pdf.gs_repair",
+                                    "Type 3 font /BaseEncoding is not from Table 114: gs complains and takes StandardEncoding"
+                                        .into(),
+                                ));
+                                STANDARD
+                            }
+                        },
+                        _ => STANDARD,
+                    },
+                    None => STANDARD,
+                };
+                match differences(memo, encoding)? {
+                    Ok(names) => (Some(base), names),
+                    Err(refusal) => return Ok(Err(refusal)),
+                }
+            }
+        },
+        None => {
+            unknown = true;
+            (None, Arc::new(BTreeMap::new()))
+        }
+    };
+    if unknown {
+        substituted = true;
+        notes.push((
+            "pdf.content",
+            "Type 3 font /Encoding is missing or not a dictionary of a known encoding: gs substitutes its own font"
+                .into(),
+        ));
+    }
+    // Подстановка gs: процедур шрифта gs не исполняет — и мы тоже.
+    let base = if substituted { None } else { base };
+    let notdef = match get(memo, &procs, b".notdef")? {
+        Some(proc) if proc.stream().is_some() => Some(proc),
+        _ => None,
+    };
+    let mut table = BTreeMap::new();
+    let mut broken = BTreeSet::new();
+    let mut gs_notdef = BTreeSet::new();
+    if let Some(base) = base {
+        for code in 0..256u32 {
+            let name = names
+                .get(&code)
+                .map(|name| name.as_bytes())
+                .or_else(|| encoding_name(base, code).map(str::as_bytes));
+            let proc = match name {
+                Some(name) => match get(memo, &procs, name)? {
+                    Some(proc) if proc.stream().is_some() => Some(proc),
+                    Some(_) => {
+                        broken.insert(code);
+                        continue;
+                    }
+                    None => None,
+                },
+                None => None,
+            };
+            let proc = if names.contains_key(&code) {
+                if proc.is_none() && notdef.is_some() {
+                    gs_notdef.insert(code);
+                }
+                proc
+            } else {
+                proc.or_else(|| notdef.clone())
+            };
+            if let Some(proc) = proc {
+                table.insert(code, proc);
+            }
+        }
+    }
+    let resources = value.key(b"Resources").is_some();
+    Ok(Ok(Font {
+        value,
+        kind: FontKind::Type3,
+        cmap: None,
+        type3: Some(Type3 {
+            matrix,
+            matrix_gs,
+            degenerate,
+            procs: table,
+            broken,
+            resources,
+            substituted,
+            gs_notdef,
+            gs_missing,
+        }),
+        embedded: true,
+        substitute: None,
+        table: None,
+        widths,
+        vertical: None,
+        notes,
+        place,
+    }))
+}
+
+/// Ширина глифа Type 3 по gs (`research/25` §13): sign(W)·|(W·a, W·b)|. Корень суммы
+/// квадратов IEEE: при b = 0 даёт |W·a| точно.
+pub(crate) fn type3_width(w: f64, a: f64, b: f64) -> f64 {
+    let (x, y) = (w * a, w * b);
+    let length = (x * x + y * y).sqrt();
+    if w < 0.0 { -length } else { length }
+}
+
+/// Коды 0…255 и имена `/Differences` кодировки `encoding`. Массив по ссылке (или
+/// кодировка по ссылке) разбирается один раз за прогон: общий `/Encoding` у N шрифтов
+/// Type 3 иначе обходился бы N раз (перепроверка ревью диффа, Н6).
+fn differences(memo: &mut Memo<'_>, encoding: &Value) -> Result<Differences, Error> {
+    let key = match encoding.dict().and_then(|dict| dict.get(b"Differences")) {
+        Some(Object::Ref(id)) => Some(*id),
+        Some(_) => encoding.id(),
+        None => return Ok(Ok(Arc::new(BTreeMap::new()))),
+    };
+    if let Some(key) = key
+        && let Some(found) = memo.differences.get(&key)
+    {
+        return Ok(found.clone());
+    }
+    let found = parse_differences(memo, encoding)?;
+    if let Some(key) = key {
+        let size = found.as_ref().map_or(0, |names| names.len());
+        memo.objects += ENTRY * (1 + size);
+        memo.differences.insert(key, found.clone());
+    }
+    Ok(found)
+}
+
+/// Разбор `/Differences` (табл. 114): число — следующий код, имя — код и следующий.
+fn parse_differences(reads: &mut dyn Reads, encoding: &Value) -> Result<Differences, Error> {
+    let mut names: BTreeMap<u32, Name> = BTreeMap::new();
+    if let Some(differences) = get(reads, encoding, b"Differences")?
+        && let Some(Object::Array(items)) = differences.object()
+    {
+        let mut code: Option<i64> = None;
+        for (index, item) in items.iter().enumerate() {
+            let resolved;
+            let item = match item {
+                Object::Ref(_) => {
+                    resolved = match differences.item(index) {
+                        Some(child) => resolve(reads, child)?,
+                        None => None,
+                    };
+                    resolved
+                        .as_ref()
+                        .and_then(Value::object)
+                        .unwrap_or(&Object::Null)
+                }
+                other => other,
+            };
+            match item {
+                Object::Int(start) => code = Some(*start),
+                Object::Real(real) if real.value().fract() == 0.0 => {
+                    code = Some(real.value() as i64)
+                }
+                Object::Name(name) => {
+                    if let Some(current) = code {
+                        if let Ok(slot) = u32::try_from(current)
+                            && slot <= 255
+                        {
+                            names.entry(slot).or_insert_with(|| name.clone());
+                        }
+                        code = Some(current + 1);
+                    }
+                }
+                _ => return Ok(Err("Type 3 font /Differences is not by Table 114".into())),
+            }
+        }
+    }
+    Ok(Ok(Arc::new(names)))
+}
+
+/// Итог разбора `/Differences`: коды и имена или отказ.
+pub(crate) type Differences = Result<Arc<BTreeMap<u32, Name>>, Refusal>;
+
+// Кодировки ISO 32000-1, приложение D: 256 имён через пробел, «.» — нет имени. Те же
+// таблицы, что пишет `docs/tasks/S1-34/method/encodings.py` в `pdfe-font` (WinAnsi — с
+// примечанием 3 к D.2: `bullet` на 177, 201, 215, 217, 220, 235 восьм.; у Type 3 gs так же,
+// замер S1-34 Ш0.1); равенство — тест `pdfe-font` (`encodings_match_content`).
+const STANDARD: &str = ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . space exclam quotedbl numbersign dollar percent ampersand quoteright parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at A B C D E F G H I J K L M N O P Q R S T U V W X Y Z bracketleft backslash bracketright asciicircum underscore quoteleft a b c d e f g h i j k l m n o p q r s t u v w x y z braceleft bar braceright asciitilde . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . exclamdown cent sterling fraction yen florin section currency quotesingle quotedblleft guillemotleft guilsinglleft guilsinglright fi fl . endash dagger daggerdbl periodcentered . paragraph bullet quotesinglbase quotedblbase quotedblright guillemotright ellipsis perthousand . questiondown . grave acute circumflex tilde macron breve dotaccent dieresis . ring cedilla . hungarumlaut ogonek caron emdash . . . . . . . . . . . . . . . . AE . ordfeminine . . . . Lslash Oslash OE ordmasculine . . . . . ae . . . dotlessi . . lslash oslash oe germandbls . . . .";
+const WIN_ANSI: &str = ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at A B C D E F G H I J K L M N O P Q R S T U V W X Y Z bracketleft backslash bracketright asciicircum underscore grave a b c d e f g h i j k l m n o p q r s t u v w x y z braceleft bar braceright asciitilde bullet Euro bullet quotesinglbase florin quotedblbase ellipsis dagger daggerdbl circumflex perthousand Scaron guilsinglleft OE bullet Zcaron bullet bullet quoteleft quoteright quotedblleft quotedblright bullet endash emdash tilde trademark scaron guilsinglright oe bullet zcaron Ydieresis space exclamdown cent sterling currency yen brokenbar section dieresis copyright ordfeminine guillemotleft logicalnot hyphen registered macron degree plusminus twosuperior threesuperior acute mu paragraph periodcentered cedilla onesuperior ordmasculine guillemotright onequarter onehalf threequarters questiondown Agrave Aacute Acircumflex Atilde Adieresis Aring AE Ccedilla Egrave Eacute Ecircumflex Edieresis Igrave Iacute Icircumflex Idieresis Eth Ntilde Ograve Oacute Ocircumflex Otilde Odieresis multiply Oslash Ugrave Uacute Ucircumflex Udieresis Yacute Thorn germandbls agrave aacute acircumflex atilde adieresis aring ae ccedilla egrave eacute ecircumflex edieresis igrave iacute icircumflex idieresis eth ntilde ograve oacute ocircumflex otilde odieresis divide oslash ugrave uacute ucircumflex udieresis yacute thorn ydieresis";
+const MAC_ROMAN: &str = ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at A B C D E F G H I J K L M N O P Q R S T U V W X Y Z bracketleft backslash bracketright asciicircum underscore grave a b c d e f g h i j k l m n o p q r s t u v w x y z braceleft bar braceright asciitilde . Adieresis Aring Ccedilla Eacute Ntilde Odieresis Udieresis aacute agrave acircumflex adieresis atilde aring ccedilla eacute egrave ecircumflex edieresis iacute igrave icircumflex idieresis ntilde oacute ograve ocircumflex odieresis otilde uacute ugrave ucircumflex udieresis dagger degree cent sterling section bullet paragraph germandbls registered copyright trademark acute dieresis . AE Oslash . plusminus . . yen mu . . . . . ordfeminine ordmasculine . ae oslash questiondown exclamdown logicalnot . florin . . guillemotleft guillemotright ellipsis space Agrave Atilde Otilde OE oe endash emdash quotedblleft quotedblright quoteleft quoteright divide . ydieresis Ydieresis fraction currency guilsinglleft guilsinglright fi fl daggerdbl periodcentered quotesinglbase quotedblbase perthousand Acircumflex Ecircumflex Aacute Edieresis Egrave Iacute Icircumflex Idieresis Igrave Oacute Ocircumflex . Ograve Uacute Ucircumflex Ugrave dotlessi circumflex tilde macron breve dotaccent ring cedilla hungarumlaut ogonek caron";
+const MAC_EXPERT: &str = ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . space exclamsmall Hungarumlautsmall centoldstyle dollaroldstyle dollarsuperior ampersandsmall Acutesmall parenleftsuperior parenrightsuperior twodotenleader onedotenleader comma hyphen period fraction zerooldstyle oneoldstyle twooldstyle threeoldstyle fouroldstyle fiveoldstyle sixoldstyle sevenoldstyle eightoldstyle nineoldstyle colon semicolon . threequartersemdash . questionsmall . . . . Ethsmall . . onequarter onehalf threequarters oneeighth threeeighths fiveeighths seveneighths onethird twothirds . . . . . . ff fi fl ffi ffl parenleftinferior . parenrightinferior Circumflexsmall hypheninferior Gravesmall Asmall Bsmall Csmall Dsmall Esmall Fsmall Gsmall Hsmall Ismall Jsmall Ksmall Lsmall Msmall Nsmall Osmall Psmall Qsmall Rsmall Ssmall Tsmall Usmall Vsmall Wsmall Xsmall Ysmall Zsmall colonmonetary onefitted rupiah Tildesmall . . asuperior centsuperior . . . . Aacutesmall Agravesmall Acircumflexsmall Adieresissmall Atildesmall Aringsmall Ccedillasmall Eacutesmall Egravesmall Ecircumflexsmall Edieresissmall Iacutesmall Igravesmall Icircumflexsmall Idieresissmall Ntildesmall Oacutesmall Ogravesmall Ocircumflexsmall Odieresissmall Otildesmall Uacutesmall Ugravesmall Ucircumflexsmall Udieresissmall . eightsuperior fourinferior threeinferior sixinferior eightinferior seveninferior Scaronsmall . centinferior twoinferior . Dieresissmall . Caronsmall osuperior fiveinferior . commainferior periodinferior Yacutesmall . dollarinferior . . Thornsmall . nineinferior zeroinferior Zcaronsmall AEsmall Oslashsmall questiondownsmall oneinferior Lslashsmall . . . . . . Cedillasmall . . . . . OEsmall figuredash hyphensuperior . . . . exclamdownsmall . Ydieresissmall . onesuperior twosuperior threesuperior foursuperior fivesuperior sixsuperior sevensuperior ninesuperior zerosuperior . esuperior rsuperior tsuperior . . isuperior ssuperior dsuperior . . . . . lsuperior Ogoneksmall Brevesmall Macronsmall bsuperior nsuperior msuperior commasuperior periodsuperior Dotaccentsmall Ringsmall . . . .";
+const SYMBOL: &str = ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . space exclam universal numbersign existential percent ampersand suchthat parenleft parenright asteriskmath plus comma minus period slash zero one two three four five six seven eight nine colon semicolon less equal greater question congruent Alpha Beta Chi Delta Epsilon Phi Gamma Eta Iota theta1 Kappa Lambda Mu Nu Omicron Pi Theta Rho Sigma Tau Upsilon sigma1 Omega Xi Psi Zeta bracketleft therefore bracketright perpendicular underscore radicalex alpha beta chi delta epsilon phi gamma eta iota phi1 kappa lambda mu nu omicron pi theta rho sigma tau upsilon omega1 omega xi psi zeta braceleft bar braceright similar . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . Euro Upsilon1 minute lessequal fraction infinity florin club diamond heart spade arrowboth arrowleft arrowup arrowright arrowdown degree plusminus second greaterequal multiply proportional partialdiff bullet divide notequal equivalence approxequal ellipsis arrowvertex arrowhorizex carriagereturn aleph Ifraktur Rfraktur weierstrass circlemultiply circleplus emptyset intersection union propersuperset reflexsuperset notsubset propersubset reflexsubset element notelement angle gradient registerserif copyrightserif trademarkserif product radical dotmath logicalnot logicaland logicalor arrowdblboth arrowdblleft arrowdblup arrowdblright arrowdbldown lozenge angleleft registersans copyrightsans trademarksans summation parenlefttp parenleftex parenleftbt bracketlefttp bracketleftex bracketleftbt bracelefttp braceleftmid braceleftbt braceex . angleright integral integraltp integralex integralbt parenrighttp parenrightex parenrightbt bracketrighttp bracketrightex bracketrightbt bracerighttp bracerightmid bracerightbt .";

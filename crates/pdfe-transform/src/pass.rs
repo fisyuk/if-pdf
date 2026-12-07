@@ -1,0 +1,3645 @@
+//! Проход контекста (Т9): интерпретатор по всем вызовам всех страниц; у каждого места
+//! установки цвета — набор записанных результатов (одинаковые байты — не конфликт),
+//! записи ресурсов, использования `/Default*`, маски (Т6), наложение (Т5) и отказы.
+//! Части, которые зовёт S1-54 Ч2, — отдельные функции `pub(crate)`.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use pdfe_color::{Converter, Intent, intent_of};
+use pdfe_content::{
+    Color, ColorSpace, Flow, GState, Lookup, Operator, Paint, PaintKind, PatternRef, Pos, Scope,
+    Sink, Span, Src, StreamRef,
+};
+use pdfe_model::filter::Work;
+use pdfe_model::{Body, Category, Document, Name, ObjId, Object, Resources, Value};
+
+use crate::numbers;
+use crate::plan::{ColorTarget, Model};
+
+/// Предел распаковки профиля при сравнении с P.
+pub(crate) const PROFILE: usize = 64 << 20;
+
+/// Словарь ресурсов: держатель и признак «словарь — сам косвенный объект».
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ResDict {
+    pub holder: ObjId,
+    pub indirect: bool,
+}
+
+impl ResDict {
+    pub(crate) fn of(resources: &Resources<'_>) -> Option<ResDict> {
+        Some(ResDict {
+            holder: resources.holder()?,
+            indirect: resources.id().is_some(),
+        })
+    }
+}
+
+/// Запись `/ColorSpace` словаря ресурсов.
+pub(crate) type ResEntry = (ResDict, Name);
+
+/// The dictionary a direct `/Pattern` or `/Shading` entry is written in: the object the
+/// edit goes to (security review 2026-12-06). An indirect subdictionary is one place
+/// whatever resource dictionaries name it, so contexts, masks and writes meet at its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum EntryDict {
+    /// The subdictionary is written in this resource dictionary.
+    Res(ResDict),
+    /// The subdictionary is the indirect object of this number.
+    Sub(ObjId),
+}
+
+/// Entry of a direct `/Pattern` or `/Shading` value: its dictionary and name.
+pub(crate) type ShadingEntry = (EntryDict, Name);
+
+/// Where a shading edit goes (П3, step 2.1).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ShadingAt {
+    /// The shading object of this number.
+    Object(ObjId),
+    /// The pattern object of this number holds the shading directly.
+    Pattern(ObjId),
+    /// A direct entry of a `/Pattern` (`pattern`, holding the shading directly) or
+    /// `/Shading` resource dictionary.
+    Entry {
+        dict: EntryDict,
+        pattern: bool,
+        name: Name,
+    },
+}
+
+/// Правка места: замена span или вставка в его конец.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Edit {
+    Replace(Vec<u8>),
+    Insert(Vec<u8>),
+}
+
+/// Место установки цвета: оператор и записанные результаты по вызовам.
+#[derive(Clone, Debug)]
+pub(crate) struct Place {
+    pub name: Vec<u8>,
+    pub operands: Vec<Object>,
+    /// Результаты вызовов, где цветом рисовали (намерение — рисования).
+    pub painted: BTreeSet<Option<Edit>>,
+    /// Результаты по состоянию после оператора (место без рисования).
+    pub unpainted: BTreeSet<Option<Edit>>,
+}
+
+impl Place {
+    /// Записанный результат: рисования, иначе состояния после оператора.
+    pub(crate) fn results(&self) -> &BTreeSet<Option<Edit>> {
+        if self.painted.is_empty() {
+            &self.unpainted
+        } else {
+            &self.painted
+        }
+    }
+}
+
+/// Покраски места установки под правилом Т5 при `Visible` (бриф П1в, п. 4): обёртки
+/// DeviceN — (вставка перед, возврат после, словарь имён покраски).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DnUse {
+    pub wraps: BTreeSet<(Pos, Pos, Option<ResDict>)>,
+}
+
+/// Пути покрасок до позиции обёртки DeviceN (ревью диффа П1в, Д1): установка цвета покраски
+/// (`None` — начальный цвет); разных больше одной — `Many`. Обёртка лежит в потоке покраски,
+/// а числа — от установки: у общей формы (глифа, потока), рисующей цветом вызывающих, второй
+/// вызывающий рисовал бы чужими числами. Та же установка без правила (`OPM 0`, `OP` ложен)
+/// с обёрткой согласна: DeviceN процессных красок там рисует как `k` (шаг 0а).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DnPath {
+    One(Option<Span>),
+    Many,
+}
+
+/// Использование записи `/Default*` (Т2).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DefaultUse {
+    pub value: Option<Object>,
+    /// Область видят непереводимые места (маски): запись остаётся.
+    pub incomplete: bool,
+    /// `gray: KOnly`: a `/DefaultGray` whose space is replaced (decision 3).
+    pub gray: bool,
+    /// A frame other than a mask or a `KeepContent` region sees the entry.
+    pub converted: bool,
+}
+
+/// Вид пространства для перевода.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Не переводится.
+    No,
+    /// Переводится через `Converter`.
+    Translate,
+    /// ICCBased = P (Т3): `/DeviceCMYK` с теми же числами.
+    Identity,
+    /// Вид П1б: правится объект пространства (Indexed, `[/Pattern база]` с переводимой
+    /// базой), операторы тонов и индексов — нет (бриф П1б, п. 1).
+    Object,
+    /// Вид следующей посадки — `transform.not_ready`.
+    Later(&'static str),
+    /// `gray: KOnly` (brief S1-54-Ch3b, design T6): an ICCBased N = 1 or CalGray space the
+    /// render reads as DeviceGray ([`Converter::gray_replaced`]) is written as `/DeviceGray`,
+    /// the numbers as they are; overprint as [`Kind::No`] (DeviceGray is not DeviceCMYK,
+    /// §8.6.7).
+    GrayDevice,
+}
+
+impl Kind {
+    /// The kinds whose numbers stay as they are when the space is written by another name:
+    /// ICC = P (`/DeviceCMYK`, T3) and a replaced grey (`/DeviceGray`). Indexed tables and
+    /// tint functions of such a base or alternate are kept.
+    pub(crate) fn as_is(self) -> bool {
+        matches!(self, Kind::Identity | Kind::GrayDevice)
+    }
+
+    /// The Device name a space of this kind is written as: `/DeviceGray` for a replaced
+    /// grey, else the name of the model `device`.
+    pub(crate) fn device_name(self, device: &'static [u8]) -> &'static [u8] {
+        match self {
+            Kind::GrayDevice => b"DeviceGray",
+            Kind::No | Kind::Translate | Kind::Identity | Kind::Object | Kind::Later(_) => device,
+        }
+    }
+}
+
+/// A resource entry already written `/DeviceGray`: a replaced `/DefaultGray` gives it
+/// [`Kind::GrayDevice`], but there is nothing to rewrite (decision 2 counts replacements).
+fn is_device_gray(value: &Object) -> bool {
+    value.as_name() == Some(&b"DeviceGray"[..])
+}
+
+/// Вид области прохода.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    Plain,
+    Mask,
+    /// Область группы `KeepContent` (бриф П1в, п. 2): не переводится, наборы — свои.
+    Keep,
+    /// Глиф `d1` или ячейка `PaintType 2`: цвет задаёт вызывающий.
+    Uncolored,
+}
+
+/// Действующая группа уровня (бриф П1в, п. 1): `device` — пространство — имя Device модели;
+/// `cie` — CIE с N модели: `Some(профиль P)` (Т6 (а)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Grp {
+    pub device: bool,
+    pub cie: Option<bool>,
+}
+
+/// Группа: держатель значения `/Group` и признак «словарь группы — сам косвенный объект»
+/// (иначе держатель — страница или форма с прямым `/Group`).
+pub(crate) type GroupAt = (ObjId, bool);
+
+/// Записи `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` ресурсов содержимого: словарь и
+/// значения.
+pub(crate) type ResDefaults = Arc<(ResDict, [Option<Object>; 3])>;
+
+/// Записи `/Default*` словаря ресурсов (`None` — пустые ресурсы).
+pub(crate) fn defaults_of(resources: &Resources<'_>) -> Option<ResDefaults> {
+    let dict = ResDict::of(resources)?;
+    let mut found: [Option<Object>; 3] = [None, None, None];
+    if let Ok(read) = resources.entries(Category::ColorSpace) {
+        for (name, value) in read.value.iter() {
+            let slot = match name.as_bytes() {
+                b"DefaultGray" => 0,
+                b"DefaultRGB" => 1,
+                b"DefaultCMYK" => 2,
+                _ => continue,
+            };
+            if let Some(slot) = found.get_mut(slot) {
+                *slot = Some(value.object().cloned().unwrap_or(Object::Null));
+            }
+        }
+    }
+    Some(Arc::new((dict, found)))
+}
+
+/// Имена записей `/Default*` по семейству: серый, RGB, CMYK.
+const DEFAULT_NAMES: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
+
+/// Форма под `Do` с выключенным `/OC`: форма, намерение, страница, состояние вызывающего.
+pub(crate) type Hidden = (ObjId, Vec<u8>, usize, crate::lexical::Caller);
+
+/// Записанные байты объекта пространства П1б (Т9, бриф П1б, п. 6): объект — по `Src` таблицы
+/// Indexed или функции запасного; итоги (`None` — прежние, Т3) покрасок и выборов без
+/// покраски, их места.
+pub(crate) struct Uses<T> {
+    pub src: Src,
+    pub painted: BTreeSet<Option<T>>,
+    pub unpainted: BTreeSet<Option<T>>,
+    pub places: BTreeSet<String>,
+    /// Посчитанные: намерение, пространство (после `/Default*`), итог.
+    cache: Vec<(Intent, Arc<ColorSpace>, Option<T>)>,
+}
+
+impl<T> Uses<T> {
+    /// Записанный итог: покрасок, иначе выборов без покраски.
+    pub(crate) fn results(&self) -> &BTreeSet<Option<T>> {
+        if self.painted.is_empty() {
+            &self.unpainted
+        } else {
+            &self.painted
+        }
+    }
+}
+
+/// Image XObject painted in a translatable space (П2, decision 1): its contexts (intent,
+/// kind, the image with its space after `/Default*`; Т7, Т9) and places.
+pub(crate) struct ImageUse {
+    pub contexts: Vec<(Intent, Kind, pdfe_content::Image)>,
+    pub places: BTreeSet<String>,
+}
+
+/// Shading in a translatable space (П3, decision 2), painted by `sh` or as a type 2
+/// pattern: its contexts (intent, kind, space; Т7, Т9), places and type. `entry`: the
+/// value of a [`ShadingAt::Entry`].
+pub(crate) struct ShadingUse {
+    pub contexts: Vec<(Intent, Kind, Arc<ColorSpace>)>,
+    pub places: BTreeSet<String>,
+    pub entry: Option<Value>,
+    pub shading_type: i64,
+}
+
+/// Call of an inline image `BI … EI` in a translatable space or a space object (П2,
+/// decision 1, step 1.2): its span, context and place.
+pub(crate) struct InlineUse {
+    pub span: Span,
+    pub image: pdfe_content::Image,
+    pub space: Arc<ColorSpace>,
+    pub kind: Kind,
+    pub intent: Intent,
+    pub place: String,
+}
+
+/// Таблицы Indexed.
+pub(crate) type TableUse = Uses<Vec<u8>>;
+/// Функции запасных Separation и DeviceN.
+pub(crate) type FunctionUse = Uses<crate::spaces::Sampled>;
+
+/// Индекс итогов по номеру и держателю значения `Src`.
+type UseIndex = BTreeMap<(Option<ObjId>, ObjId), Vec<usize>>;
+
+/// Место `src` в `uses` (новое — в конец); `None` — `Src::Inline` (встроенное изображение,
+/// отказ П2).
+fn use_slot<T>(uses: &mut Vec<Uses<T>>, index: &mut UseIndex, src: &Src) -> Option<usize> {
+    let Src::Value(value) = src else {
+        return None;
+    };
+    let key = (value.id(), value.holder());
+    let found = index.get(&key).and_then(|slots| {
+        slots
+            .iter()
+            .copied()
+            .find(|&i| uses.get(i).is_some_and(|u| u.src.same(src)))
+    });
+    if found.is_some() {
+        return found;
+    }
+    uses.push(Uses {
+        src: src.clone(),
+        painted: BTreeSet::new(),
+        unpainted: BTreeSet::new(),
+        places: BTreeSet::new(),
+        cache: Vec::new(),
+    });
+    let slot = uses.len() - 1;
+    index.entry(key).or_default().push(slot);
+    Some(slot)
+}
+
+/// Итог в набор объекта: покраска или выбор без неё, место.
+fn note_result<T: Ord>(use_: &mut Uses<T>, result: Option<T>, painted: bool, place: String) {
+    if painted {
+        use_.painted.insert(result);
+    } else {
+        use_.unpainted.insert(result);
+    }
+    use_.places.insert(place);
+}
+
+/// Запись ресурса с объектом пространства П1б: номер (запись — ссылка), значение файла,
+/// пространство состояния.
+pub(crate) type SpaceEntry = (Option<ObjId>, Object, Arc<ColorSpace>);
+
+/// Ожидающий `cs`/`CS` поиск пространства: имя, запись, значение, номер.
+type PendingCs = (Vec<u8>, ResEntry, Object, Option<ObjId>);
+
+/// Итог прохода.
+#[derive(Default)]
+pub(crate) struct Collected {
+    pub places: BTreeMap<Span, Place>,
+    /// Записи ресурсов, которые пишутся `/DeviceCMYK`, → прежнее значение.
+    pub resources: BTreeMap<ResEntry, Object>,
+    /// `gray: KOnly`: entries of [`Collected::resources`] written `/DeviceGray`.
+    pub gray_entries: BTreeSet<ResEntry>,
+    /// `gray: KOnly`: groups kept by `Blend::Keep` whose replaced `/CS` is written
+    /// `/DeviceGray` (decision 4).
+    pub gray_groups: BTreeSet<GroupAt>,
+    /// Записи ресурсов с объектом пространства П1б (правится объект, бриф П1б, п. 1).
+    pub spaces: BTreeMap<ResEntry, SpaceEntry>,
+    /// Таблицы Indexed; индекс — по номеру и держателю значения таблицы.
+    pub tables: Vec<TableUse>,
+    table_index: UseIndex,
+    /// Функции запасных; индекс — как у таблиц.
+    pub functions: Vec<FunctionUse>,
+    function_index: UseIndex,
+    /// Alternates of definitions the inks step replaces, converted in their contexts
+    /// (S1-52 decision 5): g = conversion ∘ tint function, per tint function.
+    pub inks_functions: Vec<FunctionUse>,
+    /// The definition of each use of `inks_functions`: its map key → the use's index.
+    pub inks_definitions: BTreeMap<pdfe_inks::DefinitionKey, usize>,
+    /// Места выборок с потолком меньше 8 или не прошедших порог середин на потолке
+    /// (`transform.sampled`; решение координатора 2026-12-06, `stop.md` S1-52, п. 2).
+    pub coarse: BTreeSet<String>,
+    /// Device-запасные записей `/Colorants` и `/Process` DeviceCMYK: семейство и место
+    /// (`/Default*` области им не подставляются — отказ, если в документе есть такой).
+    pub colorant_devices: BTreeSet<(&'static str, String)>,
+    /// Косвенные объекты, найденные пространством в маске (и ссылки его массива, Т6).
+    pub mask_spaces: BTreeSet<ObjId>,
+    pub defaults: BTreeMap<ResEntry, DefaultUse>,
+    /// Словари ресурсов, где искали пространство в маске.
+    pub mask_dicts: BTreeSet<ResDict>,
+    /// Потоки, исполненные в маске.
+    pub mask_streams: BTreeSet<ObjId>,
+    /// Image XObjects in translatable spaces by number (П2, step 1.1).
+    pub images: BTreeMap<ObjId, ImageUse>,
+    /// Image XObjects painted in a soft mask or a `KeepContent` group.
+    pub mask_images: BTreeSet<ObjId>,
+    /// Shadings in translatable spaces by the place edited (П3, step 2).
+    pub shadings: BTreeMap<ShadingAt, ShadingUse>,
+    /// Shadings (or patterns holding them directly) painted in a soft mask or a
+    /// `KeepContent` group.
+    pub mask_shadings: BTreeSet<ShadingAt>,
+    /// Inline images whose `BI … EI` span is rewritten (П2, step 1.2), one entry per call.
+    pub inline_images: Vec<InlineUse>,
+    /// Soft masks with `/Matte` (Т12) → parent images and whether each is converted.
+    pub matte: BTreeMap<ObjId, BTreeSet<(ObjId, bool)>>,
+    /// Отказы: код → вид → места.
+    pub refusals: BTreeMap<&'static str, BTreeMap<String, BTreeSet<String>>>,
+    pub opm_zero: usize,
+    /// Формы, вошедшие в проход, по страницам.
+    pub entered: BTreeSet<ObjId>,
+    /// Формы под `Do` с выключенным `/OC`: форма, намерение вызывающего, страница,
+    /// пространства и наложение вызывающего.
+    pub hidden: BTreeSet<Hidden>,
+    /// `/UseBlackPtComp` в `ExtGState` вне масок: места.
+    pub ubpc: BTreeSet<String>,
+    /// Формы и словари групп, найденные в масках (бриф П1в, п. 2: `Replace`).
+    pub mask_objs: BTreeSet<ObjId>,
+    /// Группы, у которых `Replace` пишет `/CS`, → место.
+    pub group_edits: BTreeMap<GroupAt, String>,
+    /// Записи `/Default*` под Device-пространством действующей группы → места: отказ, если
+    /// запись переводится (бриф П1в, п. 1).
+    pub group_defaults: BTreeMap<ResEntry, BTreeSet<String>>,
+    /// Группы ≠ цели при `Keep`.
+    pub groups_kept: BTreeSet<GroupAt>,
+    /// Группы ≠ цели при `KeepContent` (области).
+    pub groups_regions: BTreeSet<GroupAt>,
+    /// Покраски в областях `KeepContent` в пространствах, которые вне области переводятся.
+    pub region_paints: usize,
+    /// Область `KeepContent`: потоки, словари ресурсов, объекты пространств (как у масок).
+    pub keep_streams: BTreeSet<ObjId>,
+    pub keep_dicts: BTreeSet<ResDict>,
+    pub keep_spaces: BTreeSet<ObjId>,
+    /// Места `grpopm` и `grpdev` при `Replace` (бриф П1в, п. 2).
+    pub group_opm: BTreeSet<String>,
+    pub group_dev: BTreeSet<String>,
+    /// Места установки с покрасками под правилом Т5 при `Visible` (бриф П1в, п. 4).
+    pub dn: BTreeMap<Span, DnUse>,
+    /// Места установки, которыми рисовали вне правила (в любом вызове): только обёртки.
+    pub dn_plain: BTreeSet<Span>,
+    /// Места установки, после которых до следующей установки пространства канала (или `Q`
+    /// её уровня) идёт `sc`/`scn` канала, `Do` формы или текст Type 3: только обёртки.
+    pub dn_blocked: BTreeSet<Span>,
+    /// Пути до позиции обёртки (перед, канал заливки) при `Visible` (ревью диффа П1в, Д1).
+    pub dn_paths: BTreeMap<(Pos, bool), DnPath>,
+    /// Имена `/ColorSpace`, которые искал интерпретатор (имя DeviceN их не занимает).
+    pub cs_names: BTreeSet<Vec<u8>>,
+    /// Copy on write (П1д, decision 3): streams with operators outside masks and
+    /// `KeepContent` regions, and objects found by name there (resource dictionaries of
+    /// the lookup, values other than XObjects, the references of colour space arrays).
+    pub region_streams: BTreeSet<ObjId>,
+    pub region_objs: BTreeSet<ObjId>,
+    /// Paints outside masks and `KeepContent` regions in DeviceCMYK (or CalCMYK) as the
+    /// state's space, after `/Default*` (output intent `Replace`, Т10: left unconverted at
+    /// the CMYK target).
+    pub cmyk_paints: usize,
+    pub work: u64,
+}
+
+impl Collected {
+    /// Записи `/Colorants` и `/Process` с Device-пространством, когда в документе найден
+    /// `/Default*` того же семейства: `/Default*` области записи не подставляются
+    /// (`pdfe-content` записи не разбирает) — `transform.not_ready`.
+    pub(crate) fn colorant_defaults(&mut self) {
+        let found: BTreeSet<Vec<u8>> = self
+            .defaults
+            .keys()
+            .map(|(_, name)| name.as_bytes().to_vec())
+            .collect();
+        for (family, place) in std::mem::take(&mut self.colorant_devices) {
+            if found.contains(format!("Default{family}").as_bytes()) {
+                self.refuse(
+                    crate::code::NOT_READY,
+                    "DeviceN /Colorants or /Process Device space under /Default*",
+                    place,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn refuse(&mut self, code: &'static str, kind: &str, place: String) {
+        self.refusals
+            .entry(code)
+            .or_default()
+            .entry(kind.to_string())
+            .or_default()
+            .insert(place);
+    }
+}
+
+/// The refusal of a replaced ink with a composed alternate painted inside a soft-mask
+/// group or a `KeepContent` region whose effective group space is not the target's own.
+pub(crate) const INKS_KEPT_FRAME: &str =
+    "replaced ink with an alternate off the target inside a kept non-target frame";
+
+/// Место span в тексте отказа.
+pub(crate) fn place_of(span: &Span) -> String {
+    match span.from.stream {
+        StreamRef::Contents { part, id } => format!(
+            "obj {} {} part {} offset {}",
+            id.num, id.r#gen, part, span.from.offset
+        ),
+        StreamRef::Object(id) => format!("obj {} {} offset {}", id.num, id.r#gen, span.from.offset),
+    }
+}
+
+/// Перевод цвета: `Converter` и сравнение профилей с P.
+pub(crate) struct Colors<'d> {
+    pub doc: &'d Document,
+    pub target: &'d ColorTarget,
+    pub converter: Converter<'d>,
+    same_p: BTreeMap<ObjId, bool>,
+    /// `override_embedded` (§8.6.5.5, design.md «Переводимое пространство»): ICCBased
+    /// N = 3 и 4 — как DeviceRGB и DeviceCMYK (профили `sources.rgb`, `sources.cmyk`),
+    /// N = 1 — связь `sources.gray` → P в четыре краски (Т11): DeviceGray-лист
+    /// `Converter` пишет только K. У серого и RGB (S1-72 п. 6) N модели цели — своя связь
+    /// `sources` модели → P (слот модели в `Profiles` — P), прочие N — как Device.
+    device_gray: Arc<ColorSpace>,
+    device_rgb: Arc<ColorSpace>,
+    device_cmyk: Arc<ColorSpace>,
+    gray_links: BTreeMap<u8, Arc<pdfe_icc::Transform>>,
+    /// Пределы чтения функций запасных (как у `Converter`).
+    pub color_limits: pdfe_color::Limits,
+    /// Разобранные атрибуты DeviceN по номеру и держателю значения `Src`.
+    attributes: AttributesIndex,
+    /// Заменяемые определения шага плашек (S1-52 П1г); `None` — шага нет.
+    pub inks: Option<InksIndex>,
+    /// `gray: KOnly`: the answer of [`Converter::gray_replaced`] per ICC profile stream.
+    gray_replaced: BTreeMap<ObjId, bool>,
+    /// `gray: KOnly`: the first error of the predicate (a refusal before any edit).
+    pub gray_error: Option<String>,
+}
+
+/// The refusal of a space whose `gray: KOnly` predicate failed (its text in
+/// [`Colors::gray_error`]).
+pub(crate) const GRAY_PREDICATE: &str = "keep_black gray: KOnly predicate failed";
+
+/// Заменяемые определения шага плашек (S1-52 П1г, п. 4): записи `/ColorSpace` (держатель и
+/// путь), изображения (номер), шейдинги (держатель и путь) → вид выхода; пространства,
+/// установленные `cs`/`CS` по таким записям, и пространства заменяемых изображений и
+/// шейдингов — правила цвета к ним не применяются (Т4, `/Colorants`, база Indexed и узора,
+/// Т5).
+#[derive(Default)]
+pub(crate) struct InksIndex {
+    entries: BTreeMap<(ObjId, Vec<pdfe_inks::walk::Step>), pdfe_inks::Output>,
+    images: BTreeMap<ObjId, pdfe_inks::Output>,
+    shadings: Vec<(ObjId, Vec<pdfe_inks::walk::Step>, pdfe_inks::Output)>,
+    memo: BTreeMap<ResEntry, Option<pdfe_inks::Output>>,
+    spaces: Vec<Arc<ColorSpace>>,
+    /// Comparisons of [`Colors::replaced`] not yet charged to the pass's work: the scan of
+    /// `spaces` runs per colour space met, so many replaced definitions times many
+    /// operators must count against `Limits::work` (security review 2026-12-06).
+    scanned: std::cell::Cell<u64>,
+}
+
+impl InksIndex {
+    pub(crate) fn new(plan: &pdfe_inks::Plan) -> InksIndex {
+        let mut index = InksIndex::default();
+        for replaced in plan.replaced() {
+            let Some(output) = replaced.output else {
+                continue;
+            };
+            match replaced.place {
+                pdfe_inks::Place::Entry { holder, path } => {
+                    index.entries.insert((holder, path), output);
+                }
+                pdfe_inks::Place::Image(id) => {
+                    index.images.insert(id, output);
+                }
+                pdfe_inks::Place::Shading { holder, path } => {
+                    index.shadings.push((holder, path, output));
+                }
+            }
+        }
+        index
+    }
+
+    /// Вид выхода изображения-XObject `id`, если его заменяет шаг плашек.
+    fn image(&self, id: ObjId) -> Option<pdfe_inks::Output> {
+        self.images.get(&id).copied()
+    }
+
+    /// Вид выхода шейдинга `value` (словарь или поток шейдинга; ссылка — её объект), если
+    /// его заменяет шаг плашек: косвенный — по номеру, прямой — по держателю и значению по
+    /// пути `pdfe-inks`.
+    fn shading(&self, doc: &Document, value: &Value) -> Option<pdfe_inks::Output> {
+        let whole = |id: ObjId| {
+            self.shadings
+                .iter()
+                .find(|(holder, path, _)| *holder == id && path.is_empty())
+                .map(|(_, _, output)| *output)
+        };
+        if let Some(Object::Ref(id)) = value.object() {
+            return whole(*id);
+        }
+        if let Some(id) = value.id() {
+            return whole(id);
+        }
+        let object = value.object()?;
+        self.shadings
+            .iter()
+            .filter(|(holder, path, _)| *holder == value.holder() && !path.is_empty())
+            .find(|(holder, path, _)| {
+                let mut at = doc.value(*holder).ok().flatten();
+                for step in path {
+                    at = at.and_then(|v| match step {
+                        pdfe_inks::walk::Step::Key(name) => v.key(name.as_bytes()),
+                        pdfe_inks::walk::Step::Index(index) => v.item(*index),
+                    });
+                }
+                at.is_some_and(|v| v.object() == Some(object))
+            })
+            .map(|(_, _, output)| *output)
+    }
+
+    /// Вид выхода записи `entry`, если её заменяет шаг плашек.
+    pub(crate) fn output(&mut self, doc: &Document, entry: &ResEntry) -> Option<pdfe_inks::Output> {
+        if let Some(found) = self.memo.get(entry) {
+            return *found;
+        }
+        let found =
+            crate::inks::entry_path(doc, entry).and_then(|key| self.entries.get(&key).copied());
+        self.memo.insert(entry.clone(), found);
+        found
+    }
+}
+
+/// Атрибуты DeviceN: `Src` → разбор (`Err` — вид отказа).
+type AttributesIndex = BTreeMap<
+    (Option<ObjId>, ObjId),
+    Vec<(
+        Src,
+        Arc<Result<crate::attributes::Attributes, &'static str>>,
+    )>,
+>;
+
+impl<'d> Colors<'d> {
+    pub(crate) fn new(
+        doc: &'d Document,
+        target: &'d ColorTarget,
+        converter: Converter<'d>,
+    ) -> Colors<'d> {
+        Colors {
+            doc,
+            target,
+            converter,
+            same_p: BTreeMap::new(),
+            device_gray: Arc::new(ColorSpace::DeviceGray),
+            device_rgb: Arc::new(ColorSpace::DeviceRGB),
+            device_cmyk: Arc::new(ColorSpace::DeviceCMYK),
+            gray_links: BTreeMap::new(),
+            color_limits: pdfe_color::Limits::default(),
+            attributes: BTreeMap::new(),
+            inks: None,
+            gray_replaced: BTreeMap::new(),
+            gray_error: None,
+        }
+    }
+
+    /// `gray: KOnly` (brief S1-54-Ch3b, decision 1): the render reads `space` as DeviceGray —
+    /// [`Converter::gray_replaced`] on the transform's converter (never a soft-mask target:
+    /// the pass keeps mask frames itself). The answer for an ICC profile stream is kept by
+    /// its number; an error is kept in [`Colors::gray_error`] and answers `Err`.
+    pub(crate) fn gray_device(&mut self, space: &ColorSpace) -> Result<bool, ()> {
+        if self.target.keep_black.gray != pdfe_color::KeepGray::KOnly
+            || !matches!(
+                space,
+                ColorSpace::CalGray(_) | ColorSpace::IccBased { n: 1, .. }
+            )
+        {
+            return Ok(false);
+        }
+        let id = match space {
+            ColorSpace::IccBased {
+                profile: Src::Value(value),
+                ..
+            } => value.id(),
+            _ => None,
+        };
+        if let Some(found) = id.and_then(|id| self.gray_replaced.get(&id)) {
+            return Ok(*found);
+        }
+        match self.converter.gray_replaced(space) {
+            Ok(replaced) => {
+                if let Some(id) = id {
+                    self.gray_replaced.insert(id, replaced);
+                }
+                Ok(replaced)
+            }
+            Err(e) => {
+                self.gray_error
+                    .get_or_insert_with(|| format!("keep_black gray: KOnly: {e:?}"));
+                Err(())
+            }
+        }
+    }
+
+    /// `/DefaultGray` value `value` (a resource entry) is a space [`Colors::gray_device`]
+    /// replaces: an ICCBased or CalGray array.
+    pub(crate) fn default_gray_replaced(&mut self, value: &Value) -> bool {
+        if self.target.keep_black.gray != pdfe_color::KeepGray::KOnly {
+            return false;
+        }
+        let Some(Object::Array(items)) = value.object() else {
+            return false;
+        };
+        let item = match items.get(1) {
+            Some(Object::Ref(id)) => self.doc.value(*id).ok().flatten(),
+            Some(_) => value.item(1),
+            None => None,
+        };
+        let Some(item) = item else {
+            return false;
+        };
+        let space = match items.first().and_then(Object::as_name) {
+            Some(b"ICCBased") => ColorSpace::IccBased {
+                n: 1,
+                alternate: None,
+                profile: Src::Value(item),
+            },
+            Some(b"CalGray") => ColorSpace::CalGray(Src::Value(item)),
+            _ => return false,
+        };
+        // `/N` of the stream decides an ICCBased: the predicate reads the profile's model.
+        self.gray_device(&space).unwrap_or(false)
+    }
+
+    /// Пространство установлено по записи, которую заменяет шаг плашек (S1-52 П1г).
+    fn replaced(&self, space: &ColorSpace) -> bool {
+        self.inks.as_ref().is_some_and(|inks| {
+            let found = inks.spaces.iter().position(|s| s.same(space));
+            let compared = found.map_or(inks.spaces.len(), |at| at + 1);
+            inks.scanned
+                .set(inks.scanned.get().saturating_add(compared as u64));
+            found.is_some()
+        })
+    }
+
+    /// The comparisons of [`Self::replaced`] since the last call, for the work charge.
+    fn take_scanned(&self) -> u64 {
+        self.inks.as_ref().map_or(0, |inks| inks.scanned.take())
+    }
+
+    /// ICCBased потока `id` пишется тождеством (Т3): профиль равен P, а при
+    /// `override_embedded` — N модели и `sources` модели равен P. У серого и RGB N — модели
+    /// цели и без `override_embedded`.
+    pub(crate) fn icc_is_p(&mut self, id: ObjId) -> bool {
+        let model = self.target.model;
+        if !self.target.override_embedded && model == Model::Cmyk {
+            return self.is_p_id(id);
+        }
+        let n = self
+            .doc
+            .get(id)
+            .ok()
+            .flatten()
+            .and_then(|parsed| match &parsed.body {
+                Body::Stream(stream) => stream.dict.get(b"N").and_then(Object::as_int),
+                _ => None,
+            });
+        if n != i64::try_from(model.components()).ok() {
+            return false;
+        }
+        if self.target.override_embedded {
+            self.override_is_p()
+        } else {
+            self.is_p_id(id)
+        }
+    }
+
+    /// Профиль `sources` модели цели равен P (тождество при `override_embedded`).
+    fn override_is_p(&self) -> bool {
+        let sources = &self.target.sources;
+        let source = match self.target.model {
+            Model::Cmyk => &sources.cmyk,
+            Model::Gray => &sources.gray,
+            Model::Rgb => &sources.rgb,
+        };
+        source[..] == self.target.destination[..]
+    }
+
+    /// Распакованный поток профиля `id` равен P.
+    pub(crate) fn is_p_id(&mut self, id: ObjId) -> bool {
+        if let Some(same) = self.same_p.get(&id) {
+            return *same;
+        }
+        let same = decoded(self.doc, id)
+            .is_some_and(|b| same_profile(&b[..], &self.target.destination[..]));
+        self.same_p.insert(id, same);
+        same
+    }
+
+    /// Вид пространства для лексического пути (скрытая форма наследует его, Т9).
+    pub(crate) fn lexical_space(&mut self, space: &ColorSpace) -> crate::lexical::Space {
+        match self.kind(space) {
+            Kind::No | Kind::Identity | Kind::GrayDevice => crate::lexical::Space::Other,
+            Kind::Translate if matches!(space, ColorSpace::DeviceRGB) => crate::lexical::Space::Rgb,
+            Kind::Translate if matches!(space, ColorSpace::DeviceCMYK) => {
+                crate::lexical::Space::Cmyk
+            }
+            _ => crate::lexical::Space::Translated,
+        }
+    }
+
+    fn is_p(&mut self, profile: &Src) -> bool {
+        let id = match profile {
+            Src::Value(value) => value.id(),
+            Src::Inline(object) => object.as_ref_id(),
+        };
+        id.is_some_and(|id| self.is_p_id(id))
+    }
+
+    /// Профиль ICCBased `profile` с `n` компонентами пишется тождеством (Т3); у серого и
+    /// RGB — только N модели цели (S1-72 Р3).
+    fn icc_space_is_p(&mut self, n: u8, profile: &Src) -> bool {
+        let model = self.target.model;
+        if self.target.override_embedded {
+            usize::from(n) == model.components() && self.override_is_p()
+        } else if model == Model::Cmyk {
+            self.is_p(profile)
+        } else {
+            usize::from(n) == model.components() && self.is_p(profile)
+        }
+    }
+
+    /// Вид пространства (§8.6.5.6: пространство состояния — уже после `/Default*`).
+    pub(crate) fn kind(&mut self, space: &ColorSpace) -> Kind {
+        // Device-пространство модели цели (без `/Default*`) и DeviceGray не переводятся (Т2;
+        // S1-72 Р2, В1 (А)); CalCMYK — как DeviceCMYK (§8.6.5.1).
+        let model = self.target.model;
+        if self.replaced(space) {
+            return Kind::No;
+        }
+        // `gray: KOnly` (decision 1): decided before the ICCBased and CalGray arms; what is
+        // not replaced goes the `OFF` way.
+        match self.gray_device(space) {
+            Ok(true) => return Kind::GrayDevice,
+            Ok(false) => {}
+            Err(()) => return Kind::Later(GRAY_PREDICATE),
+        }
+        match space {
+            ColorSpace::DeviceRGB if model == Model::Rgb => Kind::No,
+            ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_) if model != Model::Cmyk => {
+                Kind::Translate
+            }
+            ColorSpace::DeviceRGB
+            | ColorSpace::CalGray(_)
+            | ColorSpace::CalRGB(_)
+            | ColorSpace::Lab(_) => Kind::Translate,
+            ColorSpace::DeviceGray | ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_) => Kind::No,
+            ColorSpace::IccBased { n, profile, .. } => {
+                if self.icc_space_is_p(*n, profile) {
+                    Kind::Identity
+                } else {
+                    Kind::Translate
+                }
+            }
+            ColorSpace::Indexed { base, .. } => {
+                let base = self.kind(base);
+                self.object_kind(base, "Indexed")
+            }
+            ColorSpace::Pattern { base: Some(base) } => {
+                let base = self.kind(base);
+                self.object_kind(base, "Pattern base")
+            }
+            ColorSpace::Pattern { base: None } => Kind::No,
+            ColorSpace::Separation { alternate, .. } => {
+                let alternate = self.kind(alternate);
+                self.alternate_kind(alternate, "Separation")
+            }
+            ColorSpace::DeviceN {
+                alternate,
+                nchannel,
+                attributes,
+                ..
+            } => {
+                let name = if *nchannel { "NChannel" } else { "DeviceN" };
+                let alternate = self.kind(alternate);
+                let own = self.alternate_kind(alternate, name);
+                match attributes {
+                    Some(src) => {
+                        let parsed = self.attributes(src);
+                        self.device_n_kind(own, &parsed, name)
+                    }
+                    None => own,
+                }
+            }
+        }
+    }
+
+    /// Разобранные атрибуты DeviceN `src` (один раз на значение).
+    pub(crate) fn attributes(
+        &mut self,
+        src: &Src,
+    ) -> Arc<Result<crate::attributes::Attributes, &'static str>> {
+        let key = match src {
+            Src::Value(value) => (value.id(), value.holder()),
+            Src::Inline(_) => return Arc::new(Err("DeviceN attributes inline")),
+        };
+        let slot = self.attributes.entry(key).or_default();
+        if let Some((_, found)) = slot.iter().find(|(s, _)| s.same(src)) {
+            return found.clone();
+        }
+        let parsed = Arc::new(crate::attributes::parse(self.doc, src));
+        slot.push((src.clone(), parsed.clone()));
+        parsed
+    }
+
+    /// Вид DeviceN с атрибутами (бриф П1б, п. 4): переводимое запасное записи `/Colorants`
+    /// или `/Process` ICC = P — [`Kind::Object`]; `/Process` не DeviceCMYK и не P, запись с
+    /// особым запасным — `transform.not_ready`.
+    fn device_n_kind(
+        &mut self,
+        own: Kind,
+        parsed: &Result<crate::attributes::Attributes, &'static str>,
+        name: &'static str,
+    ) -> Kind {
+        if let Kind::Later(_) = own {
+            return own;
+        }
+        let parsed = match parsed {
+            Ok(parsed) => parsed,
+            Err(kind) if own == Kind::Object => return Kind::Later(kind),
+            Err(_) => return own,
+        };
+        let mut object = own == Kind::Object;
+        if let Some(process) = &parsed.process {
+            match (process.as_ref(), self.kind(process)) {
+                (ColorSpace::DeviceCMYK, _) => {}
+                (_, Kind::Identity) => object = true,
+                // `gray: KOnly`: the `OFF` refusal stays (brief S1-54-Ch3b, decision 2).
+                (_, Kind::GrayDevice) => {
+                    return Kind::Later("DeviceN /Process other than DeviceCMYK or the target");
+                }
+                _ => return Kind::Later("DeviceN /Process other than DeviceCMYK or the target"),
+            }
+        }
+        for colorant in &parsed.colorants {
+            let ColorSpace::Separation { alternate, .. } = colorant.space.as_ref() else {
+                continue;
+            };
+            let alternate = self.kind(alternate);
+            match self.alternate_kind(alternate, "DeviceN /Colorants entry") {
+                Kind::Object => object = true,
+                Kind::Later(kind) => return Kind::Later(kind),
+                // `alternate_kind` maps a replaced grey to `Object` or `Later`.
+                Kind::GrayDevice => {}
+                _ => {}
+            }
+        }
+        if object {
+            self.object_kind(Kind::Translate, name)
+        } else {
+            own
+        }
+    }
+
+    /// Вид Indexed и `[/Pattern база]` по виду базы: переводимая — [`Kind::Object`]; цель не
+    /// CMYK — `transform.not_ready` (бриф П1б, п. 4: сравнением, вариант в основе один).
+    fn object_kind(&self, base: Kind, name: &'static str) -> Kind {
+        match base {
+            Kind::Translate | Kind::Identity | Kind::Object | Kind::GrayDevice => {
+                if self.target.model != Model::Cmyk {
+                    Kind::Later(name)
+                } else {
+                    Kind::Object
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// Вид Separation и DeviceN по виду запасного (бриф П1б, п. 4): переводимое —
+    /// [`Kind::Object`]; особое запасное (недопустимо, §8.6.6.4) — как вид следующей посадки.
+    fn alternate_kind(&self, alternate: Kind, name: &'static str) -> Kind {
+        match alternate {
+            Kind::Translate | Kind::Identity | Kind::GrayDevice => {
+                self.object_kind(alternate, name)
+            }
+            Kind::Object => Kind::Later(name),
+            other => other,
+        }
+    }
+
+    /// Пластины CMYK цвета `components` пространства `space` при намерении `intent`; у
+    /// серого и RGB — значения группы цели (первые компоненты модели). Not a paint colour:
+    /// alternates, Indexed tables, annotation entries (own keep-black modes do not act).
+    pub(crate) fn plates(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        components: &[f64],
+        intent: Intent,
+    ) -> Result<[u16; 4], String> {
+        self.plates_with(space, components, intent, false)
+    }
+
+    /// [`Colors::plates`] for a paint colour (operands of colour operators, S1-54 Ч3а): the
+    /// own keep-black modes correct it (`Converter::convert_paint`, the rule in
+    /// [`Colors::override_gray`]).
+    pub(crate) fn plates_paint(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        components: &[f64],
+        intent: Intent,
+    ) -> Result<[u16; 4], String> {
+        self.plates_with(space, components, intent, true)
+    }
+
+    /// Plates of an operand of a colour operator (S1-54 Ч3а, coordinator's ruling on diff
+    /// review Д2, item 1). `kept`: the nearest effective group is kept by `Blend::Keep` and
+    /// is not CMYK (`Pass::kept_non_cmyk`). The render in a mode converts a paint colour into
+    /// such a group by the ordinary link: the own rule acts only on a CMYK destination, the
+    /// lcms modes only on CMYK → CMYK links. So the operand is converted as at `OFF`
+    /// ([`Colors::plates`]: no own correction). Under an lcms mode the converter holds no
+    /// `OFF` link for a CMYK source: refused by name. Outside such a group —
+    /// [`Colors::plates_paint`].
+    pub(crate) fn plates_operand(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        components: &[f64],
+        intent: Intent,
+        kept: bool,
+    ) -> Result<[u16; 4], String> {
+        if !kept || self.target.model != Model::Cmyk {
+            return self.plates_paint(space, components, intent);
+        }
+        let lcms = matches!(
+            self.target.keep_black.cmyk,
+            pdfe_color::KeepCmyk::LcmsKOnly | pdfe_color::KeepCmyk::LcmsKPlane
+        );
+        let cmyk_source = matches!(
+            space.as_ref(),
+            ColorSpace::DeviceCMYK | ColorSpace::IccBased { n: 4, .. }
+        );
+        if lcms && cmyk_source {
+            return Err(KEPT_GROUP_LCMS.to_string());
+        }
+        self.plates(space, components, intent)
+    }
+
+    /// A space under an lcms keep-black mode converts a CMYK source (S1-54 Ч3а, ruling on
+    /// Д2-Б; the seam rulings of 2026-12-07): the space itself (the space of an image or a
+    /// shading), the base of an Indexed space, or the alternate of a Separation or DeviceN
+    /// space or of a `/Colorants` entry (themselves, as the base of Indexed or of a pattern),
+    /// is CMYK and is translated. Its samples, table or tint function are then built through
+    /// the black-preserving link ([`Colors::plates_operand`]).
+    pub(crate) fn lcms_cmyk_inside(&mut self, space: &ColorSpace) -> bool {
+        if self.target.model != Model::Cmyk
+            || !matches!(
+                self.target.keep_black.cmyk,
+                pdfe_color::KeepCmyk::LcmsKOnly | pdfe_color::KeepCmyk::LcmsKPlane
+            )
+        {
+            return false;
+        }
+        self.cmyk_inside(space)
+    }
+
+    fn cmyk_inside(&mut self, space: &ColorSpace) -> bool {
+        match space {
+            ColorSpace::DeviceCMYK | ColorSpace::IccBased { n: 4, .. } => {
+                self.kind(space) == Kind::Translate
+            }
+            ColorSpace::Pattern { base: Some(base) } | ColorSpace::Indexed { base, .. } => {
+                self.cmyk_inside(base)
+            }
+            ColorSpace::Separation { alternate, .. } => self.cmyk_inside(alternate),
+            ColorSpace::DeviceN {
+                alternate,
+                attributes,
+                ..
+            } => {
+                if self.cmyk_inside(alternate) {
+                    return true;
+                }
+                let Some(src) = attributes else {
+                    return false;
+                };
+                let parsed = self.attributes(src);
+                let Ok(parsed) = parsed.as_ref() else {
+                    return false;
+                };
+                parsed.colorants.iter().any(|colorant| {
+                    matches!(colorant.space.as_ref(), ColorSpace::Separation { .. })
+                        && self.cmyk_inside(&colorant.space)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn plates_with(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        components: &[f64],
+        intent: Intent,
+        paint: bool,
+    ) -> Result<[u16; 4], String> {
+        let values: Vec<f32> = components.iter().map(|c| *c as f32).collect();
+        let mut out = [0u16; 4];
+        let model = self.target.model;
+        let space = match space.as_ref() {
+            ColorSpace::IccBased { n, .. } if self.target.override_embedded => match (model, n) {
+                (Model::Cmyk, 1) => return self.override_gray(&values, intent, paint),
+                (Model::Gray, 1) | (Model::Rgb, 3) => return self.override_own(&values, intent),
+                (_, 1) => &self.device_gray,
+                (_, 3) => &self.device_rgb,
+                _ => &self.device_cmyk,
+            },
+            _ => space,
+        };
+        let converted = if paint {
+            self.converter
+                .convert_paint(space, &values, intent, &mut out)
+        } else {
+            self.converter.convert(space, &values, intent, &mut out)
+        };
+        converted.map_err(|e| format!("{e:?}"))?;
+        Ok(out)
+    }
+
+    /// ICC-серое при `override_embedded`: u = ⌊g·65535⌋ (`quant::unit`, как вход листа
+    /// `Converter`), связь `sources.gray` → P с параметрами связей `pdfe-color`
+    /// (намерение места, BPC цели, точный предрасчёт), пластины — путём K (`path_k`).
+    /// A paint colour (`paint`) takes the own keep-black rule of `pdfe-color` after the link
+    /// (its refusal stays as at `OFF`), not at Absolute — as the converter's grey leaf.
+    fn override_gray(
+        &mut self,
+        values: &[f32],
+        intent: Intent,
+        paint: bool,
+    ) -> Result<[u16; 4], String> {
+        let link = self.link(intent)?;
+        let input = [pdfe_color::quant::unit(
+            values.first().copied().unwrap_or(0.0),
+        )];
+        let mut out = [0u16; 4];
+        link.apply(&input, &mut out).map_err(|e| format!("{e:?}"))?;
+        let fixed = (paint && intent != Intent::AbsoluteColorimetric)
+            .then(|| {
+                self.target
+                    .keep_black
+                    .paint_fix(pdfe_icc::Model::Gray, &input)
+            })
+            .flatten();
+        Ok(fixed.unwrap_or(out).map(pdfe_color::quant::path_k))
+    }
+
+    /// ICCBased N модели цели при `override_embedded` у серого и RGB (S1-72 п. 6): связь
+    /// `sources` модели → P с параметрами `override_gray`, вход — `quant::unit`, выход —
+    /// значение группы цели без пути K (как лист `Converter` в группе цели).
+    fn override_own(&mut self, values: &[f32], intent: Intent) -> Result<[u16; 4], String> {
+        let link = self.link(intent)?;
+        let n = self.target.model.components();
+        let input: Vec<u16> = (0..n)
+            .map(|i| pdfe_color::quant::unit(values.get(i).copied().unwrap_or(0.0)))
+            .collect();
+        let mut out = [0u16; 4];
+        let Some(slot) = out.get_mut(..n) else {
+            return Err("override link: components".to_string());
+        };
+        link.apply(&input, slot).map_err(|e| format!("{e:?}"))?;
+        Ok(out)
+    }
+
+    /// Связь `sources` модели ICCBased под `override_embedded` → P при намерении `intent`:
+    /// у CMYK — `sources.gray` → P (Т11), у серого и RGB — `sources` модели → P.
+    fn link(&mut self, intent: Intent) -> Result<Arc<pdfe_icc::Transform>, String> {
+        let key = intent as u8;
+        let (source, from, to) = match self.target.model {
+            Model::Cmyk => (
+                &self.target.sources.gray,
+                pdfe_icc::Model::Gray,
+                pdfe_icc::Model::Cmyk,
+            ),
+            Model::Gray => (
+                &self.target.sources.gray,
+                pdfe_icc::Model::Gray,
+                pdfe_icc::Model::Gray,
+            ),
+            Model::Rgb => (
+                &self.target.sources.rgb,
+                pdfe_icc::Model::Rgb,
+                pdfe_icc::Model::Rgb,
+            ),
+        };
+        let link = match self.gray_links.get(&key) {
+            Some(link) => link.clone(),
+            None => {
+                let limits = pdfe_icc::Limits::default();
+                let gray =
+                    pdfe_icc::Profile::from_bytes(source, &limits).map_err(|e| format!("{e:?}"))?;
+                let p = pdfe_icc::Profile::from_bytes(&self.target.destination, &limits)
+                    .map_err(|e| format!("{e:?}"))?;
+                let options = pdfe_icc::Options {
+                    intent: match intent {
+                        Intent::Perceptual => pdfe_icc::Intent::Perceptual,
+                        Intent::RelativeColorimetric => pdfe_icc::Intent::RelativeColorimetric,
+                        Intent::Saturation => pdfe_icc::Intent::Saturation,
+                        Intent::AbsoluteColorimetric => pdfe_icc::Intent::AbsoluteColorimetric,
+                    },
+                    black_point_compensation: self.target.bpc,
+                    precalc: pdfe_icc::Precalc::High,
+                };
+                // The same black point compensation mode as the links through
+                // `pdfe_color::Converter` with `Options::bpc` (ISO 18619 when on, S1-50
+                // landing 8), so one plan never mixes two modes.
+                let mode = if self.target.bpc {
+                    pdfe_icc::BpcMode::Iso18619
+                } else {
+                    pdfe_icc::BpcMode::None
+                };
+                let link = Arc::new(
+                    pdfe_icc::Transform::with_bpc(&gray, from, &p, to, &options, mode, &limits)
+                        .map_err(|e| format!("{e:?}"))?,
+                );
+                self.gray_links.insert(key, link.clone());
+                link
+            }
+        };
+        Ok(link)
+    }
+
+    /// Намерение места: `intent` плана, иначе объекта (Т7).
+    pub(crate) fn intent(&self, name: &Name) -> Intent {
+        self.target.intent.unwrap_or_else(|| intent_of(name))
+    }
+}
+
+/// Распакованные байты потока объекта `id`.
+/// Профили равны (Т3): у v4 с ненулевым Profile ID у обоих — по ID (ICC.1 v4 §7.2.18:
+/// MD5 профиля с обнулёнными флагами, намерением и самим ID), иначе по байтам.
+pub fn same_profile(a: &[u8], b: &[u8]) -> bool {
+    fn id(p: &[u8]) -> Option<&[u8]> {
+        (p.len() >= 128 && p.get(8) == Some(&4))
+            .then(|| p.get(84..100))
+            .flatten()
+            .filter(|id| id.iter().any(|&x| x != 0))
+    }
+    match (id(a), id(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+pub(crate) fn decoded(doc: &Document, id: ObjId) -> Option<Vec<u8>> {
+    let parsed = doc.get(id).ok()??;
+    let Body::Stream(stream) = &parsed.body else {
+        return None;
+    };
+    let mut bytes = Vec::new();
+    let mut work = Work::new(PROFILE);
+    doc.decode(stream, PROFILE, &mut work, |chunk| {
+        bytes.extend_from_slice(chunk)
+    })
+    .ok()?;
+    Some(bytes)
+}
+
+/// Text of the refusal `transform.not_ready`: a CMYK operand under an lcms keep-black mode
+/// inside a group kept by `Blend::Keep` whose space is not CMYK ([`Colors::plates_operand`]).
+const KEPT_GROUP_LCMS: &str = "keep_black inside a kept non-CMYK group";
+
+/// Правило оператора цвета (п. 2 брифа): переведённая запись места или `None` — место не
+/// меняется. `color` — цвет после оператора, `kind` — вид его пространства. Outside a kept
+/// non-CMYK group ([`rule_in`] with `kept: false`): streams without calls (`lexical.rs`).
+pub(crate) fn rule(
+    colors: &mut Colors<'_>,
+    name: &[u8],
+    operands: &[Object],
+    space: &Arc<ColorSpace>,
+    components: &[f64],
+    kind: Kind,
+    intent: Intent,
+) -> Result<Option<Edit>, String> {
+    rule_in(
+        colors, name, operands, space, components, kind, intent, false,
+    )
+}
+
+/// [`rule`] of the pass; `kept` — the place is inside a kept non-CMYK group
+/// (`Pass::kept_non_cmyk`, [`Colors::plates_operand`]).
+#[allow(clippy::too_many_arguments)]
+fn rule_in(
+    colors: &mut Colors<'_>,
+    name: &[u8],
+    operands: &[Object],
+    space: &Arc<ColorSpace>,
+    components: &[f64],
+    kind: Kind,
+    intent: Intent,
+    kept: bool,
+) -> Result<Option<Edit>, String> {
+    let fill = matches!(name, b"rg" | b"g" | b"k" | b"cs" | b"sc" | b"scn");
+    let model = colors.target.model;
+    let translated = |colors: &mut Colors<'_>| -> Result<String, String> {
+        let plates = colors.plates_operand(space, components, intent, kept)?;
+        Ok(numbers::values(model, &plates))
+    };
+    let set = model.set_op(fill);
+    let sc = if fill { "sc" } else { "SC" };
+    Ok(match name {
+        b"rg" | b"RG" | b"g" | b"G" | b"k" | b"K" => match kind {
+            Kind::Translate => Some(Edit::Replace(
+                format!("{} {set}", translated(colors)?).into_bytes(),
+            )),
+            // `gray: KOnly`: the operator stays (DeviceGray under a replaced `/DefaultGray`).
+            Kind::GrayDevice => None,
+            _ => None,
+        },
+        b"sc" | b"scn" | b"SC" | b"SCN" => match kind {
+            Kind::Translate => {
+                let op = String::from_utf8_lossy(name).into_owned();
+                Some(Edit::Replace(
+                    format!("{} {op}", translated(colors)?).into_bytes(),
+                ))
+            }
+            Kind::Object => {
+                pattern_operands(colors, name, operands, space, components, intent, kept)?
+            }
+            Kind::GrayDevice => None,
+            _ => None,
+        },
+        b"cs" | b"CS" => {
+            let operand = operands.first().and_then(Object::as_name);
+            let device =
+                operand.is_some_and(|n| matches!(n, b"DeviceRGB" | b"DeviceGray" | b"DeviceCMYK"));
+            let cs = if fill { "cs" } else { "CS" };
+            let initial = match kind {
+                Kind::Translate => translated(colors)?,
+                Kind::Identity if !device => components
+                    .iter()
+                    .map(|c| numbers::operand(*c))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                // `gray: KOnly`: no initial colour — DeviceGray, CalGray and ICCBased within
+                // `/Range` [0 1] all start at 0.0 (§8.6.8, Table 73, `CS`).
+                Kind::GrayDevice => return Ok(None),
+                _ => return Ok(None),
+            };
+            let target_operand = operand.is_some_and(|n| n == model.device());
+            if device && !target_operand {
+                Some(Edit::Replace(
+                    format!(
+                        "/{} {cs} {initial} {sc}",
+                        String::from_utf8_lossy(model.device())
+                    )
+                    .into_bytes(),
+                ))
+            } else {
+                // Ресурс, записанный на месте, или Device-пространство цели под `/Default*`.
+                Some(Edit::Insert(format!(" {initial} {sc}").into_bytes()))
+            }
+        }
+        _ => None,
+    })
+}
+
+/// `scn`/`SCN` узора с базой (бриф П1б, п. 3): компоненты перед именем узора — пластины
+/// базы по Т15 (`numbers::cmyk`), имя — как есть; база ICC = P (Т3) и Indexed — числа как
+/// есть, `None`. Indexed (`sc`/`scn` индекса) — `None` (п. 1).
+fn pattern_operands(
+    colors: &mut Colors<'_>,
+    name: &[u8],
+    operands: &[Object],
+    space: &Arc<ColorSpace>,
+    components: &[f64],
+    intent: Intent,
+    kept: bool,
+) -> Result<Option<Edit>, String> {
+    let ColorSpace::Pattern { base: Some(base) } = space.as_ref() else {
+        return Ok(None);
+    };
+    if !matches!(name, b"scn" | b"SCN") || components.is_empty() {
+        return Ok(None);
+    }
+    let Some(pattern) = operands.last().and_then(Object::as_name) else {
+        return Ok(None);
+    };
+    if colors.kind(base) != Kind::Translate {
+        return Ok(None);
+    }
+    let base = Arc::new(base.as_ref().clone());
+    let plates = colors.plates_operand(&base, components, intent, kept)?;
+    let op = String::from_utf8_lossy(name);
+    Ok(Some(Edit::Replace(
+        format!("{} {} {op}", numbers::cmyk(&plates), name_token(pattern)).into_bytes(),
+    )))
+}
+
+/// Имя PDF лексемой (§7.3.5): байты вне 0x21–0x7E, разделители и `#` — `#xx`.
+/// Device colour space name of an inline `/CS`, full or abbreviated (§8.9.7, Table 92).
+pub(crate) fn inline_device(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"G" | b"RGB" | b"CMYK" | b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK"
+    )
+}
+
+/// Direct entries of one category of a resource dictionary, read once per pass (security
+/// review 2026-12-06): the place each is edited at and its value. `scanned`: entries of the
+/// category; `nodes`: summed size of the direct values, the bound of comparing a painted
+/// value with each of them.
+#[derive(Default)]
+struct DirectEntries {
+    entries: Vec<(ShadingAt, Value)>,
+    scanned: u64,
+    nodes: u64,
+}
+
+fn read_direct(resources: &Resources<'_>, dict: ResDict, pattern: bool) -> DirectEntries {
+    let (category, key): (Category, &[u8]) = if pattern {
+        (Category::Pattern, b"Pattern")
+    } else {
+        (Category::Shading, b"Shading")
+    };
+    let Ok(read) = resources.entries(category) else {
+        return DirectEntries::default();
+    };
+    let indirect = matches!(resources.dict().get(key), Some(Object::Ref(_)));
+    let scanned = read.value.len() as u64;
+    let mut nodes = 0u64;
+    let entries = read
+        .value
+        .into_iter()
+        .filter(|(_, entry)| entry.id().is_none())
+        .map(|(name, entry)| {
+            nodes = nodes.saturating_add(entry.object().map_or(1, size));
+            let dict = if indirect {
+                EntryDict::Sub(entry.holder())
+            } else {
+                EntryDict::Res(dict)
+            };
+            (
+                ShadingAt::Entry {
+                    dict,
+                    pattern,
+                    name,
+                },
+                entry,
+            )
+        })
+        .collect();
+    DirectEntries {
+        entries,
+        scanned,
+        nodes,
+    }
+}
+
+/// Size of a value in compare steps: one per value, and one per 8 bytes of a string, name
+/// or key.
+fn size(object: &Object) -> u64 {
+    let bytes = |len: usize| (len / 8) as u64;
+    let mut left = vec![object];
+    let mut total = 0u64;
+    while let Some(object) = left.pop() {
+        total = total.saturating_add(1);
+        match object {
+            Object::Array(items) => left.extend(items),
+            Object::Dict(dict) => {
+                for (key, value) in dict.iter() {
+                    total = total.saturating_add(bytes(key.as_bytes().len()));
+                    left.push(value);
+                }
+            }
+            Object::Str(text) => total = total.saturating_add(bytes(text.len())),
+            Object::Name(name) => total = total.saturating_add(bytes(name.as_bytes().len())),
+            _ => {}
+        }
+    }
+    total
+}
+
+/// Image XObject filtered with `JPXDecode` (§8.9.5: the only image besides a stencil that
+/// may lack `/ColorSpace`).
+fn jpx(image: &pdfe_content::Image) -> bool {
+    matches!(image.dict, Src::Value(_))
+        && image.filters.iter().any(|f| f.as_bytes() == b"JPXDecode")
+}
+
+pub(crate) fn name_token(name: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("/");
+    for &b in name {
+        if (0x21..=0x7e).contains(&b) && !b"()<>[]{}/%#".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "#{b:02X}");
+        }
+    }
+    out
+}
+
+/// Цвет покраски содержит нулевой тон после записи (§8.6.7, Т5).
+pub(crate) fn zero_tone(edit: &Option<Edit>, components: &[f64], kind: Kind) -> bool {
+    match kind {
+        Kind::Identity => components.contains(&0.0),
+        Kind::Translate => match edit {
+            Some(Edit::Replace(bytes)) | Some(Edit::Insert(bytes)) => {
+                let text = String::from_utf8_lossy(bytes);
+                text.split_ascii_whitespace().any(|t| t == "0")
+            }
+            None => false,
+        },
+        // `gray: KOnly`: DeviceGray is not DeviceCMYK, `OPM` does not apply (§8.6.7).
+        Kind::GrayDevice => false,
+        _ => false,
+    }
+}
+
+/// Приёмник прохода.
+pub(crate) struct Pass<'c, 'd> {
+    pub colors: &'c mut Colors<'d>,
+    pub out: Collected,
+    pub page: usize,
+    pub work_limit: u64,
+    /// Предел новых байт таблиц и выборок (`Limits::memory`, бриф П1б, п. 8) — по ходу
+    /// прохода, а не после всех выборок (ревью диффа П1б, рд2).
+    pub memory_limit: usize,
+    /// Новые байты таблиц и выборок, посчитанных проходом (каждая — один раз, в кэше).
+    new_bytes: usize,
+    /// Проход остановлен пределом памяти (иначе — пределом работы).
+    pub memory_out: bool,
+    frames: Vec<Frame>,
+    /// Действующая группа кадра (бриф П1в, п. 1; параллельно `frames`): группа страницы или
+    /// изолированной формы с пространством вне масок.
+    groups: Vec<Option<Grp>>,
+    /// Per scope, the effective group of soft-mask and `KeepContent` frames: `Some(the
+    /// group space is the target's own)`; `None` inherits (ruling 5 of 2026-12-07, replaced).
+    kept: Vec<Option<bool>>,
+    /// Группа страницы: вид аннотации рисуется в её пространстве (табл. 145).
+    page_group: Option<Grp>,
+    /// Группа страницы — область `KeepContent`: виды аннотаций — в ней (бриф П1в, п. 1).
+    page_region: bool,
+    /// The render composes the page (S1-54 Ч3а, ruling on Д2-А; `run.rs`, `composed`): only
+    /// then it honours the page group. `true` wherever [`Pass::kept_non_cmyk`] does not ask.
+    pub composed: bool,
+    /// `/Default*` ресурсов содержимого кадра (у формы без своих — вызывающего; параллельно
+    /// `frames`) и страницы.
+    res: Vec<Option<ResDefaults>>,
+    page_res: Option<ResDefaults>,
+    /// Группа мягкой маски наследует цвет вызывающего на момент `gs` (состояние маски —
+    /// состояние вызывающего): (заливка, обводка) ещё унаследованы — по `q` и кадрам;
+    /// `inherit_marks` — начало кадра в `inherit`.
+    inherit: Vec<(bool, bool)>,
+    inherit_marks: Vec<usize>,
+    /// Поиск пространства перед `cs`/`CS`: имя, запись, значение (ссылка — разыменовано)
+    /// и номер, если запись — ссылка.
+    pending_cs: Option<PendingCs>,
+    /// Direct `/Pattern` (`true`) and `/Shading` entries of the resource dictionaries whose
+    /// direct shadings were painted, read once.
+    direct: BTreeMap<(ResDict, bool), Arc<DirectEntries>>,
+    /// Имя записи `/ColorSpace`, которую заменяет шаг плашек, перед `cs`/`CS` — в любом
+    /// кадре, кроме неокрашенного (S1-52 П1г, п. 4).
+    pending_inks: Option<(Vec<u8>, Option<pdfe_inks::DefinitionKey>)>,
+    /// Поиск `XObject` перед `Do`: форма и вошла ли она.
+    pending_form: Option<(ObjId, bool)>,
+    /// Форма после события `Do`: событие приходит до входа в форму, поэтому «не вошли» —
+    /// только если следующим событием не стал вход в неё (выключенный `/OC`, цикл, предел).
+    after_do: Option<Hidden>,
+    /// Обёртка DeviceN текущей покраски (бриф П1в, п. 4): перед, после, словарь имён.
+    wrap: Option<(Pos, Pos, Option<ResDict>)>,
+    /// Последний оператор цвета канала (заливка, обводка) — кандидат правки установки;
+    /// стек — по `q`/`Q` и кадрам.
+    last: [Option<Span>; 2],
+    last_stack: Vec<[Option<Span>; 2]>,
+    last_marks: Vec<usize>,
+    pub stopped: bool,
+    /// Предел вложения форм (`Limits::depth`, как у лексического обхода; бриф П1в, «Бомбы»).
+    pub depth_limit: usize,
+    /// Областей на стеке: форма ли (вложение форм — их число).
+    forms: Vec<bool>,
+}
+
+impl<'c, 'd> Pass<'c, 'd> {
+    pub(crate) fn new(colors: &'c mut Colors<'d>, work_limit: u64, memory_limit: usize) -> Self {
+        Pass {
+            colors,
+            out: Collected::default(),
+            page: 0,
+            depth_limit: usize::MAX,
+            forms: Vec::new(),
+            work_limit,
+            memory_limit,
+            new_bytes: 0,
+            memory_out: false,
+            frames: Vec::new(),
+            groups: Vec::new(),
+            kept: Vec::new(),
+            page_group: None,
+            page_region: false,
+            composed: true,
+            res: Vec::new(),
+            page_res: None,
+            inherit: Vec::new(),
+            inherit_marks: Vec::new(),
+            pending_cs: None,
+            direct: BTreeMap::new(),
+            pending_inks: None,
+            pending_form: None,
+            after_do: None,
+            wrap: None,
+            last: [None, None],
+            last_stack: Vec::new(),
+            last_marks: Vec::new(),
+            stopped: false,
+        }
+    }
+
+    pub(crate) fn start(&mut self, page: usize) {
+        self.settle();
+        self.page = page;
+        self.frames.clear();
+        self.groups.clear();
+        self.kept.clear();
+        self.page_group = None;
+        self.page_region = false;
+        self.composed = true;
+        self.res.clear();
+        self.page_res = None;
+        self.pending_cs = None;
+        self.pending_inks = None;
+        self.pending_form = None;
+        self.last = [None, None];
+        self.last_stack.clear();
+        self.last_marks.clear();
+    }
+
+    /// Установки обоих каналов — только обёртками (`Do` формы, текст Type 3).
+    fn block_last(&mut self) {
+        let last = self.last;
+        self.out.dn_blocked.extend(last.into_iter().flatten());
+    }
+
+    /// Порядок операторов цвета для правки установки (бриф П1в, п. 4).
+    fn track_last(&mut self, op: &Operator<'_>) {
+        match op.name {
+            b"q" => self.last_stack.push(self.last),
+            b"Q" => {
+                let mark = self.last_marks.last().copied().unwrap_or(0);
+                if self.last_stack.len() > mark
+                    && let Some(last) = self.last_stack.pop()
+                {
+                    self.last = last;
+                }
+            }
+            b"sc" | b"scn" | b"SC" | b"SCN" | b"cs" | b"CS" | b"k" | b"K" | b"g" | b"G" | b"rg"
+            | b"RG" => {
+                let fill = matches!(op.name, b"rg" | b"g" | b"k" | b"cs" | b"sc" | b"scn");
+                let [fill_last, stroke_last] = &mut self.last;
+                let last = if fill { fill_last } else { stroke_last };
+                if matches!(op.name, b"sc" | b"scn" | b"SC" | b"SCN")
+                    && let Some(prev) = *last
+                {
+                    self.out.dn_blocked.insert(prev);
+                }
+                *last = Some(op.span);
+            }
+            _ => {}
+        }
+    }
+
+    /// Форма последнего `Do` без входа в неё — исполнена не была (Т9: лексический путь с
+    /// намерением вызова).
+    /// Ресурсы страницы для правила `/Default*` групп (бриф П1в, п. 1); после [`Pass::start`].
+    pub(crate) fn page_resources(&mut self, resources: &Resources<'_>) {
+        self.page_res = defaults_of(resources);
+    }
+
+    pub(crate) fn settle(&mut self) {
+        if let Some(hidden) = self.after_do.take() {
+            self.out.hidden.insert(hidden);
+        }
+    }
+
+    fn frame(&self) -> Frame {
+        if self.frames.contains(&Frame::Mask) {
+            Frame::Mask
+        } else if self.frames.contains(&Frame::Keep) {
+            Frame::Keep
+        } else {
+            self.frames.last().copied().unwrap_or(Frame::Plain)
+        }
+    }
+
+    /// Оператор в маске: `q`/`Q` и своя установка цвета снимают наследование.
+    fn mask_operator(&mut self, op: &Operator<'_>) {
+        let mark = self.inherit_marks.last().copied().unwrap_or(0);
+        match op.name {
+            b"q" => {
+                if let Some(top) = self.inherit.last().copied() {
+                    self.inherit.push(top);
+                }
+            }
+            b"Q" => {
+                if self.inherit.len() > mark + 1 {
+                    self.inherit.pop();
+                }
+            }
+            b"cs" | b"g" | b"rg" | b"k" => {
+                if let Some(top) = self.inherit.last_mut() {
+                    top.0 = false;
+                }
+            }
+            b"CS" | b"G" | b"RG" | b"K" => {
+                if let Some(top) = self.inherit.last_mut() {
+                    top.1 = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Покраска в маске цветом, унаследованным от вызывающего, в пространстве, которое
+    /// перевод переписывает: содержимое маски прежнее (Т6), а пространство вызывающего
+    /// станет `/DeviceCMYK` — общее с маской, `transform.not_ready`.
+    ///
+    /// В области `KeepContent` (бриф П1в, п. 2) — то же с текстом группы; покраски
+    /// пространствами, которые вне области переводятся, — в счёт `region_paints`.
+    /// Image in a translatable space `space` (decision 1, step 1.1): its context goes into
+    /// [`Collected::images`], the space object of an Indexed, Separation or DeviceN image
+    /// into the П1б sets. Inline images wait for step 1.2, `/Matte` and colour keys of
+    /// converted images for step 1.3.
+    fn note_image(
+        &mut self,
+        image: &pdfe_content::Image,
+        space: &Arc<ColorSpace>,
+        state: &GState<'_>,
+        at: Option<&Span>,
+    ) {
+        let kind = self.colors.kind(space);
+        let place = at.map_or_else(|| format!("page {}", self.page), place_of);
+        if let Src::Value(value) = &image.dict
+            && let Some(parent) = value.id()
+            && let Some(mask) = value
+                .dict()
+                .and_then(|d| d.get(b"SMask"))
+                .and_then(Object::as_ref_id)
+            && self
+                .colors
+                .doc
+                .value(mask)
+                .ok()
+                .flatten()
+                .as_ref()
+                .and_then(Value::dict)
+                .is_some_and(|d| d.get(b"Matte").is_some())
+        {
+            let converted = kind == Kind::Translate;
+            self.out
+                .matte
+                .entry(mask)
+                .or_default()
+                .insert((parent, converted));
+        }
+        match kind {
+            Kind::No => return,
+            Kind::Later(name) => {
+                self.out.refuse(crate::code::NOT_READY, name, place);
+                return;
+            }
+            Kind::Translate | Kind::Identity | Kind::Object | Kind::GrayDevice => {}
+        }
+        if self.colors.target.blend == Some(crate::Blend::Keep) && self.chain() == Some(false) {
+            self.out.refuse(
+                crate::code::GROUP_SPACE,
+                "Keep: CIE group /CS ≠ destination",
+                place,
+            );
+            return;
+        }
+        // Д2-Б on images and shadings (ruling of 2026-12-07 on the seam with S1-52 П1д–П3):
+        // a CMYK source through the black-preserving link inside a kept non-CMYK group.
+        if self.kept_lcms(space) {
+            self.out
+                .refuse(crate::code::NOT_READY, KEPT_GROUP_LCMS, place);
+            return;
+        }
+        let Src::Value(value) = &image.dict else {
+            self.note_inline(image, space, kind, state, at, place);
+            return;
+        };
+        let Some(id) = value.id() else {
+            self.out
+                .refuse(crate::code::NOT_READY, "direct image stream", place);
+            return;
+        };
+        let dict = value.dict();
+        let own = dict
+            .and_then(|d| d.get(b"Intent"))
+            .and_then(Object::as_name)
+            .map(Name::new);
+        let intent = self.colors.intent(own.as_ref().unwrap_or(&state.intent));
+        if kind == Kind::Translate
+            && dict
+                .and_then(|d| d.get(b"SMaskInData"))
+                .and_then(Object::as_int)
+                .is_some_and(|v| v != 0)
+        {
+            self.out
+                .refuse(crate::code::NOT_READY, "JPX with SMaskInData", place);
+            return;
+        }
+        if kind == Kind::Object {
+            self.note_object(space, intent, true, place.clone());
+        }
+        let used = self.out.images.entry(id).or_insert_with(|| ImageUse {
+            contexts: Vec::new(),
+            places: BTreeSet::new(),
+        });
+        let seen = used.contexts.iter().any(|(i, k, other)| {
+            *i == intent && *k == kind && other.space.as_ref().is_some_and(|s| s.same(space))
+        });
+        if !seen {
+            used.contexts.push((intent, kind, image.clone()));
+        }
+        used.places.insert(place);
+    }
+
+    /// `units` of work; `false` past the limit: the pass stops (`pdf.limit`).
+    fn spend(&mut self, units: u64) -> bool {
+        self.out.work = self.out.work.saturating_add(units);
+        if self.out.work > self.work_limit {
+            self.stopped = true;
+            return false;
+        }
+        true
+    }
+
+    /// Places a shading edit goes to: the shading's own number, else the pattern object
+    /// whose `/Shading` it is directly, else the direct resource entry holding the pattern
+    /// (`pattern`) or, painted by `sh`, the shading in `resources`. Empty: a direct value
+    /// found in no entry (`transform.not_ready` «direct shading»).
+    fn shading_targets(
+        &mut self,
+        shading: &Value,
+        pattern: Option<&PatternRef<'_>>,
+        resources: &Resources<'_>,
+    ) -> Vec<(ShadingAt, Option<Value>)> {
+        // `Value::key` does not follow a reference: a pattern's `/Shading 7 0 R` is the
+        // shading object 7, not a shading written in the pattern.
+        if let Some(Object::Ref(id)) = shading.object() {
+            return vec![(ShadingAt::Object(*id), None)];
+        }
+        if let Some(id) = shading.id() {
+            return vec![(ShadingAt::Object(id), None)];
+        }
+        match pattern {
+            Some(pattern) => match pattern.id {
+                Some(id) => vec![(ShadingAt::Pattern(id), None)],
+                None => self.direct_entries(&pattern.resources, true, &pattern.pattern),
+            },
+            None => self.direct_entries(resources, false, shading),
+        }
+    }
+
+    /// Direct entries of the category in `resources` holding `value`. A paint names no
+    /// resource, so an entry is matched by its holder object and content; equal entries of
+    /// one dictionary are edited alike. The entries of a dictionary are read once per pass;
+    /// the read and every compare with them count against the work limit (security review
+    /// 2026-12-06, principle 7).
+    fn direct_entries(
+        &mut self,
+        resources: &Resources<'_>,
+        pattern: bool,
+        value: &Value,
+    ) -> Vec<(ShadingAt, Option<Value>)> {
+        let (Some(dict), Some(object)) = (ResDict::of(resources), value.object()) else {
+            return Vec::new();
+        };
+        let read = match self.direct.get(&(dict, pattern)) {
+            Some(read) => read.clone(),
+            None => {
+                let read = Arc::new(read_direct(resources, dict, pattern));
+                self.spend(read.scanned.saturating_add(read.nodes));
+                self.direct.insert((dict, pattern), read.clone());
+                read
+            }
+        };
+        if !self.spend((read.entries.len() as u64).saturating_add(read.nodes)) {
+            return Vec::new();
+        }
+        read.entries
+            .iter()
+            .filter(|(_, entry)| entry.holder() == value.holder() && entry.object() == Some(object))
+            .map(|(at, entry)| (at.clone(), Some(entry.clone())))
+            .collect()
+    }
+
+    /// Shadings a paint draws: `sh`, and type 2 patterns of the colours a path or text uses.
+    fn shadings_of(&mut self, paint: &Paint<'_>) -> Vec<ShadingAt> {
+        let state = paint.state;
+        let (fill, stroke) = match &paint.kind {
+            PaintKind::Shading { shading, .. } => {
+                return self
+                    .shading_targets(shading, None, paint.resources)
+                    .into_iter()
+                    .map(|(at, _)| at)
+                    .collect();
+            }
+            PaintKind::Path { fill, stroke, .. } => (fill.is_some(), *stroke),
+            PaintKind::Text { .. } => (true, true),
+            PaintKind::Image(_) => return Vec::new(),
+        };
+        let mut found = Vec::new();
+        for (used, color) in [(fill, &state.fill), (stroke, &state.stroke)] {
+            if used
+                && let Some(pattern) = color.pattern.as_ref()
+                && pattern.shading.is_some()
+                && let Some(shading) = pattern.pattern.key(b"Shading")
+            {
+                let targets = self.shading_targets(&shading, Some(pattern), paint.resources);
+                found.extend(targets.into_iter().map(|(at, _)| at));
+            }
+        }
+        found
+    }
+
+    /// Shading in a translatable space (П3, decision 2), painted by `sh` or as a type 2
+    /// pattern: its context goes into [`Collected::shadings`], the space object of a
+    /// Separation, DeviceN or Indexed shading into the П1б sets. A direct value found in no
+    /// resource entry (`targets` empty): `transform.not_ready`.
+    fn note_shading(
+        &mut self,
+        targets: Vec<(ShadingAt, Option<Value>)>,
+        shading_type: i64,
+        space: &Arc<ColorSpace>,
+        state: &GState<'_>,
+        at: Option<&Span>,
+    ) {
+        let kind = self.colors.kind(space);
+        let place = at.map_or_else(|| format!("page {}", self.page), place_of);
+        match kind {
+            Kind::No => return,
+            Kind::Later(name) => {
+                self.out.refuse(crate::code::NOT_READY, name, place);
+                return;
+            }
+            Kind::Translate | Kind::Identity | Kind::Object | Kind::GrayDevice => {}
+        }
+        if self.colors.target.blend == Some(crate::Blend::Keep) && self.chain() == Some(false) {
+            self.out.refuse(
+                crate::code::GROUP_SPACE,
+                "Keep: CIE group /CS ≠ destination",
+                place,
+            );
+            return;
+        }
+        // Д2-Б on images and shadings (ruling of 2026-12-07 on the seam with S1-52 П1д–П3):
+        // a CMYK source through the black-preserving link inside a kept non-CMYK group.
+        if self.kept_lcms(space) {
+            self.out
+                .refuse(crate::code::NOT_READY, KEPT_GROUP_LCMS, place);
+            return;
+        }
+        if targets.is_empty() {
+            self.out
+                .refuse(crate::code::NOT_READY, "direct shading", place);
+            return;
+        }
+        let intent = self.colors.intent(&state.intent);
+        if kind == Kind::Object {
+            self.note_object(space, intent, true, place.clone());
+        }
+        // Equal direct entries are edited alike: the place kept by every target past the
+        // first counts against the memory limit.
+        let mut stored = 0usize;
+        for (index, (at, entry)) in targets.into_iter().enumerate() {
+            let used = self.out.shadings.entry(at).or_insert_with(|| ShadingUse {
+                contexts: Vec::new(),
+                places: BTreeSet::new(),
+                entry,
+                shading_type,
+            });
+            if !used
+                .contexts
+                .iter()
+                .any(|(i, k, other)| *i == intent && *k == kind && other.same(space))
+            {
+                used.contexts.push((intent, kind, space.clone()));
+            }
+            if used.places.insert(place.clone()) && index > 0 {
+                stored += 1;
+            }
+        }
+        if stored > 0 {
+            self.charge(place.len().saturating_mul(stored));
+        }
+    }
+
+    /// JPX image without `/ColorSpace` (decision 1): the source is the colour the renderer
+    /// reads from the codestream: `colr` 12 is DeviceCMYK, `JpxColor::Rgb` DeviceRGB, each
+    /// replaced by the stream's `/DefaultCMYK` or `/DefaultRGB`; then as any image in that
+    /// space. Other own colours (sRGB, grey, an embedded profile, none) depend on the
+    /// renderer's recipe or are not painted by it: `transform.not_ready`. A limit while
+    /// opening the codestream stops the pass (`pdf.limit`).
+    fn note_jpx(&mut self, image: &pdfe_content::Image, state: &GState<'_>, at: Option<&Span>) {
+        let limit = u64::try_from(self.memory_limit).unwrap_or(u64::MAX);
+        let limits = pdfe_image::Limits {
+            image_bytes: limit,
+            codec_memory: limit,
+        };
+        let mut work = Work::new(self.memory_limit);
+        let own = match pdfe_image::open(self.colors.doc, image, None, &limits, &mut work) {
+            Ok(opened) => opened.layout().jpx.clone(),
+            Err(pdfe_image::Error::Limit { .. }) => {
+                self.memory_out = true;
+                self.stopped = true;
+                return;
+            }
+            Err(_) => None,
+        };
+        let space = match own {
+            Some(pdfe_image::JpxColor::Cmyk) => image
+                .default_cmyk
+                .clone()
+                .unwrap_or_else(|| Arc::new(ColorSpace::DeviceCMYK)),
+            Some(pdfe_image::JpxColor::Rgb) => image
+                .default_rgb
+                .clone()
+                .unwrap_or_else(|| Arc::new(ColorSpace::DeviceRGB)),
+            _ => {
+                let place = at.map_or_else(|| format!("page {}", self.page), place_of);
+                self.out.refuse(
+                    crate::code::NOT_READY,
+                    "JPX own color other than CMYK or RGB",
+                    place,
+                );
+                return;
+            }
+        };
+        let mut image = image.clone();
+        image.space = Some(space.clone());
+        self.note_image(&image, &space, state, at);
+    }
+
+    /// Inline image (step 1.2): a resource-name `/CS` follows the resource (П1б): its entry
+    /// joins the resource or space-object sets as a `cs` operand would. Every call goes into
+    /// [`Collected::inline_images`], so calls with different results meet at the span. A
+    /// colour key on converted data: `transform.color_key`.
+    fn note_inline(
+        &mut self,
+        image: &pdfe_content::Image,
+        space: &Arc<ColorSpace>,
+        kind: Kind,
+        state: &GState<'_>,
+        at: Option<&Span>,
+        place: String,
+    ) {
+        let Src::Inline(Object::Dict(dict)) = &image.dict else {
+            return;
+        };
+        let Some(span) = at.copied() else {
+            self.out
+                .refuse(crate::code::NOT_READY, "inline image without span", place);
+            return;
+        };
+        let own = dict.get(b"Intent").and_then(Object::as_name).map(Name::new);
+        let intent = self.colors.intent(own.as_ref().unwrap_or(&state.intent));
+        if kind == Kind::Translate && image.masks.color_key {
+            self.out
+                .refuse(crate::code::COLOR_KEY, "inline image with color key", place);
+            return;
+        }
+        let cs = dict.get(b"CS").or_else(|| dict.get(b"ColorSpace"));
+        let resource = match cs {
+            Some(Object::Name(name)) => !inline_device(name.as_bytes()),
+            _ => false,
+        };
+        if resource {
+            let pending = self.pending_cs.take();
+            let named = cs.and_then(Object::as_name);
+            let Some((_, entry, value, id)) =
+                pending.filter(|(name, ..)| Some(name.as_slice()) == named)
+            else {
+                self.out.refuse(
+                    crate::code::NOT_READY,
+                    "inline image color space resource not found",
+                    place,
+                );
+                return;
+            };
+            match kind {
+                Kind::Translate | Kind::Identity => {
+                    self.out.resources.insert(entry, value);
+                }
+                // `gray: KOnly`: the entry is written `/DeviceGray` (decision 2); one that
+                // is already `/DeviceGray` stays.
+                Kind::GrayDevice => {
+                    if !is_device_gray(&value) {
+                        self.out.gray_entries.insert(entry.clone());
+                        self.out.resources.insert(entry, value);
+                    }
+                }
+                Kind::Object => {
+                    self.out
+                        .spaces
+                        .entry(entry)
+                        .or_insert_with(|| (id, value, space.clone()));
+                }
+                Kind::No | Kind::Later(_) => {}
+            }
+        }
+        if kind == Kind::Object {
+            self.note_object(space, intent, true, place.clone());
+        }
+        self.out.inline_images.push(InlineUse {
+            span,
+            image: image.clone(),
+            space: space.clone(),
+            kind,
+            intent,
+            place,
+        });
+    }
+
+    fn mask_paint(&mut self, paint: &Paint<'_>) {
+        if let PaintKind::Image(image) = &paint.kind
+            && let Src::Value(value) = &image.dict
+            && let Some(id) = value.id()
+        {
+            self.out.mask_images.insert(id);
+        }
+        for at in self.shadings_of(paint) {
+            self.out.mask_shadings.insert(at);
+        }
+        let keep = self.frame() == Frame::Keep;
+        if keep {
+            let counted: Option<&ColorSpace> = match &paint.kind {
+                PaintKind::Image(image) => image.space.as_deref(),
+                PaintKind::Shading { space, .. } => Some(space),
+                _ => None,
+            };
+            if let Some(space) = counted
+                && self.colors.kind(space) != Kind::No
+            {
+                self.out.region_paints += 1;
+            }
+        }
+        let Some((fill_inherited, stroke_inherited)) = self.inherit.last().copied() else {
+            return;
+        };
+        let state = paint.state;
+        let (fill, stroke) = match &paint.kind {
+            PaintKind::Path { fill, stroke, .. } => (fill.is_some(), *stroke),
+            PaintKind::Text { .. } => {
+                let render = state.text.render;
+                (
+                    matches!(render, 0 | 2 | 4 | 6),
+                    matches!(render, 1 | 2 | 5 | 6),
+                )
+            }
+            // Изображение со своим пространством и шейдинг текущим цветом не рисуют;
+            // трафарет — рисует.
+            PaintKind::Image(image) => (image.space.is_none(), false),
+            PaintKind::Shading { .. } => (false, false),
+        };
+        for (used, inherited, color) in [
+            (fill, fill_inherited, &state.fill),
+            (stroke, stroke_inherited, &state.stroke),
+        ] {
+            let translated = used && self.colors.kind(&color.space) != Kind::No;
+            if keep && translated {
+                self.out.region_paints += 1;
+            }
+            if translated && inherited {
+                let place = paint
+                    .spans
+                    .last()
+                    .map_or_else(|| format!("page {}", self.page), place_of);
+                self.out
+                    .refuse(crate::code::NOT_READY, inherits_text(keep), place);
+            }
+            // A replaced ink the caller set, painted here: the caller's composed numbers
+            // would be painted in this frame's group (second delta review, S1).
+            if used && inherited && self.inks_inherited_refused(&color.space) {
+                let place = paint
+                    .spans
+                    .last()
+                    .map_or_else(|| format!("page {}", self.page), place_of);
+                self.out
+                    .refuse(crate::code::NOT_READY, INKS_KEPT_FRAME, place);
+            }
+        }
+    }
+
+    /// `sc`/`scn` в маске в унаследованном переводимом пространстве: перевод перепишет
+    /// пространство вызывающего в `/DeviceCMYK`, а число операндов здесь прежнее (§8.6.8).
+    fn mask_color(&mut self, op: &Operator<'_>) {
+        let fill = match op.name {
+            b"sc" | b"scn" => true,
+            b"SC" | b"SCN" => false,
+            _ => return,
+        };
+        let Some((fill_inherited, stroke_inherited)) = self.inherit.last().copied() else {
+            return;
+        };
+        let inherited = if fill {
+            fill_inherited
+        } else {
+            stroke_inherited
+        };
+        let color = if fill {
+            &op.state.fill
+        } else {
+            &op.state.stroke
+        };
+        if inherited && self.colors.kind(&color.space) != Kind::No {
+            let keep = self.frame() == Frame::Keep;
+            self.out.refuse(
+                crate::code::NOT_READY,
+                inherits_text(keep),
+                place_of(&op.span),
+            );
+        }
+        // A tint set here in a replaced ink space of the caller: the inks step would write
+        // the composed numbers into this frame's stream (second delta review, S1).
+        if inherited && self.inks_inherited_refused(&color.space) {
+            self.out
+                .refuse(crate::code::NOT_READY, INKS_KEPT_FRAME, place_of(&op.span));
+        }
+    }
+
+    /// Whether a colour of the replaced ink space `space`, inherited from the caller into
+    /// a soft mask or a `KeepContent` region, is refused: [`Self::inks_kept_frame`] for
+    /// the definition of the space. A space that carries no definition is left to the
+    /// inks step's own refusal of an inherited colour.
+    fn inks_inherited_refused(&mut self, space: &Arc<ColorSpace>) -> bool {
+        self.colors.replaced(space)
+            && definition_of(space, 0).is_some_and(|definition| self.inks_kept_frame(&definition))
+    }
+
+    /// Whether a paint of the replaced `definition` here is refused (ruling 5 of
+    /// 2026-12-07, replaced after the measurement): inside a soft mask or a `KeepContent`
+    /// region the composed numbers are right only where the frame blends in the target's
+    /// own space; elsewhere the reader converts them once more and the colour moves.
+    fn inks_kept_frame(&mut self, definition: &Arc<ColorSpace>) -> bool {
+        matches!(self.frame(), Frame::Mask | Frame::Keep)
+            && self.kept.iter().rev().find_map(|k| *k) != Some(true)
+            && self.inks_composed(definition)
+    }
+
+    /// Пространство заменяемого шагом плашек определения (S1-52 П1г, п. 4) у места
+    /// использования: Device-запасное под `/Default*`, который перевод меняет, — «inks under
+    /// /Default*»; правила цвета к пространству не применяются.
+    /// `key`: the map key of the definition in the file (`None`: not read, not composed).
+    fn inks_space(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        key: Option<pdfe_inks::DefinitionKey>,
+        intent: Intent,
+        place: String,
+    ) {
+        // Decision 5: an alternate the conversion changes here (off P, or a Device space
+        // under a translated `/Default*`) is converted in this context and composed with
+        // the tint function; the inks step takes the composition as the alternate. A
+        // context that leaves the alternate as it is notes «no composition», so a
+        // definition with both kinds of contexts is `transform.context`.
+        if let (Some(definition), Some(key)) = (definition_of(space, 0), key) {
+            // Д2-Б on the composition (S1-54 Ч3а, ruling of 2026-12-07 on the seam with
+            // S1-52 П1д–П3): a CMYK alternate composed through the black-preserving link
+            // inside a kept non-CMYK group.
+            if self.kept_lcms(&definition) {
+                self.out
+                    .refuse(crate::code::NOT_READY, KEPT_GROUP_LCMS, place);
+                return;
+            }
+            // A composed definition in a frame of another group space: a named refusal,
+            // no composition.
+            if self.inks_kept_frame(&definition) {
+                self.out
+                    .refuse(crate::code::NOT_READY, INKS_KEPT_FRAME, place);
+                return;
+            }
+            self.note_function_in(&definition, intent, true, place.clone(), Some(key));
+        }
+        if !self.colors.replaced(space)
+            && let Some(inks) = self.colors.inks.as_mut()
+        {
+            inks.spaces.push(space.clone());
+        }
+    }
+
+    /// Whether the inks step's alternate of `definition` is composed with its conversion
+    /// (decision 5), as [`Self::note_function_in`] decides: not one the conversion leaves
+    /// as it is, and at CMYK not one equal to P.
+    fn inks_composed(&mut self, definition: &Arc<ColorSpace>) -> bool {
+        let (ColorSpace::Separation { alternate, .. } | ColorSpace::DeviceN { alternate, .. }) =
+            definition.as_ref()
+        else {
+            return false;
+        };
+        match self.colors.kind(alternate) {
+            Kind::No => false,
+            Kind::Identity => self.colors.target.model != Model::Cmyk,
+            // Inks are refused with `gray: KOnly` (decision 7).
+            Kind::GrayDevice => false,
+            _ => true,
+        }
+    }
+
+    /// Покраска заменяемым шагом плашек изображением или шейдингом (`sh` и узор типа 2) —
+    /// в любом кадре, до правил цвета (S1-52 П1г, п. 4).
+    fn inks_paint(&mut self, paint: &Paint<'_>) {
+        let doc = self.colors.doc;
+        let Some(inks) = self.colors.inks.as_ref() else {
+            return;
+        };
+        let state = paint.state;
+        let (fill, stroke) = match &paint.kind {
+            PaintKind::Path { fill, stroke, .. } => (fill.is_some(), *stroke),
+            PaintKind::Text { .. } => {
+                let render = state.text.render;
+                (
+                    matches!(render, 0 | 2 | 4 | 6),
+                    matches!(render, 1 | 2 | 5 | 6),
+                )
+            }
+            _ => (false, false),
+        };
+        let mut found: Vec<(Arc<ColorSpace>, Option<pdfe_inks::DefinitionKey>)> = Vec::new();
+        match &paint.kind {
+            PaintKind::Image(image) => {
+                if let (Some(space), Src::Value(value)) = (&image.space, &image.dict)
+                    && let Some(id) = value.id()
+                    && inks.image(id).is_some()
+                {
+                    found.push((space.clone(), crate::inks::key_of(doc, value)));
+                }
+            }
+            PaintKind::Shading { shading, space } => {
+                if inks.shading(doc, shading).is_some() {
+                    let key = crate::inks::key_of(doc, shading);
+                    found.push((Arc::new((*space).clone()), key));
+                }
+            }
+            PaintKind::Path { .. } | PaintKind::Text { .. } => {
+                for (used, color) in [(fill, &state.fill), (stroke, &state.stroke)] {
+                    if used
+                        && let Some(pattern) = &color.pattern
+                        && let Some((space, _)) = &pattern.shading
+                        && let Some(value) = pattern.pattern.key(b"Shading")
+                        && inks.shading(doc, &value).is_some()
+                    {
+                        found.push((space.clone(), crate::inks::key_of(doc, &value)));
+                    }
+                }
+            }
+        }
+        let place = paint
+            .spans
+            .last()
+            .map_or_else(|| format!("page {}", self.page), place_of);
+        let intent = self.colors.intent(&state.intent);
+        for (space, key) in found {
+            self.inks_space(&space, key, intent, place.clone());
+        }
+    }
+
+    fn tick(&mut self) -> Flow {
+        // One unit per event, and the scans of replaced inks spaces since the last event.
+        self.out.work = self
+            .out
+            .work
+            .saturating_add(1)
+            .saturating_add(self.colors.take_scanned());
+        if self.stopped || self.out.work > self.work_limit {
+            self.stopped = true;
+            return Flow::Stop;
+        }
+        Flow::Continue
+    }
+
+    /// Покраска цветом `color` при состоянии `state` (заливка — `fill`).
+    /// `used` покраски и путь до позиции её обёртки при `Visible` (ревью диффа П1в, Д1).
+    fn use_color(&mut self, color: &Color<'_>, state: &GState<'_>, fill: bool, at: Option<&Span>) {
+        self.used(color, state, fill, at);
+        let visible = self.colors.target.model == Model::Cmyk
+            && self.colors.target.overprint == crate::plan::Overprint::Visible;
+        let (true, Some((before, _, _))) = (visible, self.wrap) else {
+            return;
+        };
+        let path = color.set_by;
+        self.out
+            .dn_paths
+            .entry((before, fill))
+            .and_modify(|p| {
+                if *p != DnPath::One(path) {
+                    *p = DnPath::Many;
+                }
+            })
+            .or_insert(DnPath::One(path));
+    }
+
+    fn used(&mut self, color: &Color<'_>, state: &GState<'_>, fill: bool, at: Option<&Span>) {
+        // Узор типа 2 (§8.7.4.2): его шейдинг с переводимым пространством — как `sh` (бриф
+        // П1б, п. 7; П3).
+        if let Some(pattern) = color.pattern.as_ref()
+            && let Some((space, shading_type)) = &pattern.shading
+            && self.colors.kind(space) != Kind::No
+        {
+            let targets = match pattern.pattern.key(b"Shading") {
+                Some(shading) => self.shading_targets(&shading, Some(pattern), &pattern.resources),
+                None => Vec::new(),
+            };
+            self.note_shading(targets, i64::from(*shading_type), space, state, at);
+            return;
+        }
+        if self.colors.target.blend == Some(crate::Blend::Replace) {
+            self.replaced_device(color, state, fill, at);
+        }
+        let kind = self.colors.kind(&color.space);
+        match kind {
+            Kind::No => return,
+            Kind::Later(name) => {
+                let place = at.map_or_else(|| format!("page {}", self.page), place_of);
+                self.out.refuse(crate::code::NOT_READY, name, place);
+                return;
+            }
+            Kind::Translate | Kind::Identity | Kind::Object | Kind::GrayDevice => {}
+        }
+        // Т6 (а): перевод в группе CIE с N модели ≠ P толковался бы в её пространстве.
+        if self.colors.target.blend == Some(crate::Blend::Keep) && self.chain() == Some(false) {
+            let place = color
+                .set_by
+                .as_ref()
+                .or(at)
+                .map_or_else(|| format!("page {}", self.page), place_of);
+            self.out.refuse(
+                crate::code::GROUP_SPACE,
+                "Keep: CIE group /CS ≠ destination",
+                place,
+            );
+            return;
+        }
+        // `gray: KOnly` (decision 2): operands stay, no initial colour; overprint as
+        // `Kind::No` — no T5 rule, no DeviceN wrap (DeviceGray is not DeviceCMYK, §8.6.7).
+        if kind == Kind::GrayDevice {
+            return;
+        }
+        let intent = self.colors.intent(&state.intent);
+        if kind == Kind::Object {
+            let place = at.map_or_else(|| format!("page {}", self.page), place_of);
+            // Ruling on Д2-Б: the table or the tint function of the object is built through
+            // the converter, whose only CMYK → CMYK link under an lcms mode keeps black;
+            // the render in the mode converts into the kept group by the ordinary link.
+            if self.kept_lcms(&color.space) {
+                self.out
+                    .refuse(crate::code::NOT_READY, KEPT_GROUP_LCMS, place);
+                return;
+            }
+            self.note_object(&color.space, intent, true, place);
+        }
+        let Some(span) = color.set_by else {
+            if kind == Kind::Translate {
+                let place = at.map_or_else(|| format!("page {}", self.page), place_of);
+                self.out.refuse(
+                    crate::code::NOT_READY,
+                    "initial color under /Default*",
+                    place,
+                );
+            }
+            return;
+        };
+        let Some(place) = self.out.places.get(&span) else {
+            return;
+        };
+        let (name, operands) = (place.name.clone(), place.operands.clone());
+        let kept = self.kept_non_cmyk();
+        let edit = match rule_in(
+            self.colors,
+            &name,
+            &operands,
+            &color.space,
+            &color.components,
+            kind,
+            intent,
+            kept,
+        ) {
+            Ok(edit) => edit,
+            Err(message) => {
+                self.out
+                    .refuse(crate::code::NOT_READY, &message, place_of(&span));
+                return;
+            }
+        };
+        let flag = if fill {
+            state.overprint.fill
+        } else {
+            state.overprint.stroke
+        };
+        // Identity у `k`/`K` и `cs /DeviceCMYK` — от `/DefaultCMYK` = P: запись не меняется,
+        // правило Т5 не нужно.
+        let unchanged = kind == Kind::Identity
+            && (matches!(name.as_slice(), b"k" | b"K")
+                || (matches!(name.as_slice(), b"cs" | b"CS")
+                    && operands
+                        .first()
+                        .and_then(Object::as_name)
+                        .is_some_and(|n| n == b"DeviceCMYK")));
+        // Т5 — только у CMYK: у серого и RGB метятся все краски (§8.6.7; S1-72 Р7).
+        let cmyk = self.colors.target.model == Model::Cmyk;
+        let visible = cmyk && self.colors.target.overprint == crate::plan::Overprint::Visible;
+        let mut wrapped = false;
+        if cmyk && flag && state.overprint.mode == 1 && !unchanged {
+            // Вид нуля после записи: DeviceN (переведённый Device-цвет) или отказ.
+            let zero = match kind {
+                Kind::Translate | Kind::Identity => {
+                    zero_tone(&edit, &color.components, kind).then_some(None)
+                }
+                // Not reached: a replaced grey returns before the T5 rule.
+                Kind::GrayDevice => None,
+                // Indexed и база узора — как в П1б (тест `overprint_mode_with_zero_tone`:
+                // пластины рендера равны; §8.6.7 — `OPM` только у текущего DeviceCMYK).
+                _ => None,
+            };
+            let zero = match (zero, kind) {
+                (Some(None), Kind::Identity) => Some(Some("ICC = P under OPM 1")),
+                (zero, _) => zero,
+            };
+            match (zero, visible) {
+                (None, _) => {}
+                (Some(_), false) => self.out.opm_zero += 1,
+                (Some(Some(text)), true) => {
+                    self.out
+                        .refuse(crate::code::NOT_READY, text, place_of(&span));
+                }
+                (Some(None), true) => match self.wrap {
+                    Some(wrap) => {
+                        self.out.dn.entry(span).or_default().wraps.insert(wrap);
+                        wrapped = true;
+                    }
+                    None => self.out.refuse(
+                        crate::code::NOT_READY,
+                        "overprint mode 1 with zero tone (DeviceN)",
+                        place_of(&span),
+                    ),
+                },
+            }
+        }
+        if visible && !wrapped {
+            self.out.dn_plain.insert(span);
+        }
+        if let Some(place) = self.out.places.get_mut(&span) {
+            place.painted.insert(edit);
+        }
+    }
+
+    /// Объект пространства П1б `space` (само или база узора) при намерении `intent` — в набор
+    /// объекта (бриф П1б, п. 6): таблица Indexed (база переводится сама) или функция запасного
+    /// (Separation, DeviceN, в том числе базой Indexed).
+    fn note_object(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        intent: Intent,
+        painted: bool,
+        place: String,
+    ) {
+        let inner = match space.as_ref() {
+            ColorSpace::Pattern { base: Some(base) } => Arc::new(base.as_ref().clone()),
+            _ => space.clone(),
+        };
+        match inner.as_ref() {
+            ColorSpace::Indexed { base, .. } => {
+                if self.colors.kind(base) == Kind::Object {
+                    let base = Arc::new(base.as_ref().clone());
+                    self.note_tints(&base, intent, painted, place);
+                } else {
+                    self.note_table(&inner, intent, painted, place);
+                }
+            }
+            ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. } => {
+                self.note_tints(&inner, intent, painted, place);
+            }
+            _ => {}
+        }
+    }
+
+    /// Функции Separation или DeviceN `space`: своя — при переводимом запасном; у DeviceN —
+    /// и записей `/Colorants` с переводимым запасным (каждая как Separation, бриф П1б, п. 4).
+    /// Device-запасные записей и `/Process` DeviceCMYK — места для проверки `/Default*`
+    /// ([`Collected::colorant_defaults`]).
+    fn note_tints(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        intent: Intent,
+        painted: bool,
+        place: String,
+    ) {
+        let ColorSpace::DeviceN {
+            alternate,
+            attributes,
+            ..
+        } = space.as_ref()
+        else {
+            self.note_function(space, intent, painted, place);
+            return;
+        };
+        if matches!(
+            self.colors.kind(alternate),
+            Kind::Translate | Kind::Identity | Kind::GrayDevice
+        ) {
+            self.note_function(space, intent, painted, place.clone());
+        }
+        let Some(src) = attributes else {
+            return;
+        };
+        let parsed = self.colors.attributes(src);
+        let Ok(parsed) = parsed.as_ref() else {
+            return;
+        };
+        if matches!(parsed.process.as_deref(), Some(ColorSpace::DeviceCMYK)) {
+            self.out.colorant_devices.insert(("CMYK", place.clone()));
+        }
+        for colorant in &parsed.colorants {
+            let ColorSpace::Separation { alternate, .. } = colorant.space.as_ref() else {
+                continue;
+            };
+            if let Some(family) = colorant.device {
+                self.out.colorant_devices.insert((family, place.clone()));
+            }
+            if matches!(
+                self.colors.kind(alternate),
+                Kind::Translate | Kind::Identity | Kind::GrayDevice
+            ) {
+                self.note_function(&colorant.space, intent, painted, place.clone());
+            }
+        }
+    }
+
+    /// Новые байты `len` в счёт `memory_limit`; сверх предела — остановка (`pdf.limit`).
+    fn charge(&mut self, len: usize) -> bool {
+        self.new_bytes = self.new_bytes.saturating_add(len);
+        if self.new_bytes > self.memory_limit {
+            self.memory_out = true;
+            self.stopped = true;
+            return false;
+        }
+        true
+    }
+
+    /// Таблица Indexed `indexed` (база переводится).
+    fn note_table(
+        &mut self,
+        indexed: &Arc<ColorSpace>,
+        intent: Intent,
+        painted: bool,
+        place: String,
+    ) {
+        if self.stopped {
+            return;
+        }
+        let ColorSpace::Indexed { base, lookup, .. } = indexed.as_ref() else {
+            return;
+        };
+        let Some(slot) = use_slot(&mut self.out.tables, &mut self.out.table_index, lookup) else {
+            return;
+        };
+        let cached = self.out.tables.get(slot).and_then(|used| {
+            used.cache
+                .iter()
+                .find(|(i, s, _)| *i == intent && s.same(indexed))
+                .map(|(_, _, table)| table.clone())
+        });
+        let table = match cached {
+            Some(table) => table,
+            None => {
+                let table = if self.colors.kind(base).as_is() {
+                    None
+                } else {
+                    match crate::spaces::indexed_cmyk(self.colors, indexed, intent) {
+                        Ok(Ok(table)) => Some(table),
+                        Ok(Err(kind)) => {
+                            self.out.refuse(crate::code::NOT_READY, kind, place);
+                            return;
+                        }
+                        Err(message) => {
+                            self.out.refuse(crate::code::NOT_READY, &message, place);
+                            return;
+                        }
+                    }
+                };
+                if table.as_ref().is_some_and(|t| !self.charge(t.len())) {
+                    return;
+                }
+                if let Some(used) = self.out.tables.get_mut(slot) {
+                    used.cache.push((intent, indexed.clone(), table.clone()));
+                }
+                table
+            }
+        };
+        if let Some(used) = self.out.tables.get_mut(slot) {
+            note_result(used, table, painted, place);
+        }
+    }
+
+    /// Функция запасного Separation или DeviceN `space` (бриф П1б, п. 4): новая выборка, при
+    /// запасном ICC = P — прежняя (`None`, Т3). Узлы и середины — в счёт работы.
+    fn note_function(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        intent: Intent,
+        painted: bool,
+        place: String,
+    ) {
+        self.note_function_in(space, intent, painted, place, None);
+    }
+
+    /// The function uses: the inks step's (`inks`) or the colors'.
+    fn function_uses(&mut self, inks: bool) -> &mut Vec<FunctionUse> {
+        match inks {
+            true => &mut self.out.inks_functions,
+            false => &mut self.out.functions,
+        }
+    }
+
+    /// [`Self::note_function`] into the colors' uses or, with the map key `inks` of the
+    /// definition, into the inks step's: one use per definition (decision 5).
+    fn note_function_in(
+        &mut self,
+        space: &Arc<ColorSpace>,
+        intent: Intent,
+        painted: bool,
+        place: String,
+        inks: Option<pdfe_inks::DefinitionKey>,
+    ) {
+        if self.stopped {
+            return;
+        }
+        let (ColorSpace::Separation {
+            tint, alternate, ..
+        }
+        | ColorSpace::DeviceN {
+            tint, alternate, ..
+        }) = space.as_ref()
+        else {
+            return;
+        };
+        let slot = match &inks {
+            Some(key) if matches!(tint, Src::Value(_)) => {
+                let uses = &mut self.out.inks_functions;
+                let slot = *self
+                    .out
+                    .inks_definitions
+                    .entry(key.clone())
+                    .or_insert(uses.len());
+                if slot == uses.len() {
+                    uses.push(Uses {
+                        src: tint.clone(),
+                        painted: BTreeSet::new(),
+                        unpainted: BTreeSet::new(),
+                        places: BTreeSet::new(),
+                        cache: Vec::new(),
+                    });
+                }
+                Some(slot)
+            }
+            Some(_) => None,
+            None => use_slot(&mut self.out.functions, &mut self.out.function_index, tint),
+        };
+        let Some(slot) = slot else {
+            return;
+        };
+        let inks = inks.is_some();
+        let cached = self.function_uses(inks).get(slot).and_then(|used| {
+            used.cache
+                .iter()
+                .find(|(i, s, _)| *i == intent && s.same(space))
+                .map(|(_, _, sampled)| sampled.clone())
+        });
+        let sampled = match cached {
+            Some(sampled) => sampled,
+            None => {
+                // The inks step's alternate stays as it is (no composition): one the
+                // conversion does not touch; one equal to P at CMYK (`pdfe-inks` writes its
+                // numbers as DeviceCMYK). At gray and RGB an alternate equal to P is
+                // composed too: every replaced definition leaves in the model's Device space.
+                let kind = self.colors.kind(alternate);
+                let as_is = kind == Kind::Identity
+                    && !(inks && self.colors.target.model != Model::Cmyk)
+                    || inks && kind == Kind::No
+                    || kind == Kind::GrayDevice;
+                let sampled = if as_is {
+                    None
+                } else {
+                    let left = self.work_limit.saturating_sub(self.out.work);
+                    match crate::spaces::sampled(self.colors, space, intent, left) {
+                        Ok(Ok((sampled, spent))) => {
+                            self.out.work += spent;
+                            if sampled.coarse || sampled.ceiling {
+                                self.out.coarse.insert(place.clone());
+                            }
+                            Some(sampled)
+                        }
+                        Ok(Err(crate::spaces::Refused::NotReady(kind))) => {
+                            self.out.refuse(crate::code::NOT_READY, kind, place);
+                            return;
+                        }
+                        Ok(Err(crate::spaces::Refused::Limit)) => {
+                            self.out.work = self.work_limit.saturating_add(1);
+                            self.stopped = true;
+                            return;
+                        }
+                        Err(message) => {
+                            self.out.refuse(crate::code::NOT_READY, &message, place);
+                            return;
+                        }
+                    }
+                };
+                if sampled.as_ref().is_some_and(|s| !self.charge(s.data.len())) {
+                    return;
+                }
+                if let Some(used) = self.function_uses(inks).get_mut(slot) {
+                    used.cache.push((intent, space.clone(), sampled.clone()));
+                }
+                sampled
+            }
+        };
+        if let Some(used) = self.function_uses(inks).get_mut(slot) {
+            note_result(used, sampled, painted, place);
+        }
+    }
+
+    /// Нетронутый Device-цвет модели после `Replace` (бриф П1в, п. 2; Т13): под `OPM 1` с
+    /// флагом в группе, ставшей DeviceCMYK, — `grpopm`; под CIE-группой модели ≠ P — `grpdev`.
+    fn replaced_device(
+        &mut self,
+        color: &Color<'_>,
+        state: &GState<'_>,
+        fill: bool,
+        at: Option<&Span>,
+    ) {
+        let model = self.colors.target.model;
+        let device = matches!(
+            (model, color.space.as_ref()),
+            (Model::Cmyk, ColorSpace::DeviceCMYK)
+                | (Model::Gray, ColorSpace::DeviceGray)
+                | (Model::Rgb, ColorSpace::DeviceRGB)
+        );
+        if !device {
+            return;
+        }
+        let place = || {
+            color
+                .set_by
+                .as_ref()
+                .or(at)
+                .map_or_else(|| format!("page {}", self.page), place_of)
+        };
+        if self.chain() == Some(false) {
+            let place = place();
+            self.out.group_dev.insert(place);
+        }
+        let flag = if fill {
+            state.overprint.fill
+        } else {
+            state.overprint.stroke
+        };
+        if model == Model::Cmyk
+            && flag
+            && state.overprint.mode == 1
+            && self
+                .groups
+                .iter()
+                .rev()
+                .find_map(|g| *g)
+                .is_some_and(|g| !g.device)
+        {
+            let place = place();
+            self.out.group_opm.insert(place);
+        }
+    }
+
+    /// Группа страницы (`page`) или формы `form` (бриф П1в, пп. 1–2): пространство — `/CS`,
+    /// без него `/ColorSpace`. `Replace` правит пространство каждой группы вне масок, не
+    /// равное имени Device модели (и у формы без `/I`). Действует группа страницы при любом
+    /// `/I` и группа формы с `/I true` (§11.7.2, табл. 145), прочие наследуют пространство и
+    /// прочим правилам П1в не подлежат. Цель — Device-пространство модели или ICCBased с N
+    /// модели, равный P (Т3). Группа ≠ цели: `None` — `transform.group_space`; `Keep` —
+    /// словарь не трогается, Т6 (а) — при переводе внутри (`used`); `KeepContent` —
+    /// область. `res` — `/Default*` ресурсов содержимого группы. Возвращает действующую
+    /// группу и признак области `KeepContent`.
+    fn group(
+        &mut self,
+        group: &pdfe_content::Group,
+        page: bool,
+        id: Option<ObjId>,
+        res: Option<&ResDefaults>,
+    ) -> (Option<Grp>, bool) {
+        if matches!(self.frame(), Frame::Mask | Frame::Keep) {
+            return (None, false);
+        }
+        let Some(space) = group.space.as_ref().or(group.color_space.as_ref()) else {
+            return (None, false);
+        };
+        let model = self.colors.target.model;
+        let n = model.components();
+        let own = match model {
+            Model::Gray => 0,
+            Model::Rgb => 1,
+            Model::Cmyk => 2,
+        };
+        // Device-семейство — по имени в словаре: `pdfe-content` читает Device-пространство
+        // группы уже через `/Default*` ресурсов (табл. 145).
+        let key: &[u8] = if group.space.is_some() {
+            b"CS"
+        } else {
+            b"ColorSpace"
+        };
+        let family = match group
+            .value
+            .dict()
+            .and_then(|d| d.get(key))
+            .and_then(Object::as_name)
+        {
+            Some(b"DeviceGray") => Some(0),
+            Some(b"DeviceRGB") => Some(1),
+            Some(b"DeviceCMYK") => Some(2),
+            _ => match space.as_ref() {
+                ColorSpace::DeviceGray => Some(0),
+                ColorSpace::DeviceRGB => Some(1),
+                ColorSpace::DeviceCMYK => Some(2),
+                _ => None,
+            },
+        };
+        let device = family == Some(own);
+        let place = match id {
+            Some(id) if !page => format!("obj {} {}", id.num, id.r#gen),
+            _ => format!("page {}", self.page),
+        };
+        let at: GroupAt = (group.value.holder(), group.value.id().is_some());
+        let replace = self.colors.target.blend == Some(crate::Blend::Replace);
+        if replace && !device {
+            self.out.group_edits.insert(at, place.clone());
+        }
+        if !page && !group.isolated {
+            // `gray: KOnly` (decision 4): under `Keep` a replaced ICCBased `/CS` is written
+            // `/DeviceGray` also here, where the reader ignores it (§11.6.6, Table 145, CS).
+            if self.colors.target.blend == Some(crate::Blend::Keep) {
+                self.gray_group(space, family, at);
+            }
+            return (None, false);
+        }
+        let cie = match space.as_ref() {
+            ColorSpace::IccBased { n: m, profile, .. } if usize::from(*m) == n => {
+                Some(self.colors.icc_space_is_p(*m, profile))
+            }
+            ColorSpace::CalGray(_) if n == 1 => Some(false),
+            ColorSpace::CalRGB(_) | ColorSpace::Lab(_) if n == 3 => Some(false),
+            _ => None,
+        };
+        // `/Default*` (табл. 145): Device-пространство группы переназначается записью своего
+        // семейства; записанное `Replace` — записью модели.
+        if let Some(res) = res {
+            let (dict, found) = res.as_ref();
+            if let Some(f) = family
+                && found.get(f).is_some_and(Option::is_some)
+                && let Some(name) = DEFAULT_NAMES.get(f)
+            {
+                self.out
+                    .group_defaults
+                    .entry((*dict, Name::new(*name)))
+                    .or_default()
+                    .insert(place.clone());
+            }
+            if replace
+                && !device
+                && let Some(Some(value)) = found.get(own)
+            {
+                let doc = self.colors.doc;
+                if !crate::run::default_is_p(doc, self.colors, value) {
+                    self.out.refuse(
+                        crate::code::NOT_READY,
+                        "group /CS under /Default*",
+                        place.clone(),
+                    );
+                }
+            }
+        }
+        let mut region = false;
+        if !device && cie != Some(true) {
+            match self.colors.target.blend {
+                None => self.out.refuse(
+                    crate::code::GROUP_SPACE,
+                    "group /CS other than destination",
+                    place,
+                ),
+                Some(crate::Blend::Keep) => {
+                    self.out.groups_kept.insert(at);
+                    self.gray_group(space, family, at);
+                }
+                Some(crate::Blend::Replace) => {}
+                Some(crate::Blend::KeepContent) => {
+                    self.out.groups_regions.insert(at);
+                    region = true;
+                }
+            }
+        }
+        (Some(Grp { device, cie }), region)
+    }
+
+    /// `gray: KOnly` (decision 4) under `Blend::Keep`: a replaced ICCBased group `/CS` is
+    /// written `/DeviceGray`; the group stays kept and not CMYK. CalGray as at `OFF`.
+    fn gray_group(&mut self, space: &ColorSpace, family: Option<usize>, at: GroupAt) {
+        if family.is_none()
+            && matches!(space, ColorSpace::IccBased { .. })
+            && self.colors.gray_device(space) == Ok(true)
+        {
+            self.out.gray_groups.insert(at);
+        }
+    }
+
+    /// Whether the space of `group` is the target's own: the model's Device space as
+    /// parsed (a `/Default*` of the group's resources already applied) or an ICC space of
+    /// the model's N equal to P; `None`: no space, the group inherits.
+    fn kept_group(&mut self, group: &pdfe_content::Group) -> Option<bool> {
+        let space = group.space.as_ref().or(group.color_space.as_ref())?;
+        let model = self.colors.target.model;
+        Some(match space.as_ref() {
+            ColorSpace::DeviceGray => model == Model::Gray,
+            ColorSpace::DeviceRGB => model == Model::Rgb,
+            ColorSpace::DeviceCMYK => model == Model::Cmyk,
+            ColorSpace::IccBased { n, profile, .. } if usize::from(*n) == model.components() => {
+                self.colors.icc_space_is_p(*n, profile)
+            }
+            _ => false,
+        })
+    }
+
+    /// Ближайшая действующая группа CIE с N модели (Device-группы не прерывают, §11.7.2):
+    /// `Some(профиль P)` (Т6 (а)).
+    fn chain(&self) -> Option<bool> {
+        self.groups.iter().rev().flatten().find_map(|g| g.cie)
+    }
+
+    /// The nearest effective group is kept by `Blend::Keep` and is not CMYK (S1-54 Ч3а,
+    /// ruling on Д2, item 1): its space is neither the Device name of the model nor a CIE
+    /// space with N of the model (the latter ≠ P is refused in `used`, Т6 (а)). Only for a
+    /// CMYK target: for the others the keep-black modes do nothing.
+    ///
+    /// Only on a page the render composes (ruling on Д2-А): without a transparency sign the
+    /// render builds no group space, the page group included, and the modes act as on a page
+    /// with no group. A form `/Group` reachable from the page resources is itself a sign, so
+    /// on a page not composed the stack holds the page group and the groups of annotation
+    /// appearances only (not signs either), and none of them is honoured by the render.
+    fn kept_non_cmyk(&self) -> bool {
+        self.composed
+            && self.colors.target.blend == Some(crate::Blend::Keep)
+            && self.colors.target.model == Model::Cmyk
+            && self
+                .groups
+                .iter()
+                .rev()
+                .find_map(|g| *g)
+                .is_some_and(|g| !g.device && g.cie.is_none())
+    }
+
+    /// Д2-Б (S1-54 Ч3а, ruling on the Д2 delta): under an lcms mode `space` converts a CMYK
+    /// source through the black-preserving link ([`Colors::lcms_cmyk_inside`]) where the
+    /// render in the mode does not: inside a group kept by `Blend::Keep` whose space is not
+    /// CMYK ([`Self::kept_non_cmyk`]; the render converts into it by the ordinary link), and
+    /// inside a soft mask at a CMYK target (the render applies no mode in soft masks; diff
+    /// review of the seam, ruling 1). Users: a painted space of the object kind (`used`);
+    /// since the seam with S1-52 П1д–П3 (rulings of 2026-12-07) the space of an image or a
+    /// shading (`note_image`, `note_shading`) and a replaced definition the inks step
+    /// composes (`inks_space`, the only one reached in a soft mask).
+    fn kept_lcms(&mut self, space: &ColorSpace) -> bool {
+        let kept = if self.frame() == Frame::Mask {
+            self.colors.target.model == Model::Cmyk
+        } else {
+            self.kept_non_cmyk()
+        };
+        kept && self.colors.lcms_cmyk_inside(space)
+    }
+}
+
+impl Sink for Pass<'_, '_> {
+    fn enter(&mut self, scope: &Scope<'_>) -> Flow {
+        if matches!(scope, Scope::Glyph { .. }) {
+            self.block_last();
+        }
+        self.last_stack.push(self.last);
+        self.last_marks.push(self.last_stack.len());
+        let mut found = None;
+        let mut region = false;
+        let top_res = self
+            .res
+            .last()
+            .cloned()
+            .unwrap_or_else(|| self.page_res.clone());
+        let mut res = top_res.clone();
+        let in_mask = self.frame() == Frame::Mask;
+        let frame = match scope {
+            Scope::SoftMask { group, .. } => {
+                // Форма маски и словарь её группы (бриф П1в, п. 2: общее с `Replace`).
+                if let Some(group) = group {
+                    self.out.mask_objs.insert(group.value.holder());
+                }
+                Frame::Mask
+            }
+            Scope::Form { form, group, .. } => {
+                if let Some(id) = form.id() {
+                    self.out.entered.insert(id);
+                    if self.after_do.as_ref().is_some_and(|(form, ..)| *form == id) {
+                        self.after_do = None;
+                    }
+                }
+                if in_mask {
+                    self.out.mask_objs.extend(form.id());
+                    if let Some(group) = group {
+                        self.out.mask_objs.insert(group.value.holder());
+                    }
+                }
+                if let Some(own) = pdfe_model::Resources::of(self.colors.doc, form)
+                    .ok()
+                    .and_then(|read| read.value)
+                {
+                    res = defaults_of(&own);
+                }
+                if let Some(group) = group {
+                    (found, region) = self.group(group, false, form.id(), res.as_ref());
+                }
+                Frame::Plain
+            }
+            Scope::Page { group: Some(group) } => {
+                (found, region) = self.group(group, true, None, top_res.as_ref());
+                self.page_group = found;
+                self.page_region = region;
+                Frame::Plain
+            }
+            Scope::Annotation { .. } => {
+                if self.groups.iter().all(Option::is_none) {
+                    found = self.page_group;
+                    region = self.page_region;
+                }
+                Frame::Plain
+            }
+            Scope::Pattern { pattern, .. } => {
+                let uncolored = pattern
+                    .dict()
+                    .and_then(|d| d.get(b"PaintType"))
+                    .and_then(Object::as_int)
+                    == Some(2);
+                if uncolored {
+                    Frame::Uncolored
+                } else {
+                    Frame::Plain
+                }
+            }
+            _ => Frame::Plain,
+        };
+        // The effective group of a paint inside a soft mask or a `KeepContent` region: the
+        // mask's own group; inside such a frame an isolated group with a space; else the
+        // group found by the rules outside.
+        let kept = match scope {
+            Scope::SoftMask { group, .. } => Some(
+                group
+                    .as_ref()
+                    .is_some_and(|group| self.kept_group(group) == Some(true)),
+            ),
+            Scope::Form {
+                group: Some(group), ..
+            } if matches!(self.frame(), Frame::Mask | Frame::Keep) => {
+                if group.isolated {
+                    self.kept_group(group)
+                } else {
+                    None
+                }
+            }
+            _ => found.map(|g| g.device || g.cie == Some(true)),
+        };
+        // Маска и область формы-группы начинаются цветом вызывающего (Т6 (г), §8.10.1);
+        // область страницы и вида аннотации — начальным состоянием.
+        let fresh = matches!(scope, Scope::SoftMask { .. })
+            || (region && matches!(scope, Scope::Form { .. }));
+        let frame = match self.frame() {
+            Frame::Mask => Frame::Mask,
+            Frame::Keep => Frame::Keep,
+            _ if region => Frame::Keep,
+            _ => frame,
+        };
+        self.frames.push(frame);
+        self.groups.push(found);
+        self.kept.push(kept);
+        self.res.push(res);
+        let top = if fresh {
+            (true, true)
+        } else {
+            self.inherit.last().copied().unwrap_or((false, false))
+        };
+        self.inherit_marks.push(self.inherit.len());
+        self.inherit.push(top);
+        self.forms.push(matches!(scope, Scope::Form { .. }));
+        if let Scope::Form { form, .. } = scope
+            && self.forms.iter().filter(|f| **f).count() > self.depth_limit
+        {
+            let place = form.id().map_or_else(
+                || "form".to_string(),
+                |id| format!("obj {} {}", id.num, id.r#gen),
+            );
+            self.out.refuse(crate::code::LIMIT, "form nesting", place);
+            return Flow::Skip;
+        }
+        self.tick()
+    }
+
+    fn leave(&mut self, _scope: &Scope<'_>) {
+        self.forms.pop();
+        self.settle();
+        if let Some(mark) = self.last_marks.pop() {
+            self.last_stack.truncate(mark);
+            if let Some(last) = self.last_stack.pop() {
+                self.last = last;
+            }
+        }
+        self.frames.pop();
+        self.groups.pop();
+        self.kept.pop();
+        self.res.pop();
+        if let Some(mark) = self.inherit_marks.pop() {
+            self.inherit.truncate(mark);
+        }
+    }
+
+    fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        self.settle();
+        if self.tick() == Flow::Stop {
+            return Flow::Stop;
+        }
+        self.track_last(op);
+        // Плашки (S1-52 П1г, п. 4): пространство записи, которую заменяет шаг плашек, — без
+        // правил цвета в любом кадре; Device-запасное под `/Default*`, который перевод
+        // меняет, — отказ.
+        if let Some((name, key)) = self.pending_inks.take()
+            && matches!(op.name, b"cs" | b"CS")
+            && op
+                .operands
+                .first()
+                .and_then(Object::as_name)
+                .is_some_and(|n| n == name.as_slice())
+        {
+            let space = match op.name {
+                b"cs" => &op.state.fill.space,
+                _ => &op.state.stroke.space,
+            };
+            let intent = self.colors.intent(&op.state.intent);
+            self.inks_space(space, key, intent, place_of(&op.span));
+        }
+        let stream = op.span.from.stream.id();
+        match self.frame() {
+            Frame::Mask => {
+                self.out.mask_streams.insert(stream);
+                self.mask_color(op);
+                self.mask_operator(op);
+                return Flow::Continue;
+            }
+            Frame::Keep => {
+                self.out.keep_streams.insert(stream);
+                self.mask_color(op);
+                self.mask_operator(op);
+                return Flow::Continue;
+            }
+            Frame::Uncolored => {
+                self.out.region_streams.insert(stream);
+                return Flow::Continue;
+            }
+            Frame::Plain => {
+                self.out.region_streams.insert(stream);
+            }
+        }
+        let state = op.state;
+        let fill = matches!(op.name, b"rg" | b"g" | b"k" | b"cs" | b"sc" | b"scn");
+        match op.name {
+            b"d1" => {
+                if let Some(top) = self.frames.last_mut() {
+                    *top = Frame::Uncolored;
+                }
+            }
+            b"Do" => {
+                if let Some((form, _)) = self.pending_form.take() {
+                    self.block_last();
+                    let caller = crate::lexical::Caller {
+                        fill: self.colors.lexical_space(&state.fill.space),
+                        stroke: self.colors.lexical_space(&state.stroke.space),
+                        op_fill: state.overprint.fill,
+                        op_stroke: state.overprint.stroke,
+                        opm: state.overprint.mode == 1,
+                    };
+                    let intent = state.intent.as_bytes().to_vec();
+                    self.after_do = Some((form, intent, self.page, caller));
+                }
+            }
+            b"rg" | b"RG" | b"g" | b"G" | b"k" | b"K" | b"sc" | b"scn" | b"SC" | b"SCN" | b"cs"
+            | b"CS" => {
+                let color = if fill { &state.fill } else { &state.stroke };
+                let pending = self.pending_cs.take();
+                let kind = self.colors.kind(&color.space);
+                if let Kind::Later(name) = kind {
+                    self.out
+                        .refuse(crate::code::NOT_READY, name, place_of(&op.span));
+                    return Flow::Continue;
+                }
+                if matches!(op.name, b"cs" | b"CS")
+                    && let Some((name, entry, value, id)) = pending
+                    && op
+                        .operands
+                        .first()
+                        .and_then(Object::as_name)
+                        .is_some_and(|n| n == name.as_slice())
+                {
+                    match kind {
+                        Kind::Translate | Kind::Identity => {
+                            self.out.resources.insert(entry, value);
+                        }
+                        // `gray: KOnly`: the entry is written `/DeviceGray` (decision 2);
+                        // one that is already `/DeviceGray` stays.
+                        Kind::GrayDevice => {
+                            if !is_device_gray(&value) {
+                                self.out.gray_entries.insert(entry.clone());
+                                self.out.resources.insert(entry, value);
+                            }
+                        }
+                        Kind::Object => {
+                            self.out
+                                .spaces
+                                .entry(entry)
+                                .or_insert_with(|| (id, value, color.space.clone()));
+                        }
+                        _ => {}
+                    }
+                }
+                let intent = self.colors.intent(&state.intent);
+                if kind == Kind::Object {
+                    self.note_object(&color.space, intent, false, place_of(&op.span));
+                }
+                let kept = self.kept_non_cmyk();
+                let edit = match rule_in(
+                    self.colors,
+                    op.name,
+                    op.operands,
+                    &color.space,
+                    &color.components,
+                    kind,
+                    intent,
+                    kept,
+                ) {
+                    Ok(edit) => edit,
+                    Err(message) => {
+                        self.out
+                            .refuse(crate::code::NOT_READY, &message, place_of(&op.span));
+                        return Flow::Continue;
+                    }
+                };
+                let place = self.out.places.entry(op.span).or_insert_with(|| Place {
+                    name: op.name.to_vec(),
+                    operands: op.operands.to_vec(),
+                    painted: BTreeSet::new(),
+                    unpainted: BTreeSet::new(),
+                });
+                place.unpainted.insert(edit);
+            }
+            _ => {}
+        }
+        Flow::Continue
+    }
+
+    fn paint(&mut self, paint: &Paint<'_>) -> Flow {
+        if self.tick() == Flow::Stop {
+            return Flow::Stop;
+        }
+        if self.colors.inks.is_some() {
+            self.inks_paint(paint);
+        }
+        if matches!(self.frame(), Frame::Mask | Frame::Keep) {
+            self.mask_paint(paint);
+            return Flow::Continue;
+        }
+        if self.frame() != Frame::Plain {
+            return Flow::Continue;
+        }
+        let state = paint.state;
+        let at = paint.spans.last();
+        let cmyk =
+            |space: &ColorSpace| matches!(space, ColorSpace::DeviceCMYK | ColorSpace::CalCMYK(_));
+        let in_cmyk = match &paint.kind {
+            PaintKind::Path { fill, stroke, .. } => {
+                (fill.is_some() && cmyk(&state.fill.space))
+                    || (*stroke && cmyk(&state.stroke.space))
+            }
+            PaintKind::Text { .. } => {
+                let render = state.text.render;
+                (matches!(render, 0 | 2 | 4 | 6) && cmyk(&state.fill.space))
+                    || (matches!(render, 1 | 2 | 5 | 6) && cmyk(&state.stroke.space))
+            }
+            PaintKind::Image(image) => match &image.space {
+                Some(space) => cmyk(space),
+                None => image.masks.stencil && cmyk(&state.fill.space),
+            },
+            PaintKind::Shading { space, .. } => cmyk(space),
+        };
+        if in_cmyk {
+            self.out.cmyk_paints += 1;
+        }
+        // Обёртка DeviceN (бриф П1в, п. 4): путь — перед первым span построения, текст,
+        // `Do` и `BI` — перед оператором; возврат — после рисующего оператора.
+        self.wrap = match (paint.spans.first(), at) {
+            (Some(first), Some(last)) => Some((first.from, last.to, ResDict::of(paint.resources))),
+            _ => None,
+        };
+        match &paint.kind {
+            PaintKind::Path { fill, stroke, .. } => {
+                if fill.is_some() {
+                    self.use_color(&state.fill, state, true, at);
+                }
+                if *stroke {
+                    self.use_color(&state.stroke, state, false, at);
+                }
+            }
+            PaintKind::Text { .. } => {
+                let render = state.text.render;
+                if matches!(render, 0 | 2 | 4 | 6) {
+                    self.use_color(&state.fill, state, true, at);
+                }
+                if matches!(render, 1 | 2 | 5 | 6) {
+                    self.use_color(&state.stroke, state, false, at);
+                }
+            }
+            PaintKind::Image(image) => match &image.space {
+                Some(space) => self.note_image(image, space, state, at),
+                None if !image.masks.stencil && jpx(image) => self.note_jpx(image, state, at),
+                None => self.use_color(&state.fill, state, true, at),
+            },
+            PaintKind::Shading { shading, space } => {
+                let shading_type = shading
+                    .dict()
+                    .and_then(|d| d.get(b"ShadingType"))
+                    .and_then(Object::as_int)
+                    .unwrap_or(0);
+                let space = Arc::new((*space).clone());
+                let targets = self.shading_targets(shading, None, paint.resources);
+                self.note_shading(targets, shading_type, &space, state, at);
+            }
+        }
+        Flow::Continue
+    }
+
+    fn lookup(&mut self, lookup: &Lookup<'_>) {
+        let frame = self.frame();
+        // Holders of the translatable region (copy on write, П1д decision 3). Forms count by
+        // their operators: a `KeepContent` form is looked up here but painted as a region.
+        if matches!(frame, Frame::Plain | Frame::Uncolored)
+            && let Some((value, resources)) = lookup.found
+        {
+            self.out.region_objs.extend(resources.id());
+            if lookup.category != Category::XObject {
+                self.out.region_objs.extend(value.id());
+                if let Some(Object::Array(items)) = value.object() {
+                    self.out
+                        .region_objs
+                        .extend(items.iter().filter_map(Object::as_ref_id));
+                }
+            }
+        }
+        match lookup.category {
+            Category::ColorSpace => {
+                // Имя, искомое и не найденное, тоже занято: запись DeviceN его не берёт.
+                self.out.cs_names.insert(lookup.name.to_vec());
+                let Some((value, resources)) = lookup.found else {
+                    return;
+                };
+                let Some(dict) = ResDict::of(resources) else {
+                    return;
+                };
+                let entry = (dict, Name::new(lookup.name));
+                if matches!(frame, Frame::Mask | Frame::Keep) {
+                    let (dicts, spaces) = if frame == Frame::Mask {
+                        (&mut self.out.mask_dicts, &mut self.out.mask_spaces)
+                    } else {
+                        (&mut self.out.keep_dicts, &mut self.out.keep_spaces)
+                    };
+                    dicts.insert(dict);
+                    // Объект пространства, общий у маски (области `KeepContent`) и
+                    // переводимого (бриф П1б, п. 7; П1в, п. 2).
+                    spaces.extend(value.id());
+                    if let Some(Object::Array(items)) = value.object() {
+                        spaces.extend(items.iter().filter_map(Object::as_ref_id));
+                    }
+                }
+                if lookup.name.starts_with(b"Default") {
+                    if frame == Frame::Uncolored {
+                        return;
+                    }
+                    let gray =
+                        lookup.name == b"DefaultGray" && self.colors.default_gray_replaced(value);
+                    let usage = self.out.defaults.entry(entry).or_default();
+                    usage.value = value.object().cloned();
+                    usage.gray = gray;
+                    if matches!(frame, Frame::Mask | Frame::Keep) {
+                        usage.incomplete = true;
+                    } else {
+                        usage.converted = true;
+                    }
+                    return;
+                }
+                let doc = self.colors.doc;
+                if frame != Frame::Uncolored
+                    && let Some(inks) = self.colors.inks.as_mut()
+                    && inks.output(doc, &entry).is_some()
+                {
+                    let key = value
+                        .object()
+                        .and_then(|space| crate::inks::key_in(doc, space));
+                    self.pending_inks = Some((lookup.name.to_vec(), key));
+                }
+                if frame == Frame::Plain {
+                    let object = value.object().cloned().unwrap_or(Object::Null);
+                    self.pending_cs = Some((lookup.name.to_vec(), entry, object, value.id()));
+                }
+            }
+            Category::XObject => {
+                if frame != Frame::Plain {
+                    return;
+                }
+                self.pending_form = lookup
+                    .found
+                    .and_then(|(value, _)| value.id())
+                    .filter(|_| lookup.found.is_some_and(|(value, _)| is_form(value)))
+                    .map(|id| (id, false));
+            }
+            Category::ExtGState => {
+                if frame != Frame::Plain {
+                    return;
+                }
+                if let Some((value, _)) = lookup.found
+                    && value
+                        .dict()
+                        .is_some_and(|d| d.get(b"UseBlackPtComp").is_some())
+                {
+                    self.out.ubpc.insert(format!(
+                        "page {} ExtGState {}",
+                        self.page,
+                        String::from_utf8_lossy(lookup.name)
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Вид отказа покраски унаследованным цветом: маска (Т6) или область `KeepContent`.
+fn inherits_text(keep: bool) -> &'static str {
+    if keep {
+        "KeepContent group inherits caller's color"
+    } else {
+        "soft mask inherits caller's color"
+    }
+}
+
+fn is_form(value: &Value) -> bool {
+    value
+        .stream()
+        .and_then(|s| s.dict.get(b"Subtype"))
+        .and_then(Object::as_name)
+        .is_some_and(|n| n == b"Form")
+}
+
+/// Значение содержит ссылку (снимаемую заменой записи, п. 11).
+pub(crate) fn contains_ref(object: &Object) -> bool {
+    match object {
+        Object::Ref(_) => true,
+        Object::Array(items) => items.iter().any(contains_ref),
+        Object::Dict(dict) => dict.iter().any(|(_, v)| contains_ref(v)),
+        _ => false,
+    }
+}
+
+/// A page the flatten raster replaces (S1-52 decision 5, S1-59 Р3): its content is not
+/// written, so only the appearance streams of its annotations reach the pass; everything
+/// else of the page is skipped, its refusals with it.
+pub(crate) struct ViewsOnly<'a, 'c, 'd> {
+    pub pass: &'a mut Pass<'c, 'd>,
+    /// Open scopes from the annotation's own one down; 0: page content.
+    depth: usize,
+}
+
+impl<'a, 'c, 'd> ViewsOnly<'a, 'c, 'd> {
+    pub(crate) fn new(pass: &'a mut Pass<'c, 'd>) -> Self {
+        ViewsOnly { pass, depth: 0 }
+    }
+}
+
+impl Sink for ViewsOnly<'_, '_, '_> {
+    fn enter(&mut self, scope: &Scope<'_>) -> Flow {
+        if self.depth > 0 || matches!(scope, Scope::Annotation { .. }) {
+            self.depth += 1;
+            return self.pass.enter(scope);
+        }
+        match scope {
+            // The page itself runs on: its annotations come after its content.
+            Scope::Page { .. } => Flow::Continue,
+            _ => Flow::Skip,
+        }
+    }
+
+    fn leave(&mut self, scope: &Scope<'_>) {
+        if self.depth > 0 {
+            self.depth -= 1;
+            self.pass.leave(scope);
+        }
+    }
+
+    fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        match self.depth {
+            0 => Flow::Continue,
+            _ => self.pass.operator(op),
+        }
+    }
+
+    fn paint(&mut self, paint: &Paint<'_>) -> Flow {
+        match self.depth {
+            0 => Flow::Continue,
+            _ => self.pass.paint(paint),
+        }
+    }
+
+    fn lookup(&mut self, lookup: &Lookup<'_>) {
+        if self.depth > 0 {
+            self.pass.lookup(lookup);
+        }
+    }
+}
+
+/// The Separation or DeviceN definition of `space`, also as the base of Indexed or a
+/// pattern (S1-52 decision 5).
+fn definition_of(space: &Arc<ColorSpace>, depth: usize) -> Option<Arc<ColorSpace>> {
+    match space.as_ref() {
+        _ if depth > 8 => None,
+        ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. } => Some(space.clone()),
+        ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => {
+            definition_of(&Arc::new(base.as_ref().clone()), depth + 1)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_profile;
+
+    /// Заголовок 128 байт: версия `major`, флаги `flags`, Profile ID `id`.
+    fn header(major: u8, flags: u8, id: u8) -> Vec<u8> {
+        let mut h = vec![0u8; 128];
+        h[8] = major;
+        h[44] = flags;
+        h[84..100].fill(id);
+        h
+    }
+
+    /// Т3: у v4 с ненулевым ID равенство — по ID (флаги вне его); иначе — по байтам.
+    #[test]
+    fn profile_id_decides_for_v4() {
+        assert!(same_profile(&header(4, 0, 7), &header(4, 1, 7)));
+        assert!(!same_profile(&header(4, 0, 7), &header(4, 0, 8)));
+        assert!(!same_profile(&header(4, 0, 0), &header(4, 1, 0)));
+        assert!(!same_profile(&header(2, 0, 7), &header(2, 1, 7)));
+        assert!(same_profile(&header(2, 1, 7), &header(2, 1, 7)));
+    }
+}

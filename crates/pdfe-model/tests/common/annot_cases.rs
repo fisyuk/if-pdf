@@ -1,0 +1,1162 @@
+//! Таблицы «`/Contents`», «`/Annots`» и «Показ аннотации при печати» брифа.
+use pdfe_model::Document;
+
+use super::Step as S;
+use super::cases::{CLEAN, Case, NONE, UNMEASURED, same};
+use super::page_cases::first;
+use super::{Expect, MARK, build, objects, stream};
+
+/// Пурпурный квадрат внешнего вида аннотации.
+pub const MAGENTA: &str = "0 1 0 0 k 0 0 20 20 re f";
+
+/// Каталог с ключами `catalog`, корень 2, страница 3 с телом `page`, содержимое 4 и
+/// тела `extra`.
+pub fn with_page(catalog: &str, page: &str, extra: &[(u32, &str)], free: &[u32]) -> Vec<u8> {
+    let mut list = vec![
+        (1, format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
+        (2, "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_string()),
+        (3, page.to_string()),
+        (4, stream("", MARK)),
+    ];
+    list.extend(objects(extra));
+    build("1.7", &list, "", free)
+}
+
+fn page_with(keys: &str) -> String {
+    format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> {keys} >>")
+}
+
+fn ids(doc: &Document) -> Result<Vec<Option<u32>>, String> {
+    Ok(first(doc)?
+        .contents()
+        .map_err(|error| error.to_string())?
+        .value
+        .iter()
+        .map(|value| value.id().map(|id| id.num))
+        .collect())
+}
+
+pub fn contents() -> Vec<Case> {
+    const T: &str = "/Contents";
+    let content = stream("", MARK);
+    let one = |keys: &str, extra: &[(u32, &str)], free: &[u32]| {
+        with_page("", &page_with(keys), extra, free)
+    };
+    vec![
+        Case::new(
+            "contents_ok",
+            T,
+            one("/Contents 4 0 R", &[], &[]),
+            Expect::Accept(NONE),
+            CLEAN,
+        )
+        .check(|doc| same("потоки", ids(doc)?, vec![Some(4)])),
+        Case::new(
+            "contents_none",
+            T,
+            one("", &[], &[]),
+            Expect::Accept(NONE),
+            CLEAN,
+        )
+        .check(|doc| same("потоки", ids(doc)?, vec![])),
+        Case::new(
+            "contents_missing_ref",
+            T,
+            one("/Contents 500 0 R", &[], &[]),
+            Expect::Refuse(
+                S::Contents,
+                "/Contents refers to a missing object 500 0",
+                Some(3),
+            ),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "contents_free_ref",
+            T,
+            one("/Contents 9 1 R", &[], &[9]),
+            Expect::Refuse(
+                S::Contents,
+                "/Contents refers to a missing object 9 1",
+                Some(3),
+            ),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "contents_array_missing",
+            T,
+            one("/Contents [4 0 R 500 0 R]", &[], &[]),
+            Expect::Refuse(
+                S::Contents,
+                "/Contents item refers to a missing object 500 0",
+                Some(3),
+            ),
+            "invalid object number",
+        ),
+        Case::new(
+            "contents_array_null",
+            T,
+            one("/Contents [4 0 R null]", &[], &[]),
+            Expect::Refuse(S::Contents, "/Contents item is not a stream: null", Some(3)),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "contents_null",
+            T,
+            one("/Contents null", &[], &[]),
+            Expect::Refuse(S::Contents, "/Contents null", Some(3)),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "contents_ref_null",
+            T,
+            one("/Contents 5 0 R", &[(5, "null")], &[]),
+            Expect::Refuse(S::Contents, "/Contents null", Some(3)),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "contents_empty_array",
+            T,
+            one("/Contents []", &[], &[]),
+            Expect::Accept(&[(S::Contents, "pdf.contents")]),
+            CLEAN,
+        )
+        .check(|doc| same("потоки", ids(doc)?, vec![])),
+        Case::new(
+            "contents_dict",
+            T,
+            one("/Contents << /A 1 >>", &[], &[]),
+            Expect::Refuse(
+                S::Contents,
+                "/Contents is neither a stream nor an array: dictionary",
+                Some(3),
+            ),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "contents_ref_array",
+            T,
+            one(
+                "/Contents 5 0 R",
+                &[(5, "[4 0 R 6 0 R]"), (6, &content)],
+                &[],
+            ),
+            Expect::Accept(NONE),
+            CLEAN,
+        )
+        .check(|doc| same("потоки", ids(doc)?, vec![Some(4), Some(6)])),
+        Case::new(
+            "contents_inherited",
+            "Атрибуты",
+            {
+                let list = vec![
+                    (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+                    (
+                        2,
+                        "<< /Type /Pages /Count 1 /Kids [3 0 R] /Contents 4 0 R >>".to_string(),
+                    ),
+                    (3, page_with("")),
+                    (4, stream("", MARK)),
+                ];
+                build("1.7", &list, "", &[])
+            },
+            Expect::Accept(NONE),
+            CLEAN,
+        )
+        .check(|doc| same("потоки", ids(doc)?, vec![])),
+        Case::new(
+            "annots_inherited",
+            "Атрибуты",
+            {
+                let list = vec![
+                    (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+                    (
+                        2,
+                        "<< /Type /Pages /Count 1 /Kids [3 0 R] /Annots [5 0 R] >>".to_string(),
+                    ),
+                    (3, page_with("/Contents 4 0 R")),
+                    (4, stream("", MARK)),
+                    (
+                        5,
+                        "<< /Type /Annot /Subtype /Square /Rect [10 10 20 20] /F 4 >>".to_string(),
+                    ),
+                ];
+                build("1.7", &list, "", &[])
+            },
+            Expect::Accept(NONE),
+            CLEAN,
+        )
+        .check(|doc| {
+            same(
+                "аннотаций",
+                first(doc)?
+                    .annotations()
+                    .map_err(|error| error.to_string())?
+                    .value
+                    .len(),
+                0,
+            )
+        }),
+    ]
+}
+
+/// Внешний вид: пурпурный квадрат.
+fn ap() -> String {
+    stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", MAGENTA)
+}
+
+/// Страница с `/Annots {annots}` и телами `extra`; внешний вид — объект 6.
+fn annotated(catalog: &str, annots: &str, extra: &[(u32, &str)], free: &[u32]) -> Vec<u8> {
+    let appearance = ap();
+    let mut all = vec![(6, appearance.as_str())];
+    all.extend_from_slice(extra);
+    with_page(
+        catalog,
+        &page_with(&format!("/Contents 4 0 R /Annots {annots}")),
+        &all,
+        free,
+    )
+}
+
+/// Аннотация 5 с ключами `keys` и внешним видом 6.
+fn note(keys: &str) -> String {
+    format!("<< /Type /Annot {keys} /Rect [50 40 70 60] /AP << /N 6 0 R >> >>")
+}
+
+pub fn annots() -> Vec<Case> {
+    const T: &str = "/Annots";
+    let square = note("/Subtype /Square /F 4");
+    vec![
+        Case::new(
+            "annots_ok",
+            T,
+            annotated("", "[5 0 R]", &[(5, &square)], &[]),
+            Expect::Accept(NONE),
+            CLEAN,
+        )
+        .ink(true)
+        .check(|doc| {
+            let list = first(doc)?
+                .annotations()
+                .map_err(|error| error.to_string())?
+                .value;
+            let [annotation] = list.as_slice() else {
+                return Err(format!("аннотаций {}", list.len()));
+            };
+            same("id", annotation.id.map(|id| id.num), Some(5))?;
+            same(
+                "подтип",
+                annotation.subtype.as_bytes(),
+                b"Square".as_slice(),
+            )?;
+            same("флаги", annotation.flags, 4)?;
+            same(
+                "Rect",
+                annotation.rect,
+                Some(super::page_cases::rect(50.0, 40.0, 70.0, 60.0)),
+            )?;
+            same(
+                "вид",
+                annotation
+                    .appearance
+                    .as_ref()
+                    .and_then(|value| value.id())
+                    .map(|id| id.num),
+                Some(6),
+            )?;
+            same("печать", annotation.printed(), true)
+        }),
+        Case::new(
+            "annots_missing_ref",
+            T,
+            annotated("", "[500 0 R]", &[], &[]),
+            Expect::Refuse(
+                S::Annots,
+                "/Annots item refers to a missing object 500 0",
+                Some(3),
+            ),
+            "Annotation is not a dictionary, ignoring",
+        ),
+        Case::new(
+            "annots_free_ref",
+            T,
+            annotated("", "[9 1 R]", &[], &[9]),
+            Expect::Refuse(
+                S::Annots,
+                "/Annots item refers to a missing object 9 1",
+                Some(3),
+            ),
+            "Annotation is not a dictionary, ignoring",
+        ),
+        Case::new(
+            "annots_ref_missing",
+            T,
+            annotated("", "500 0 R", &[], &[]),
+            Expect::Refuse(
+                S::Annots,
+                "/Annots refers to a missing object 500 0",
+                Some(3),
+            ),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "annots_null_key",
+            T,
+            annotated("", "null", &[], &[]),
+            Expect::Refuse(S::Annots, "/Annots null", Some(3)),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "annots_null",
+            T,
+            annotated("", "[null]", &[], &[]),
+            Expect::Refuse(S::Annots, "/Annots item is not a dictionary: null", Some(3)),
+            "Annotation is not a dictionary, ignoring",
+        ),
+        Case::new(
+            "annots_not_dict",
+            T,
+            annotated("", "[[1 2]]", &[], &[]),
+            Expect::Refuse(
+                S::Annots,
+                "/Annots item is not a dictionary: array",
+                Some(3),
+            ),
+            "Annotation is not a dictionary, ignoring",
+        ),
+        Case::new(
+            "annots_not_array",
+            T,
+            annotated("", "<< /A 1 >>", &[], &[]),
+            Expect::Refuse(S::Annots, "/Annots is not an array: dictionary", Some(3)),
+            "Page drawing error occurred",
+        ),
+        Case::new(
+            "annots_direct",
+            T,
+            annotated("", &format!("[{square}]"), &[], &[]),
+            Expect::Accept(&[(S::Annots, "pdf.annots")]),
+            CLEAN,
+        )
+        .ink(true)
+        .check(|doc| {
+            let list = first(doc)?
+                .annotations()
+                .map_err(|error| error.to_string())?
+                .value;
+            same(
+                "id",
+                list.first().map(|annotation| annotation.id),
+                Some(None),
+            )?;
+            same(
+                "печать",
+                list.first().map(|annotation| annotation.printed()),
+                Some(true),
+            )
+        }),
+        Case::new(
+            "annots_no_subtype",
+            T,
+            annotated("", "[5 0 R]", &[(5, &note("/F 4"))], &[]),
+            Expect::Refuse(S::Annots, "annotation has no /Subtype", Some(5)),
+            "An object is of the wrong type",
+        ),
+        Case::new(
+            "annots_no_rect",
+            T,
+            annotated(
+                "",
+                "[5 0 R]",
+                &[(
+                    5,
+                    "<< /Type /Annot /Subtype /Square /F 4 /AP << /N 6 0 R >> >>",
+                )],
+                &[],
+            ),
+            Expect::Accept(&[(S::Annots, "pdf.annots")]),
+            CLEAN,
+        )
+        .check(|doc| {
+            let list = first(doc)?
+                .annotations()
+                .map_err(|error| error.to_string())?
+                .value;
+            same(
+                "Rect",
+                list.first().map(|annotation| annotation.rect),
+                Some(None),
+            )
+        }),
+    ]
+}
+
+/// Строка «Показ»: аннотация 5 с ключами `keys`; `printed` — ожидание модели, `ink` —
+/// Ghostscript по брифу.
+fn shown(
+    name: &'static str,
+    keys: &str,
+    printed: bool,
+    ink: bool,
+    codes: &'static [(S, &'static str)],
+) -> Case {
+    shown_with(name, "", keys, &[], printed, ink, codes, CLEAN)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shown_with(
+    name: &'static str,
+    catalog: &str,
+    keys: &str,
+    extra: &[(u32, &str)],
+    printed: bool,
+    ink: bool,
+    codes: &'static [(S, &'static str)],
+    gs: &'static str,
+) -> Case {
+    let body = note(keys);
+    let mut all = vec![(5, body.as_str())];
+    all.extend_from_slice(extra);
+    Case::new(
+        name,
+        "Показ",
+        annotated(catalog, "[5 0 R]", &all, &[]),
+        Expect::Accept(codes),
+        gs,
+    )
+    .ink(ink)
+    .check(move |doc| {
+        let list = first(doc)?
+            .annotations()
+            .map_err(|error| error.to_string())?
+            .value;
+        same(
+            "печать",
+            list.first().map(|annotation| annotation.printed()),
+            Some(printed),
+        )
+    })
+}
+
+const ANNOTS: &[(S, &str)] = &[(S::Annots, "pdf.annots")];
+const READING: &[(S, &str)] = &[(S::Annots, "pdf.gs_reading")];
+const BY_STANDARD: &[(S, &str)] = &[(S::Annots, "pdf.by_standard")];
+const ANNOTS_LIMIT: &[(S, &str)] = &[(S::Annots, "pdf.annots"), (S::Annots, "pdf.gs_limit")];
+// Бриф S1-21, Р2: у печатной аннотации с битом NoZoom — ещё `pdf.gs_reading`.
+const ANNOTS_ZOOM: &[(S, &str)] = &[(S::Annots, "pdf.annots"), (S::Annots, "pdf.gs_reading")];
+const ANNOTS_LIMIT_ZOOM: &[(S, &str)] = &[
+    (S::Annots, "pdf.annots"),
+    (S::Annots, "pdf.gs_limit"),
+    (S::Annots, "pdf.gs_reading"),
+];
+
+/// Подтипы табл. 169, кроме Square, Popup, Widget и 3D, — со своими строками.
+const SUBTYPES: [&str; 22] = [
+    "Text",
+    "Link",
+    "FreeText",
+    "Line",
+    "Circle",
+    "Polygon",
+    "PolyLine",
+    "Highlight",
+    "Underline",
+    "Squiggly",
+    "StrikeOut",
+    "Stamp",
+    "Caret",
+    "Ink",
+    "FileAttachment",
+    "Sound",
+    "Movie",
+    "Screen",
+    "PrinterMark",
+    "TrapNet",
+    "Watermark",
+    "Redact",
+];
+
+pub fn printing() -> Vec<Case> {
+    let mut cases = vec![
+        shown("sq_f0", "/Subtype /Square /F 0", false, false, NONE),
+        shown("sq_hidden", "/Subtype /Square /F 2", false, false, NONE),
+        shown(
+            "sq_print_hidden",
+            "/Subtype /Square /F 6",
+            false,
+            false,
+            NONE,
+        ),
+        shown("sq_noview", "/Subtype /Square /F 32", false, false, NONE),
+        shown("sq_print", "/Subtype /Square /F 4", true, true, NONE),
+        shown(
+            "sq_print_noview",
+            "/Subtype /Square /F 36",
+            true,
+            true,
+            NONE,
+        ),
+        shown(
+            "sq_print_locked",
+            "/Subtype /Square /F 132",
+            true,
+            true,
+            NONE,
+        ),
+        shown(
+            "sq_print_readonly",
+            "/Subtype /Square /F 68",
+            true,
+            true,
+            NONE,
+        ),
+        shown(
+            "sq_print_togglenoview",
+            "/Subtype /Square /F 260",
+            true,
+            true,
+            NONE,
+        ),
+        shown("popup_0", "/Subtype /Popup /F 0", false, false, NONE),
+        shown("popup_print", "/Subtype /Popup /F 4", false, false, NONE),
+        // Бриф S1-21, Р2: 3D без Print не печатается (табл. 165); gs печатает.
+        shown("3D_0", "/Subtype /3D /F 0", false, true, BY_STANDARD),
+        shown("3D_4", "/Subtype /3D /F 4", true, true, NONE),
+        shown("3d_32", "/Subtype /3D /F 32", false, true, BY_STANDARD),
+        shown("3d_2", "/Subtype /3D /F 2", false, false, NONE),
+        shown("foo_0", "/Subtype /Foo /F 0", false, false, NONE),
+        shown("foo_print", "/Subtype /Foo /F 4", true, true, NONE),
+        shown("foo_invisible", "/Subtype /Foo /F 1", false, false, NONE),
+        shown(
+            "foo_print_invisible",
+            "/Subtype /Foo /F 5",
+            true,
+            true,
+            READING,
+        ),
+    ];
+    let names: &'static [&'static str] = &SUBTYPES;
+    for subtype in names {
+        let zero: &'static str =
+            Box::leak(format!("{}_0", subtype.to_lowercase()).into_boxed_str());
+        let print: &'static str =
+            Box::leak(format!("{}_print", subtype.to_lowercase()).into_boxed_str());
+        cases.push(shown(
+            zero,
+            &format!("/Subtype /{subtype} /F 0"),
+            false,
+            false,
+            NONE,
+        ));
+        cases.push(shown(
+            print,
+            &format!("/Subtype /{subtype} /F 4"),
+            true,
+            true,
+            NONE,
+        ));
+    }
+    let acro = "/AcroForm << /Fields [5 0 R] >>";
+    let field = "/Subtype /Widget /FT /Tx /T (f)";
+    cases.extend([
+        shown_with(
+            "w_0_acro",
+            acro,
+            &format!("{field} /F 0"),
+            &[],
+            false,
+            false,
+            NONE,
+            CLEAN,
+        ),
+        shown_with(
+            "w_p_acro",
+            acro,
+            &format!("{field} /F 4"),
+            &[],
+            true,
+            true,
+            NONE,
+            CLEAN,
+        ),
+        shown_with(
+            "w_h_acro",
+            acro,
+            &format!("{field} /F 6"),
+            &[],
+            false,
+            false,
+            NONE,
+            CLEAN,
+        ),
+        shown_with(
+            "w_nv_acro",
+            acro,
+            &format!("{field} /F 36"),
+            &[],
+            true,
+            true,
+            NONE,
+            CLEAN,
+        ),
+        shown_with(
+            "w_p_noacro",
+            "",
+            &format!("{field} /F 4"),
+            &[],
+            true,
+            true,
+            NONE,
+            CLEAN,
+        ),
+        shown_with(
+            "w_parent_ft",
+            "/AcroForm << /Fields [7 0 R] >>",
+            "/Subtype /Widget /Parent 7 0 R /F 4",
+            &[(7, "<< /FT /Tx /T (f) /Kids [5 0 R] >>")],
+            true,
+            true,
+            NONE,
+            CLEAN,
+        ),
+        shown_with(
+            "w_ft_own_t_parent",
+            "/AcroForm << /Fields [7 0 R] >>",
+            "/Subtype /Widget /FT /Tx /Parent 7 0 R /F 4",
+            &[(7, "<< /T (f) /Kids [5 0 R] >>")],
+            true,
+            true,
+            NONE,
+            CLEAN,
+        ),
+        shown("Widget_0", "/Subtype /Widget /F 0", false, false, NONE),
+        shown("widget_f6", "/Subtype /Widget /F 6", false, false, NONE),
+        shown("sq_neg", "/Subtype /Square /F -1", false, false, ANNOTS),
+        shown("f_neg", "/Subtype /Square /F -4", true, true, ANNOTS_ZOOM),
+        shown(
+            "f_2p31_4",
+            "/Subtype /Square /F 2147483652",
+            true,
+            true,
+            ANNOTS,
+        ),
+        shown(
+            "f_2p32",
+            "/Subtype /Square /F 4294967296",
+            false,
+            false,
+            ANNOTS,
+        ),
+        shown(
+            "f_2p32_1",
+            "/Subtype /Square /F 4294967297",
+            false,
+            false,
+            ANNOTS,
+        ),
+        shown(
+            "f_2p32_2",
+            "/Subtype /Square /F 4294967298",
+            false,
+            false,
+            ANNOTS,
+        ),
+        shown(
+            "f_2p32_3",
+            "/Subtype /Square /F 4294967299",
+            false,
+            false,
+            ANNOTS,
+        ),
+        shown(
+            "f_neg2p31_1",
+            "/Subtype /Square /F -2147483649",
+            false,
+            false,
+            ANNOTS,
+        ),
+        // Вне рабочего диапазона Ghostscript: gs не печатает (integer overflowed),
+        // модель читает младшие 32 бита — `Print`.
+        shown_with(
+            "f_2p32_4",
+            "",
+            "/Subtype /Square /F 4294967300",
+            &[],
+            true,
+            false,
+            ANNOTS_LIMIT,
+            "integer overflowed",
+        ),
+        shown_with(
+            "f_neg2p31_4",
+            "",
+            "/Subtype /Square /F -2147483652",
+            &[],
+            true,
+            false,
+            ANNOTS_LIMIT_ZOOM,
+            "integer overflowed",
+        ),
+    ]);
+    for (name, keys, gs) in [
+        (
+            "w_bare",
+            "/Subtype /Widget /F 4",
+            "A Widget annotation dictionary lacks either the FT or T key",
+        ),
+        (
+            "w_ft",
+            "/Subtype /Widget /FT /Tx /F 4",
+            "A Widget annotation dictionary lacks either the FT or T key",
+        ),
+        (
+            "w_t",
+            "/Subtype /Widget /T (f) /F 4",
+            "A Widget annotation dictionary lacks either the FT or T key",
+        ),
+        (
+            "Widget_4",
+            "/Subtype /Widget /F 36",
+            "A Widget annotation dictionary lacks either the FT or T key",
+        ),
+    ] {
+        cases.push(
+            Case::new(
+                name,
+                "Показ",
+                annotated("", "[5 0 R]", &[(5, &note(keys))], &[]),
+                Expect::Refuse(
+                    S::Annots,
+                    "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it",
+                    Some(5),
+                ),
+                gs,
+            )
+            .ink(false),
+        );
+    }
+    cases.push(
+        Case::new(
+            "w_ft_tx",
+            "Показ",
+            annotated(
+                "",
+                "[5 0 R]",
+                &[
+                    (5, &note("/Subtype /Widget /FT /Tx /Parent 7 0 R /F 4")),
+                    (7, "<< /FT /Tx /Kids [5 0 R] >>"),
+                ],
+                &[],
+            ),
+            Expect::Refuse(
+                S::Annots,
+                "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it",
+                Some(5),
+            ),
+            "A Widget annotation dictionary lacks either the FT or T key",
+        )
+        .ink(false),
+    );
+    cases.extend(selection());
+    cases.push(Case::new(
+        "sq_f_4.0",
+        "Показ",
+        annotated("", "[5 0 R]", &[(5, &note("/Subtype /Square /F 4.0"))], &[]),
+        Expect::Refuse(S::Annots, "annotation /F is not an integer: real", Some(5)),
+        "found real number when expecting int",
+    ));
+    cases
+}
+
+/// Ожидаемый вид строки «Отбор».
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shown {
+    Stream,
+    Own,
+    Empty,
+}
+
+/// Строка «Отбор» (бриф S1-21, Р2): аннотация 5 с телом `body` на странице `page`;
+/// кроме печати — вид, починка gs и неготовое «R11+».
+#[allow(clippy::too_many_arguments)]
+fn selected(
+    name: &'static str,
+    bytes: Vec<u8>,
+    printed: bool,
+    ink: bool,
+    codes: &'static [(S, &'static str)],
+    gs: &'static str,
+    view: Shown,
+    repair: bool,
+    pending: pdfe_model::Pending,
+) -> Case {
+    Case::new(name, "Отбор", bytes, Expect::Accept(codes), gs)
+        .ink(ink)
+        .check(move |doc| {
+            let list = first(doc)?
+                .annotations()
+                .map_err(|error| error.to_string())?
+                .value;
+            let [annotation] = list.as_slice() else {
+                return Err(format!("аннотаций {}", list.len()));
+            };
+            same("печать", annotation.printed(), printed)?;
+            let shown = match annotation.appearance() {
+                pdfe_model::Appearance::Stream(_) => Shown::Stream,
+                pdfe_model::Appearance::Own => Shown::Own,
+                pdfe_model::Appearance::Empty => Shown::Empty,
+            };
+            same("вид", shown, view)?;
+            same("починка gs", annotation.repair().is_some(), repair)?;
+            same("R11+", annotation.pending(), pending)
+        })
+}
+
+/// Строки «Отбор» брифа S1-21 (Р2; замер З2, `docs/tasks/S1-21/measurements.md`).
+fn selection() -> Vec<Case> {
+    use pdfe_model::Pending;
+    let none = Pending::default();
+    let synth = Pending {
+        synth: true,
+        ..Pending::default()
+    };
+    let with_ap = |keys: &str| annotated("", "[5 0 R]", &[(5, &note(keys))], &[]);
+    let raw = |keys: &str| {
+        let body = format!("<< /Type /Annot {keys} /Rect [50 40 70 60] >>");
+        annotated("", "[5 0 R]", &[(5, &body)], &[])
+    };
+    let rotated = |keys: &str, rotate: u16| {
+        let body = note(keys);
+        let appearance = ap();
+        with_page(
+            "",
+            &format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate {rotate} \
+                 /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>"
+            ),
+            &[(5, &body), (6, &appearance)],
+            &[],
+        )
+    };
+    const ANNOTS_ONLY: &[(S, &str)] = &[(S::Annots, "pdf.annots")];
+    const ERROR: &str = "There was an error in an annotation";
+    const WARNING: &str = "error in annotation";
+    const APPEARANCE: &str = "error in annotation Appearance";
+    vec![
+        selected(
+            "popup_open",
+            with_ap("/Subtype /Popup /F 4 /Open true"),
+            true,
+            true,
+            ANNOTS_ONLY,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "popup_open_f0",
+            with_ap("/Subtype /Popup /F 0 /Open true"),
+            false,
+            false,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "popup_open_false",
+            with_ap("/Subtype /Popup /F 4 /Open false"),
+            false,
+            false,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "popup_open_no_ap",
+            raw("/Subtype /Popup /F 4 /Open true"),
+            true,
+            false,
+            NONE,
+            UNMEASURED,
+            Shown::Own,
+            false,
+            synth,
+        ),
+        selected(
+            "link_bs",
+            with_ap("/Subtype /Link /F 4 /BS << /W 2 >>"),
+            true,
+            true,
+            BY_STANDARD,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "link_bs_w0",
+            with_ap("/Subtype /Link /F 4 /BS << /W 0 >>"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "link_frame",
+            with_ap("/Subtype /Link /F 4"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            synth,
+        ),
+        selected(
+            "link_border_0",
+            with_ap("/Subtype /Link /F 4 /Border [0 0 0]"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "link_border_2",
+            with_ap("/Subtype /Link /F 4 /Border [0 0 2]"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            synth,
+        ),
+        selected(
+            "link_c_empty",
+            with_ap("/Subtype /Link /F 4 /C []"),
+            true,
+            false,
+            READING,
+            CLEAN,
+            Shown::Empty,
+            false,
+            none,
+        ),
+        selected(
+            "link_c_2",
+            with_ap("/Subtype /Link /F 4 /C [1 0]"),
+            true,
+            false,
+            NONE,
+            ERROR,
+            Shown::Empty,
+            true,
+            none,
+        ),
+        selected(
+            "link_c_5",
+            with_ap("/Subtype /Link /F 4 /C [1 0 0 0 0]"),
+            true,
+            false,
+            NONE,
+            ERROR,
+            Shown::Empty,
+            true,
+            none,
+        ),
+        selected(
+            "link_border_short",
+            with_ap("/Subtype /Link /F 4 /Border [0 0]"),
+            true,
+            true,
+            NONE,
+            WARNING,
+            Shown::Stream,
+            true,
+            none,
+        ),
+        selected(
+            "square_c_2",
+            with_ap("/Subtype /Square /F 4 /C [1 0]"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "ap_d_only",
+            raw("/Subtype /Square /F 4 /AP << /D 6 0 R >>"),
+            true,
+            true,
+            NONE,
+            APPEARANCE,
+            Shown::Stream,
+            true,
+            none,
+        ),
+        selected(
+            "ap_r_only",
+            raw("/Subtype /Square /F 4 /AP << /R 6 0 R >>"),
+            true,
+            true,
+            NONE,
+            APPEARANCE,
+            Shown::Stream,
+            true,
+            none,
+        ),
+        selected(
+            "ap_empty",
+            raw("/Subtype /Square /F 4 /AP << >>"),
+            true,
+            false,
+            NONE,
+            APPEARANCE,
+            Shown::Own,
+            true,
+            none,
+        ),
+        selected(
+            "ap_states_no_as",
+            raw("/Subtype /Square /F 4 /AP << /N << /On 6 0 R >> >>"),
+            true,
+            false,
+            NONE,
+            APPEARANCE,
+            Shown::Own,
+            true,
+            none,
+        ),
+        selected(
+            "ap_as_missing",
+            raw("/Subtype /Square /F 4 /AS /Off /AP << /N << /On 6 0 R >> >>"),
+            true,
+            false,
+            ANNOTS_ONLY,
+            CLEAN,
+            Shown::Empty,
+            false,
+            none,
+        ),
+        selected(
+            "ap_as_on",
+            raw("/Subtype /Square /F 4 /AS /On /AP << /N << /On 6 0 R >> >>"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "no_zoom",
+            with_ap("/Subtype /Square /F 12"),
+            true,
+            true,
+            READING,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "no_rotate_90",
+            rotated("/Subtype /Square /F 20", 90),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            Pending {
+                no_rotate: true,
+                ..Pending::default()
+            },
+        ),
+        selected(
+            "no_rotate_0",
+            rotated("/Subtype /Square /F 20", 0),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "fixed_print",
+            with_ap("/Subtype /Watermark /F 4 /FixedPrint << /Matrix [1 0 0 1 30 0] >>"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            Pending {
+                fixed_print: true,
+                ..Pending::default()
+            },
+        ),
+        selected(
+            "ca_1_7",
+            with_ap("/Subtype /Square /F 4 /CA 0.5"),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            none,
+        ),
+        selected(
+            "ca_2_0",
+            annotated(
+                "/Version /2.0",
+                "[5 0 R]",
+                &[(5, &note("/Subtype /Square /F 4 /CA 0.5"))],
+                &[],
+            ),
+            true,
+            true,
+            NONE,
+            CLEAN,
+            Shown::Stream,
+            false,
+            Pending {
+                opacity: true,
+                ..Pending::default()
+            },
+        ),
+        selected(
+            "bm_normal_2_0",
+            annotated(
+                "/Version /2.0",
+                "[5 0 R]",
+                &[(5, &note("/Subtype /Square /F 4 /BM /Normal /CA 1"))],
+                &[],
+            ),
+            true,
+            true,
+            NONE,
+            UNMEASURED,
+            Shown::Stream,
+            false,
+            none,
+        ),
+    ]
+}

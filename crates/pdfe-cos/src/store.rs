@@ -1,0 +1,786 @@
+//! Слой изменений над исходным файлом (бриф S1-25, Р2, Р3, Р13): копия при записи.
+//!
+//! Исходный [`File`] не меняется: правки — номера с новыми значениями и освобождённые
+//! номера поверх него. Чтение (`get`, `decode`, `trailer`) видит правки сразу. Номера
+//! новых объектов не переиспользуются никогда. Журнал отката ([`Store::begin`]) пишет
+//! прежнее состояние только первого касания: цена — O(тронутого).
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use crate::bytes::{Bytes, Slice};
+use crate::error::{Error, Limits, Warning, limit, malformed, unsupported};
+use crate::file::{Decoded, Entry, File, decode_with};
+use crate::filter::Work;
+use crate::object::{Body, Dict, Name, ObjId, Object, Parsed, Stream, Version};
+use crate::write::{SaveOptions, Saved};
+
+/// Stream data in an edit.
+#[derive(Clone, Debug)]
+pub enum StreamData {
+    /// Already encoded by the dictionary's `/Filter`; written as they are.
+    Encoded(Slice),
+    /// Decoded: the dictionary has no `/Filter` and `/DecodeParms`; the write compresses them.
+    Plain(Bytes),
+}
+
+impl StreamData {
+    /// The length of the data as they lie in memory.
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Encoded(slice) => slice.len(),
+            Self::Plain(bytes) => bytes.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn slice(&self) -> Slice {
+        match self {
+            Self::Encoded(slice) => slice.clone(),
+            Self::Plain(bytes) => bytes.slice(0..bytes.len()),
+        }
+    }
+}
+
+/// A new value of an object.
+#[derive(Clone, Debug)]
+pub enum Put {
+    Object(Object),
+    Stream { dict: Dict, data: StreamData },
+}
+
+/// A changed value.
+#[derive(Clone, Debug)]
+pub struct Value {
+    pub r#gen: u16,
+    pub parsed: Arc<Parsed>,
+    /// Stream data: encoded or decoded.
+    pub data: Option<StreamData>,
+    /// An estimate of the edit's memory in bytes (R13).
+    weight: usize,
+}
+
+/// An edit of a number.
+#[derive(Clone, Debug)]
+pub enum Change {
+    Value(Value),
+    /// The object is freed; the generation is the freed one's.
+    Freed {
+        r#gen: u16,
+    },
+}
+
+impl Change {
+    fn weight(&self) -> usize {
+        match self {
+            Self::Value(value) => value.weight,
+            Self::Freed { .. } => 0,
+        }
+    }
+}
+
+/// An open transaction [`Store::begin`].
+#[must_use]
+#[derive(Debug)]
+pub struct Txn {
+    id: u64,
+}
+
+/// Прежнее состояние, записанное при первом касании.
+#[derive(Debug)]
+struct Journal {
+    id: u64,
+    numbers: BTreeMap<u32, Option<Change>>,
+    trailer: Option<Dict>,
+    next: u32,
+    required: Option<Version>,
+    version: Version,
+    cap: Option<Version>,
+    live: usize,
+    memory: usize,
+}
+
+/// What the transaction touched: numbers with their previous values and the flag of a trailer edit.
+pub struct Touched<'a> {
+    store: &'a Store,
+    journal: Option<&'a Journal>,
+}
+
+impl Touched<'_> {
+    /// The trailer was changed.
+    pub fn trailer(&self) -> bool {
+        self.journal
+            .is_some_and(|journal| journal.trailer.is_some())
+    }
+
+    /// Touched numbers in ascending order.
+    pub fn numbers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.journal
+            .into_iter()
+            .flat_map(|journal| journal.numbers.keys().copied())
+    }
+
+    /// The value of a number before the transaction; `None` — there was no object or it is freed.
+    pub fn before(&self, number: u32) -> Result<Option<Arc<Parsed>>, Error> {
+        match self
+            .journal
+            .and_then(|journal| journal.numbers.get(&number))
+        {
+            Some(Some(Change::Value(value))) => Ok(Some(value.parsed.clone())),
+            Some(Some(Change::Freed { .. })) => Ok(None),
+            Some(None) => self.store.source_value(number),
+            None => match self.store.live_gen(number) {
+                Some(r#gen) => self.store.get(ObjId::new(number, r#gen)),
+                None => Ok(None),
+            },
+        }
+    }
+}
+
+/// The source file and the changes on top of it.
+#[derive(Debug)]
+pub struct Store {
+    pub(crate) file: Option<File>,
+    version: Version,
+    pub(crate) limits: Limits,
+    pub(crate) changes: BTreeMap<u32, Change>,
+    pub(crate) trailer: Dict,
+    pub(crate) next: u32,
+    pub(crate) required: Option<Version>,
+    /// The highest output version allowed ([`Store::set_header`]); `None` — no cap.
+    pub(crate) cap: Option<Version>,
+    /// Service streams of the source: containers of in-use `/ObjStm` and xref stream sections.
+    services: BTreeSet<u32>,
+    live: usize,
+    memory: usize,
+    journal: Option<Journal>,
+    transactions: u64,
+}
+
+/// Ключи, которые пишет только запись (Р2, Р4): трейлера (ISO 32000-1 табл. 15 и 19),
+/// словаря потока (табл. 5), потока xref (табл. 17) и потока объектов (табл. 16). Из
+/// трейлера входа они не переносятся, `set_trailer` их не принимает: у выхода с потоком
+/// xref трейлер — словарь потока, и чужой `/F`, `/Filter` или `/W` из него читатели
+/// разобрали бы иначе, чем свой разбор.
+pub(crate) const WRITER_KEYS: [&[u8]; 18] = [
+    b"Size",
+    b"Prev",
+    b"XRefStm",
+    b"Encrypt",
+    b"ID",
+    b"Type",
+    b"W",
+    b"Index",
+    b"Length",
+    b"Filter",
+    b"DecodeParms",
+    b"F",
+    b"FFilter",
+    b"FDecodeParms",
+    b"DL",
+    b"N",
+    b"First",
+    b"Extends",
+];
+
+impl Store {
+    pub fn from_file(file: File) -> Store {
+        let index = file.index();
+        // Наибольший номер во всех секциях и у тел вне секций (`pdf.gap`): номер нового
+        // объекта не совпадёт с номером тела-сироты, на которое может вести висячая
+        // ссылка входа (Р2, Р8).
+        let largest = index
+            .revisions
+            .iter()
+            .filter_map(|revision| revision.entries.keys().next_back().copied())
+            .chain(index.entries.keys().next_back().copied())
+            .chain(index.orphans.iter().map(|orphan| orphan.num).max())
+            .max()
+            .unwrap_or(0);
+        let mut services = BTreeSet::new();
+        let mut live = 0;
+        for (&number, entry) in &index.entries {
+            match entry {
+                Entry::Packed { stream, .. } => {
+                    services.insert(*stream);
+                    live += 1;
+                }
+                Entry::Direct { .. } => live += 1,
+                Entry::Service { .. } => {
+                    services.insert(number);
+                }
+                Entry::Free { .. } | Entry::ZeroOffset { .. } => {}
+            }
+        }
+        Store {
+            version: file.header(),
+            limits: *file.limits(),
+            trailer: file.trailer().clone(),
+            next: largest.saturating_add(1),
+            file: Some(file),
+            changes: BTreeMap::new(),
+            required: None,
+            cap: None,
+            services,
+            live,
+            memory: 0,
+            journal: None,
+            transactions: 0,
+        }
+    }
+
+    /// An empty document without a source: numbers from 1, no root until `set_trailer(/Root)`.
+    pub fn new(version: Version, limits: &Limits) -> Store {
+        Store {
+            file: None,
+            version,
+            limits: *limits,
+            changes: BTreeMap::new(),
+            trailer: Dict::default(),
+            next: 1,
+            required: None,
+            cap: None,
+            services: BTreeSet::new(),
+            live: 0,
+            memory: 0,
+            journal: None,
+            transactions: 0,
+        }
+    }
+
+    pub fn file(&self) -> Option<&File> {
+        self.file.as_ref()
+    }
+
+    /// The header of the source, the version of [`Store::new`] or the one [`Store::set_header`] set.
+    pub fn header(&self) -> Version {
+        self.version
+    }
+
+    /// The required output version ([`Store::require_version`]).
+    pub fn required(&self) -> Option<Version> {
+        self.required
+    }
+
+    /// The cap of the output version set by [`Store::set_header`]; `None` — no cap.
+    pub fn cap(&self) -> Option<Version> {
+        self.cap
+    }
+
+    /// Set the output header to `version` (S1-88 T304): the recorded requirements are cleared and
+    /// `version` becomes the cap. A later [`Store::require_version`] above the cap is still recorded,
+    /// and the full save refuses it (`Unsupported`) instead of raising the header; under a cap below
+    /// PDF 1.5 the full save writes the classic layout. Rolled back with the transaction.
+    pub fn set_header(&mut self, version: Version) {
+        self.version = version;
+        self.required = None;
+        self.cap = Some(version);
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// The trailer with the `set_trailer` edits; for a source with a stream section, the stream
+    /// dictionary.
+    pub fn trailer(&self) -> &Dict {
+        &self.trailer
+    }
+
+    pub fn root(&self) -> Option<ObjId> {
+        self.trailer.get(b"Root").and_then(Object::as_ref_id)
+    }
+
+    /// Warnings of opening the source.
+    pub fn warnings(&self) -> &[Warning] {
+        self.file.as_ref().map_or(&[], File::warnings)
+    }
+
+    /// The value: an edit, otherwise [`File::get`]; a freed and an absent object give `None`.
+    pub fn get(&self, id: ObjId) -> Result<Option<Arc<Parsed>>, Error> {
+        match self.changes.get(&id.num) {
+            Some(Change::Value(value)) => {
+                Ok((value.r#gen == id.r#gen).then(|| value.parsed.clone()))
+            }
+            Some(Change::Freed { .. }) => Ok(None),
+            None => match &self.file {
+                Some(file) => file.get(id),
+                None => Ok(None),
+            },
+        }
+    }
+
+    /// Decompress a stream, as [`File::decode`]; references of `/Filter` and `/DecodeParms` go
+    /// through [`Store::get`]. The error place is the source object, if the data are its bytes.
+    pub fn decode(
+        &self,
+        stream: &Stream,
+        budget: usize,
+        work: &mut Work,
+        append: impl FnMut(&[u8]),
+    ) -> Result<Decoded, Error> {
+        let object = self.file.as_ref().and_then(|file| file.owner(&stream.data));
+        decode_with(stream, object, budget, work, append, &|id| self.get(id))
+    }
+
+    /// The start of the body in the source (for a compressed one, its `/ObjStm`); for a changed,
+    /// new and freed one `None`: the previous offset would point to the wrong object.
+    pub fn offset_of(&self, id: ObjId) -> Option<usize> {
+        if self.changes.contains_key(&id.num) {
+            return None;
+        }
+        let entries = &self.file.as_ref()?.index().entries;
+        match entries.get(&id.num)? {
+            Entry::Direct { span, .. } => Some(span.start),
+            Entry::Packed { stream, .. } => match entries.get(stream)? {
+                Entry::Direct { span, .. } => Some(span.start),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A new object: number `next`, generation 0.
+    pub fn add(&mut self, value: Put) -> Result<ObjId, Error> {
+        if self.live >= self.limits.entries {
+            return Err(limit("too many in-use objects"));
+        }
+        let number = self.next;
+        // `/Size` выхода — номер + 1 — должен уместиться в u32 и не дойти до 2³² − 1.
+        if number >= u32::MAX - 1 {
+            return Err(limit("new object number outside u32"));
+        }
+        let value = self.prepare(value, 0, 0)?;
+        self.touch(number);
+        self.memory += value.weight;
+        self.changes.insert(number, Change::Value(value));
+        self.next = number + 1;
+        self.live += 1;
+        Ok(ObjId::new(number, 0))
+    }
+
+    /// Replace the value of an in-use object.
+    pub fn put(&mut self, id: ObjId, value: Put) -> Result<(), Error> {
+        self.editable(id)?;
+        let old = self.changes.get(&id.num).map_or(0, Change::weight);
+        let value = self.prepare(value, id.r#gen, old)?;
+        self.store_value(id.num, value, old);
+        Ok(())
+    }
+
+    /// Copy on write: the current value is copied, `f` edits it and it becomes the change; an error
+    /// of `f` or of reading — no changes.
+    pub fn edit(
+        &mut self,
+        id: ObjId,
+        f: impl FnOnce(&mut Put) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.editable(id)?;
+        let mut put = match self.changes.get(&id.num) {
+            Some(Change::Value(value)) => put_of(&value.parsed, value.data.clone()),
+            _ => {
+                let parsed = self.get(id)?.ok_or_else(|| unsupported(not_live(id)))?;
+                put_of(&parsed, None)
+            }
+        };
+        let before = match &put {
+            Put::Stream {
+                dict,
+                data: StreamData::Encoded(_),
+            } => Some(codec_keys(dict)),
+            _ => None,
+        };
+        f(&mut put)?;
+        if let (
+            Some(before),
+            Put::Stream {
+                dict,
+                data: StreamData::Encoded(_),
+            },
+        ) = (&before, &put)
+            && codec_keys(dict) != *before
+        {
+            return Err(malformed(
+                "editing /Filter or /DecodeParms of an encoded stream: the data are encoded with the previous filters",
+            ));
+        }
+        let old = self.changes.get(&id.num).map_or(0, Change::weight);
+        let value = self.prepare(put, id.r#gen, old)?;
+        self.store_value(id.num, value, old);
+        Ok(())
+    }
+
+    /// Free an in-use object: `get` gives `None`, the write gives `f` with generation + 1.
+    pub fn free(&mut self, id: ObjId) -> Result<(), Error> {
+        self.editable(id)?;
+        let old = self.changes.get(&id.num).map_or(0, Change::weight);
+        self.touch(id.num);
+        self.memory -= old;
+        self.changes
+            .insert(id.num, Change::Freed { r#gen: id.r#gen });
+        self.live -= 1;
+        Ok(())
+    }
+
+    /// A trailer key of the output; `None` removes it.
+    pub fn set_trailer(&mut self, key: Name, value: Option<Object>) -> Result<(), Error> {
+        let bytes = key.as_bytes();
+        if WRITER_KEYS.contains(&bytes) {
+            return Err(unsupported(format!(
+                "trailer key /{} is written by the writer",
+                crate::error::quote(bytes)
+            )));
+        }
+        match (bytes, &value) {
+            (b"Root", None) => return Err(unsupported("removing /Root is not allowed")),
+            (b"Root", Some(Object::Ref(id))) if self.live_gen(id.num) == Some(id.r#gen) => {}
+            (b"Root", Some(_)) => {
+                return Err(malformed("/Root is not a reference to an in-use object"));
+            }
+            (b"Info", Some(object)) if !matches!(object, Object::Ref(_)) => {
+                return Err(malformed("/Info is not a reference"));
+            }
+            _ => {}
+        }
+        check_name(bytes)?;
+        if let Some(value) = &value {
+            check_value(Checked::Object(value), &self.limits)?;
+        }
+        if let Some(journal) = &mut self.journal
+            && journal.trailer.is_none()
+        {
+            journal.trailer = Some(self.trailer.clone());
+        }
+        match value {
+            Some(value) => {
+                self.trailer.insert(key, value);
+            }
+            None => {
+                self.trailer.remove(bytes);
+            }
+        }
+        Ok(())
+    }
+
+    /// The output version is not lower than `version`; it is never lowered.
+    pub fn require_version(&mut self, version: Version) {
+        self.required = Some(
+            self.required
+                .map_or(version, |current| current.max(version)),
+        );
+    }
+
+    /// The number the next [`Store::add`] will get: `next`, generation 0. Numbers are not reused; a
+    /// transaction rollback returns the previous one (brief S1-33, R3).
+    pub fn next_id(&self) -> ObjId {
+        ObjId::new(self.next, 0)
+    }
+
+    /// The number of in-use objects: of the source and new ones, without freed ones and service
+    /// streams; [`Store::add`] checks `limits.entries` against it (brief S1-33, R5).
+    pub fn live(&self) -> usize {
+        self.live
+    }
+
+    /// Edits by number: values and freed ones (the update section of the product, brief S1-51, T1).
+    pub fn changes(&self) -> &BTreeMap<u32, Change> {
+        &self.changes
+    }
+
+    /// Changed, new and freed numbers in ascending order.
+    pub fn changed(&self) -> impl Iterator<Item = ObjId> + '_ {
+        self.changes.iter().map(|(&number, change)| match change {
+            Change::Value(value) => ObjId::new(number, value.r#gen),
+            Change::Freed { r#gen } => ObjId::new(number, *r#gen),
+        })
+    }
+
+    /// Open a transaction; a nested one gives `Unsupported`.
+    pub fn begin(&mut self) -> Result<Txn, Error> {
+        if self.journal.is_some() {
+            return Err(unsupported("nested transaction"));
+        }
+        self.transactions += 1;
+        let id = self.transactions;
+        self.journal = Some(Journal {
+            id,
+            numbers: BTreeMap::new(),
+            trailer: None,
+            next: self.next,
+            required: self.required,
+            version: self.version,
+            cap: self.cap,
+            live: self.live,
+            memory: self.memory,
+        });
+        Ok(Txn { id })
+    }
+
+    pub fn touched(&self, txn: &Txn) -> Touched<'_> {
+        Touched {
+            store: self,
+            journal: self.journal.as_ref().filter(|journal| journal.id == txn.id),
+        }
+    }
+
+    pub fn commit(&mut self, txn: Txn) {
+        if self
+            .journal
+            .as_ref()
+            .is_some_and(|journal| journal.id == txn.id)
+        {
+            self.journal = None;
+        }
+    }
+
+    pub fn rollback(&mut self, txn: Txn) {
+        let Some(journal) = self.journal.take_if(|journal| journal.id == txn.id) else {
+            return;
+        };
+        for (number, before) in journal.numbers.into_iter().rev() {
+            match before {
+                Some(change) => {
+                    self.changes.insert(number, change);
+                }
+                None => {
+                    self.changes.remove(&number);
+                }
+            }
+        }
+        if let Some(trailer) = journal.trailer {
+            self.trailer = trailer;
+        }
+        self.next = journal.next;
+        self.required = journal.required;
+        self.version = journal.version;
+        self.cap = journal.cap;
+        self.live = journal.live;
+        self.memory = journal.memory;
+    }
+
+    /// Write the document as a full save (R4) with an output check (R14); appending is done by the
+    /// product (`pdfe-incremental`, brief S1-51, T1).
+    pub fn save(&self, options: &SaveOptions) -> Result<Saved, Error> {
+        crate::write::save(self, options)
+    }
+
+    /// The generation of an in-use number: edits first, then the source.
+    pub fn live_gen(&self, number: u32) -> Option<u16> {
+        match self.changes.get(&number) {
+            Some(Change::Value(value)) => Some(value.r#gen),
+            Some(Change::Freed { .. }) => None,
+            None => match self.file.as_ref()?.index().entries.get(&number)? {
+                Entry::Direct { r#gen, .. } => Some(*r#gen),
+                Entry::Packed { .. } => Some(0),
+                _ => None,
+            },
+        }
+    }
+
+    /// A service stream of the source.
+    pub fn is_service(&self, number: u32) -> bool {
+        self.services.contains(&number) && !self.changes.contains_key(&number)
+    }
+
+    /// The value of a number in the source.
+    fn source_value(&self, number: u32) -> Result<Option<Arc<Parsed>>, Error> {
+        let Some(file) = &self.file else {
+            return Ok(None);
+        };
+        let r#gen = match file.index().entries.get(&number) {
+            Some(Entry::Direct { r#gen, .. }) => *r#gen,
+            Some(Entry::Packed { .. }) => 0,
+            _ => return Ok(None),
+        };
+        file.get(ObjId::new(number, r#gen))
+    }
+
+    /// A number can be edited: in use, with this generation, not a service one.
+    fn editable(&self, id: ObjId) -> Result<(), Error> {
+        if self.is_service(id.num) {
+            return Err(unsupported(format!(
+                "object {} {} is a structural stream of the source (/ObjStm or xref stream)",
+                id.num, id.r#gen
+            )));
+        }
+        if self.live_gen(id.num) != Some(id.r#gen) {
+            return Err(unsupported(not_live(id)));
+        }
+        Ok(())
+    }
+
+    /// The first touch of a number in the transaction.
+    fn touch(&mut self, number: u32) {
+        if let Some(journal) = &mut self.journal
+            && !journal.numbers.contains_key(&number)
+        {
+            journal
+                .numbers
+                .insert(number, self.changes.get(&number).cloned());
+        }
+    }
+
+    fn store_value(&mut self, number: u32, value: Value, old: usize) {
+        self.touch(number);
+        self.memory = self.memory - old + value.weight;
+        self.changes.insert(number, Change::Value(value));
+    }
+
+    /// Value check (R2, R13) and its in-memory form; `old` is the weight of the edit being
+    /// replaced.
+    fn prepare(&self, put: Put, r#gen: u16, old: usize) -> Result<Value, Error> {
+        let (body, data) = match put {
+            Put::Object(object) => (Body::Object(object), None),
+            Put::Stream { mut dict, data } => {
+                if matches!(data, StreamData::Plain(_))
+                    && (dict.contains_key(b"Filter") || dict.contains_key(b"DecodeParms"))
+                {
+                    return Err(malformed(
+                        "decoded stream data with /Filter or /DecodeParms in the dictionary",
+                    ));
+                }
+                let length =
+                    i64::try_from(data.len()).map_err(|_| limit("stream data longer than i64"))?;
+                dict.insert(Name::new("Length"), Object::Int(length));
+                (
+                    Body::Stream(Stream {
+                        dict,
+                        data: data.slice(),
+                    }),
+                    Some(data),
+                )
+            }
+        };
+        let items = check_value(checked(&body), &self.limits)?;
+        let outside = match &data {
+            Some(StreamData::Plain(bytes)) => bytes.len(),
+            Some(StreamData::Encoded(slice)) => match &self.file {
+                Some(file) if file.owns(slice) => 0,
+                _ => slice.len(),
+            },
+            None => 0,
+        };
+        let weight = items.saturating_mul(ITEM_BYTES).saturating_add(outside);
+        if self.memory - old + weight > self.limits.file_bytes {
+            return Err(limit("edit memory exceeds the file size limit"));
+        }
+        Ok(Value {
+            r#gen,
+            parsed: Arc::new(Parsed {
+                body,
+                warnings: Vec::new(),
+                items,
+            }),
+            data,
+            weight,
+        })
+    }
+}
+
+/// Оценка памяти элемента изменённого значения (Р13).
+const ITEM_BYTES: usize = 64;
+
+fn not_live(id: ObjId) -> String {
+    format!(
+        "number {} {} is not in use: use add for a new object",
+        id.num, id.r#gen
+    )
+}
+
+/// Правка из значения: поток со срезом своих данных.
+fn put_of(parsed: &Parsed, data: Option<StreamData>) -> Put {
+    match &parsed.body {
+        Body::Object(object) => Put::Object(object.clone()),
+        Body::Stream(stream) => Put::Stream {
+            dict: stream.dict.clone(),
+            data: data.unwrap_or_else(|| StreamData::Encoded(stream.data.clone())),
+        },
+    }
+}
+
+/// `/Filter` и `/DecodeParms` словаря.
+fn codec_keys(dict: &Dict) -> (Option<Object>, Option<Object>) {
+    (
+        dict.get(b"Filter").cloned(),
+        dict.get(b"DecodeParms").cloned(),
+    )
+}
+
+fn check_name(bytes: &[u8]) -> Result<(), Error> {
+    if bytes.contains(&0) {
+        return Err(malformed("byte 0 in a PDF name"));
+    }
+    Ok(())
+}
+
+/// Значение или словарь потока для проверки.
+pub(crate) enum Checked<'a> {
+    Object(&'a Object),
+    Stream(&'a Dict),
+}
+
+pub(crate) fn checked(body: &Body) -> Checked<'_> {
+    match body {
+        Body::Object(object) => Checked::Object(object),
+        Body::Stream(stream) => Checked::Stream(&stream.dict),
+    }
+}
+
+/// Пределы чтения для значения правки (Р2): вложенность ≤ `depth`, элементов
+/// массива и пар словаря ≤ `items`, всего ≤ `value_items`; имя без байта 0; число
+/// конечно. Итог — вес значения: элементы массивов и пары словарей, не меньше 1.
+/// Обход без рекурсии.
+pub(crate) fn check_value(value: Checked<'_>, limits: &Limits) -> Result<usize, Error> {
+    let mut total = 0usize;
+    // Значение и глубина его контейнера: верхний массив или словарь — глубина 0.
+    let mut stack: Vec<(&Object, usize)> = Vec::new();
+    let container = |count: usize, depth: usize, total: &mut usize| -> Result<(), Error> {
+        if depth >= limits.depth {
+            return Err(limit("PDF value is nested too deeply"));
+        }
+        if count > limits.items {
+            return Err(limit("too many elements in a PDF array or dictionary"));
+        }
+        *total = total.saturating_add(count);
+        if *total > limits.value_items {
+            return Err(limit("too many elements in a PDF value"));
+        }
+        Ok(())
+    };
+    match value {
+        Checked::Object(object) => stack.push((object, 0)),
+        Checked::Stream(dict) => {
+            container(dict.len(), 0, &mut total)?;
+            for (key, item) in dict.iter() {
+                check_name(key.as_bytes())?;
+                stack.push((item, 1));
+            }
+        }
+    }
+    while let Some((object, depth)) = stack.pop() {
+        match object {
+            Object::Array(items) => {
+                container(items.len(), depth, &mut total)?;
+                stack.extend(items.iter().map(|item| (item, depth + 1)));
+            }
+            Object::Dict(dict) => {
+                container(dict.len(), depth, &mut total)?;
+                for (key, item) in dict.iter() {
+                    check_name(key.as_bytes())?;
+                    stack.push((item, depth + 1));
+                }
+            }
+            Object::Name(name) => check_name(name.as_bytes())?,
+            Object::Real(real) if !real.value().is_finite() => {
+                return Err(malformed("real number is not finite"));
+            }
+            _ => {}
+        }
+    }
+    Ok(total.max(1))
+}
+
+#[cfg(test)]
+mod tests;

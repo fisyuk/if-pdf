@@ -1,0 +1,457 @@
+//! The edit plan (brief S1-43, R8; R9–R14): the check of the ticket, the census of the name places,
+//! the conversion inks, the warnings and the conversion edits. The document does not change.
+use std::collections::BTreeSet;
+
+use pdfe_content::edit::Scope;
+use pdfe_content::{Span, no_ink, process};
+use pdfe_info::InkData;
+use pdfe_model::{Document, ObjId, Object};
+
+use crate::convert::ImageSpace;
+use crate::walk::{Step, walk};
+use crate::{Error, Ticket, Warning};
+
+/// The length of a name and of a pattern in bytes: not more than this (ISO 32000-1 Annex C).
+pub const MAX_NAME: usize = 127;
+/// Работа плана на вызов: разрешения ссылок обхода мест и сверки имён (ревью
+/// безопасности), сверх — `pdf.limit`.
+const RULES_WORK: u64 = 1 << 25;
+
+/// The edit plan: what to change and where; the document is untouched.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub(crate) modified: Option<Vec<u8>>,
+    /// The inks of R3 before the edit (all places, without the reserved ones).
+    pub(crate) universe: BTreeSet<Vec<u8>>,
+    pub warnings: Vec<Warning>,
+    /// The inks of `info` before the edit (`pdfe_info::inks_with` with [`crate::equivalent`]).
+    pub inks: Vec<InkData>,
+    /// The replacement of spot inks by process inks (R9–R14): the resource entries and the stream
+    /// edits.
+    pub(crate) convert: Option<crate::convert::Conversion>,
+    /// The notes of the same census: the next edit takes them with `inks` if the document did not
+    /// change (re-review of the edits of part 1a of S1-44, M3).
+    pub notes: Vec<pdfe_info::Note>,
+}
+
+impl Plan {
+    /// The census of overprint, item 10 (`Limits::overprint_census` or a document with overprint
+    /// without `/OPM 1`).
+    #[doc(hidden)]
+    pub fn overprint_census(&self) -> Option<crate::Census> {
+        self.convert.as_ref().and_then(|c| c.census.clone())
+    }
+
+    /// The stream edits of the conversion (S1-52 P1g): the scope, the span and the new bytes, by
+    /// places; the caller puts them into its own `Rewrite`. The scope is always `Scope::Object`.
+    pub fn stream_edits(&self) -> impl Iterator<Item = (Scope, Span, &[u8])> + '_ {
+        self.convert
+            .iter()
+            .flat_map(|c| c.streams.iter())
+            .map(|(span, bytes)| (Scope::Object, *span, bytes.as_slice()))
+    }
+
+    /// The replaced definitions of the conversion (S1-52 P1g): the `/ColorSpace` entries, the
+    /// images and masks, the shadings: the place of the write and the kind of output, in the order
+    /// of the write of [`crate::apply::write`].
+    pub fn replaced(&self) -> Vec<Replaced> {
+        let Some(convert) = &self.convert else {
+            return Vec::new();
+        };
+        // NChannel с процессным пространством не на профиле выхода: выход не на P.
+        let off = |holder: ObjId, output: Output| match convert.process_off.contains(&Some(holder))
+        {
+            true => Output::Alternate,
+            false => output,
+        };
+        let entries = convert
+            .entries
+            .iter()
+            .map(|(holder, path, space)| Replaced {
+                place: Place::Entry {
+                    holder: *holder,
+                    path: path.clone(),
+                },
+                output: Some(off(*holder, output(space))),
+            });
+        let images = convert.images.iter().map(|image| Replaced {
+            place: Place::Image(image.id),
+            output: image
+                .space
+                .as_ref()
+                .map(|(space, _)| off(image.id, output(space))),
+        });
+        let shadings = convert.shadings.iter().map(|shading| Replaced {
+            place: Place::Shading {
+                holder: shading.holder,
+                path: shading.path.clone(),
+            },
+            output: Some(off(shading.holder, output(&shading.space))),
+        });
+        entries.chain(images).chain(shadings).collect()
+    }
+
+    /// The holders of an NChannel whose process space is not on the output profile of [`plan_to`]
+    /// (`None` is without a holder); for [`plan`] and [`plan_with`] it is empty.
+    pub fn process_off(&self) -> Vec<Option<ObjId>> {
+        self.convert
+            .iter()
+            .flat_map(|c| c.process_off.iter().copied())
+            .collect()
+    }
+
+    /// There are no edits: the output is the input itself.
+    pub fn is_empty(&self) -> bool {
+        self.convert.as_ref().is_none_or(|c| c.is_empty())
+    }
+
+    /// The inks of R3 that are not in `inks` (defined but not registered), as `pdfe_info::name`
+    /// strings by bytes (R8).
+    pub fn defined(&self, inks: &[InkData]) -> Vec<String> {
+        let listed: BTreeSet<&str> = inks.iter().map(|ink| ink.name.as_str()).collect();
+        self.universe
+            .iter()
+            .map(|name| pdfe_info::name(name))
+            .filter(|name| !listed.contains(name.as_str()))
+            .collect()
+    }
+}
+
+/// The notes of the limit of the ink collection `info.limit` as warnings.
+pub fn limit_notes(notes: &[pdfe_info::Note]) -> Vec<Warning> {
+    notes
+        .iter()
+        .filter(|note| note.code == "info.limit")
+        .map(|note| Warning {
+            object: None,
+            code: "info.limit",
+            text: note.text.clone(),
+        })
+        .collect()
+}
+
+/// A name is an ink of the plan if it is not process, not `All`, not `Default`, not `None`
+/// ([`pdfe_content::no_ink`]); the empty name, `N`, `No`, `Non` are inks (S1-50 Ts5a).
+pub fn ink(name: &[u8]) -> bool {
+    !process(name) && !no_ink(name) && name != b"All" && name != b"Default"
+}
+
+/// The check of the ticket without a document (R1: `ticket.invalid` and the pattern codes come
+/// before the file is opened; diff review of part 1, M5).
+pub fn check(ticket: &Ticket) -> Result<(), Error> {
+    if let Some(convert) = &ticket.convert {
+        for text in convert.inks.iter().chain(&convert.except) {
+            crate::pattern::split(text).map_err(|message| Error::new("ticket.invalid", message))?;
+        }
+    }
+    Ok(())
+}
+
+/// The plan: it changes nothing (R8). The limits are [`crate::Limits::default`].
+pub fn plan(doc: &Document, ticket: &Ticket) -> Result<Plan, Error> {
+    plan_with(doc, ticket, &crate::Limits::default())
+}
+
+/// The plan with the limits of the caller.
+pub fn plan_with(doc: &Document, ticket: &Ticket, limits: &crate::Limits) -> Result<Plan, Error> {
+    plan_to(doc, ticket, limits, Destination::Render)
+}
+
+/// The output profile that the ICCBased alternate N = 4 is compared with (R11): one equal to it is
+/// converted to DeviceCMYK with the same numbers (S1-52 P1g, T3).
+#[derive(Clone, Copy, Default)]
+pub enum Destination<'a> {
+    /// The default output profile of the render (`pdfe_color::is_output_profile`), as
+    /// [`plan_with`].
+    #[default]
+    Render,
+    /// The rule of the caller over the decompressed profile bytes.
+    Bytes(&'a dyn Fn(&[u8]) -> bool),
+    /// An answer known in advance for every ICCBased N = 4: the profile stream is not decompressed.
+    Known(bool),
+}
+
+impl std::fmt::Debug for Destination<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Destination::Render => f.write_str("Render"),
+            Destination::Bytes(_) => f.write_str("Bytes(..)"),
+            Destination::Known(answer) => write!(f, "Known({answer})"),
+        }
+    }
+}
+
+/// A replaced definition of the conversion: the place of the write and the kind of output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    pub place: Place,
+    /// `None` is a mask where only `/Matte` changes.
+    pub output: Option<Output>,
+}
+
+/// The place of the conversion write.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    /// A `/ColorSpace` entry: the holder and the path to the key.
+    Entry { holder: ObjId, path: Vec<Step> },
+    /// The dictionary (and the data) of an image or mask: the whole object.
+    Image(ObjId),
+    /// The shading dictionary: the holder and the path (empty is the whole object).
+    Shading { holder: ObjId, path: Vec<Step> },
+}
+
+/// The kind of output of the conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Output {
+    /// DeviceCMYK (the alternate DeviceCMYK, ICCBased N = 4 equal to the output profile, NChannel).
+    DeviceCmyk,
+    /// The DeviceN of process inks over DeviceCMYK (overprint, item 10).
+    ProcessN,
+    /// DeviceGray.
+    DeviceGray,
+    /// The alternate as in the file: DeviceRGB, ICCBased with an N not equal to the output profile,
+    /// Lab, Cal.
+    Alternate,
+}
+
+/// Вид выхода нового пространства; у Indexed и узора — по базе.
+fn output(space: &ImageSpace) -> Output {
+    match space {
+        ImageSpace::Process(_) | ImageSpace::Wrapped(..) => Output::ProcessN,
+        ImageSpace::Object(object) => output_of(object, 0),
+    }
+}
+
+fn output_of(object: &Object, depth: usize) -> Output {
+    match object {
+        Object::Name(name) if name.as_bytes() == b"DeviceCMYK" => Output::DeviceCmyk,
+        Object::Name(name) if name.as_bytes() == b"DeviceGray" => Output::DeviceGray,
+        Object::Array(items) if depth < 4 => match (items.first(), items.get(1)) {
+            (Some(Object::Name(family)), Some(base))
+                if matches!(family.as_bytes(), b"Indexed" | b"Pattern") =>
+            {
+                output_of(base, depth + 1)
+            }
+            _ => Output::Alternate,
+        },
+        _ => Output::Alternate,
+    }
+}
+
+/// [`plan_with`] with the output profile of the caller (S1-52 P1g): the rule is carried by all the
+/// converters of the plan, and the survey of the spaces too.
+pub fn plan_to(
+    doc: &Document,
+    ticket: &Ticket,
+    limits: &crate::Limits,
+    destination: Destination<'_>,
+) -> Result<Plan, Error> {
+    plan_composed(doc, ticket, limits, destination, Compose::default())
+}
+
+/// Which definitions the conversion takes (S1-52 decision 6): Separation, DeviceN
+/// (NChannel counts as DeviceN), and optionally only those whose alternate is the named
+/// Device space. A rejected definition is left untouched. `Default`: both kinds, any
+/// alternate.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filter {
+    pub separation: bool,
+    pub device_n: bool,
+    /// `Some(name)`: only definitions whose alternate is the Device space `name`.
+    pub alternate: Option<pdfe_model::Name>,
+}
+
+impl Default for Filter {
+    fn default() -> Filter {
+        Filter {
+            separation: true,
+            device_n: true,
+            alternate: None,
+        }
+    }
+}
+
+impl Filter {
+    /// Scope of the given kinds and alternate.
+    pub fn new(separation: bool, device_n: bool, alternate: Option<pdfe_model::Name>) -> Filter {
+        Filter {
+            separation,
+            device_n,
+            alternate,
+        }
+    }
+}
+
+/// Alternate map of S1-52 decision 5: per definition, a new alternate (a Device space
+/// name) and a composed function g, a type 0 stream in `functions`. The conversion takes g
+/// and the new alternate as if the file had them.
+pub struct Alternates {
+    /// Document holding the composed functions.
+    pub functions: Document,
+    /// [`definition_key`] of the definition → new alternate and g's number in `functions`.
+    pub map: std::collections::BTreeMap<DefinitionKey, (pdfe_model::Name, ObjId)>,
+}
+
+/// Key of a Separation or DeviceN definition in [`Alternates::map`]: the [`tint_key`] of
+/// its tint function, then its alternate as [`definition_key`] writes it. Two definitions
+/// with one tint function record and different alternates have different keys.
+pub type DefinitionKey = (Vec<u8>, Vec<u8>);
+
+/// Key of a tint function: its record as written in the definition (a reference, or the
+/// direct value).
+pub fn tint_key(tint: &Object) -> Vec<u8> {
+    let mut key = Vec::new();
+    // Writing into a `Vec` does not fail on I/O; a value it cannot write gets an empty key.
+    if pdfe_cos::write::object(&mut key, tint).is_err() {
+        key.clear();
+    }
+    key
+}
+
+/// `object` as written; `None` for a value that cannot be written.
+fn written(object: &Object) -> Option<Vec<u8>> {
+    let mut key = Vec::new();
+    pdfe_cos::write::object(&mut key, object).ok()?;
+    Some(key)
+}
+
+/// `object` with one reference followed, as the content interpreter reads a colour space.
+fn resolved(doc: &Document, object: &Object) -> Option<Object> {
+    match object {
+        Object::Ref(id) => doc.value(*id).ok()??.object().cloned(),
+        other => Some(other.clone()),
+    }
+}
+
+/// [`DefinitionKey`] of the definition with the alternate record `alternate` and the tint
+/// function record `tint` of the file. The alternate is taken in the form
+/// [`space_key`] gives for the same definition parsed by the content interpreter: a
+/// reference to it followed once; an array as its family name and its parameter as
+/// written (`[/ICCBased 5 0 R]`, `[/Lab << … >>]`); a one-item array as its name. `None`:
+/// a record that cannot be read or written; such a definition is not in the map.
+pub fn definition_key(doc: &Document, alternate: &Object, tint: &Object) -> Option<DefinitionKey> {
+    let alternate = match resolved(doc, alternate)? {
+        Object::Array(items) => {
+            let family = items.first().and_then(|item| resolved(doc, item));
+            match (family, items.get(1)) {
+                (Some(family @ Object::Name(_)), None) => family,
+                (Some(family @ Object::Name(_)), Some(parameter)) => {
+                    Object::Array(vec![family, parameter.clone()])
+                }
+                _ => Object::Array(items),
+            }
+        }
+        other => other,
+    };
+    Some((written(tint)?, written(&alternate)?))
+}
+
+/// [`DefinitionKey`] of a definition parsed by the content interpreter: its alternate
+/// space and its tint function record ([`definition_key`] of the same definition in the
+/// file). `None`: an alternate the interpreter does not give to a definition, or a value
+/// that cannot be written.
+pub fn space_key(alternate: &pdfe_content::ColorSpace, tint: &Object) -> Option<DefinitionKey> {
+    use pdfe_content::ColorSpace;
+    let name = |name: &str| Object::Name(pdfe_model::Name::new(name));
+    let family = |family: &str, parameter: &pdfe_content::Src| {
+        Object::Array(vec![name(family), crate::convert::tint_record(parameter)])
+    };
+    let alternate = match alternate {
+        ColorSpace::DeviceGray => name("DeviceGray"),
+        ColorSpace::DeviceRGB => name("DeviceRGB"),
+        ColorSpace::DeviceCMYK => name("DeviceCMYK"),
+        ColorSpace::CalGray(parameter) => family("CalGray", parameter),
+        ColorSpace::CalRGB(parameter) => family("CalRGB", parameter),
+        ColorSpace::CalCMYK(parameter) => family("CalCMYK", parameter),
+        ColorSpace::Lab(parameter) => family("Lab", parameter),
+        ColorSpace::IccBased { profile, .. } => family("ICCBased", profile),
+        _ => return None,
+    };
+    Some((written(tint)?, written(&alternate)?))
+}
+
+/// The caller's composition (S1-52 decisions 5 and 6).
+#[derive(Clone, Default)]
+pub struct Compose<'a> {
+    pub alternates: Option<&'a Alternates>,
+    pub scope: Filter,
+}
+
+/// [`plan_to`] with the caller's composition: the alternate map and the definition scope.
+pub fn plan_composed(
+    doc: &Document,
+    ticket: &Ticket,
+    limits: &crate::Limits,
+    destination: Destination<'_>,
+    compose: Compose<'_>,
+) -> Result<Plan, Error> {
+    check(ticket)?;
+    let census = pdfe_info::inks_with(doc, &pdfe_info::Limits::default(), Some(crate::equivalent))?;
+    let inks = census.inks;
+    let notes = census.notes;
+    let mut budget = Budget::default();
+    let walked = walk(doc, &mut budget)?;
+    // Пределы сбора красок (потолок вызова, базы, эквиваленты, подписи) — предупреждения
+    // правки: список красок может быть неполон (ревью диффа посадки 1, М4).
+    let mut warnings = limit_notes(&notes);
+    warnings.extend(walked.warnings);
+    let universe: BTreeSet<Vec<u8>> = walked
+        .containers
+        .iter()
+        .flat_map(|container| container.names.iter())
+        .filter(|name| ink(name))
+        .cloned()
+        .collect();
+    let convert = match &ticket.convert {
+        Some(convert) => {
+            let targets = crate::convert::targets(convert, ticket.case_sensitive, &universe)?;
+            let conversion = crate::convert::prepare(
+                doc,
+                targets,
+                limits,
+                convert.overprint_zero,
+                destination,
+                compose,
+            )?;
+            warnings.extend(conversion.warnings.iter().cloned());
+            Some(conversion)
+        }
+        None => None,
+    };
+    Ok(Plan {
+        convert,
+        modified: ticket
+            .modified
+            .as_ref()
+            .map(|text| text.as_bytes().to_vec()),
+        universe,
+        warnings,
+        inks,
+        notes,
+    })
+}
+
+/// The work of the plan per call: the reference resolutions of the walk over places (diff review of
+/// part 1, C5) and the work of the caller over the result of the walk through [`Budget::spend`]
+/// (security review).
+#[derive(Default)]
+pub struct Budget {
+    work: u64,
+}
+
+impl Budget {
+    /// Spends the work `amount`; above the limit, `pdf.limit`.
+    pub fn spend(&mut self, amount: usize) -> Result<(), Error> {
+        self.work = self.work.saturating_add(amount as u64);
+        match self.work > RULES_WORK {
+            true => Err(Error::new(
+                "pdf.limit",
+                format!(
+                    "edit plan: work exceeds {RULES_WORK} checks of names and elements of the allowed objects"
+                ),
+            )),
+            false => Ok(()),
+        }
+    }
+}

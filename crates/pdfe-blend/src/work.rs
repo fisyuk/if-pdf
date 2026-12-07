@@ -1,0 +1,183 @@
+//! Рамки, счёт работы и памяти, ошибки.
+
+use std::fmt;
+
+/// A rectangle of device pixels `[x0, x1) × [y0, y1)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Rect {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+
+impl Rect {
+    pub fn new(x0: u32, y0: u32, x1: u32, y1: u32) -> Rect {
+        Rect { x0, y0, x1, y1 }
+    }
+
+    pub fn width(&self) -> u32 {
+        self.x1.saturating_sub(self.x0)
+    }
+
+    pub fn height(&self) -> u32 {
+        self.y1.saturating_sub(self.y0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.width() == 0 || self.height() == 0
+    }
+
+    pub fn area(&self) -> u64 {
+        u64::from(self.width()) * u64::from(self.height())
+    }
+
+    /// The intersection; an empty one — with zero width at the point `x0`, `y0` of the first.
+    pub fn intersect(&self, other: &Rect) -> Rect {
+        let x0 = self.x0.max(other.x0);
+        let y0 = self.y0.max(other.y0);
+        let x1 = self.x1.min(other.x1).max(x0);
+        let y1 = self.y1.min(other.y1).max(y0);
+        Rect { x0, y0, x1, y1 }
+    }
+
+    pub fn contains(&self, x: u32, y: u32) -> bool {
+        x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
+    }
+}
+
+/// The number of kinds of gs errors O1–O13 in [`Work::gs_differs`].
+pub const GS_ERRORS: usize = 13;
+
+/// The count of the compositor's work and memory. Every [`crate::Stack`] call counts memory and
+/// samples here before allocation and before the work; exceeding gives [`Error::Limit`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// The limit of live buffer memory, in bytes.
+    pub memory_limit: u64,
+    /// The work limit, in samples (pixels × planes).
+    pub pixels_limit: u64,
+    /// Live memory of buffers and masks now, in bytes.
+    pub memory: u64,
+    /// The largest live memory over the run, in bytes.
+    pub peak: u64,
+    /// Work, in samples.
+    pub pixels: u64,
+    /// Masks built.
+    pub masks: u64,
+    /// The touched area of groups and masks (rows created in buffers), in pixels.
+    pub touched: u64,
+    /// Points where a gs error would give another value, by kind: index i — kind O(i+1) of brief
+    /// S1-30 (R4; O1–O7 — 16 bits only, O8–O10 — both bit depths, O11 — 16 bits only, at 8 bits
+    /// instead of a count — the record of S1-20; `research/27` §21; O12 of brief S1-40 — both bit
+    /// depths; O13 of brief S1-49 — SoftLight, 16 bits only). Counted only while the error is off
+    /// (work, [`crate::Rules::ENGINE`]); in the gs mode — zeros. O9–O11 are counted by the caller
+    /// by the object area (an upper estimate).
+    pub gs_differs: [u64; GS_ERRORS],
+    /// The Ts8 count (S1-50): blended points of non-separable modes (backdrop alpha > 0, the blend
+    /// set is not empty) where β by ISO 32000-2 §11.3.5.3 and by the gs rule (`research/27` §5.3,
+    /// §16.4) differ in at least one of the first three channels at the buffer bit depth. An upper
+    /// estimate of pixels with another result, like O13. Counted only while the gs rule is off
+    /// ([`crate::Rules::luminosity_int`] = `false`); otherwise 0.
+    pub luminosity_differs: u64,
+}
+
+impl Work {
+    pub fn new(memory_limit: u64, pixels_limit: u64) -> Work {
+        Work {
+            memory_limit,
+            pixels_limit,
+            ..Work::default()
+        }
+    }
+
+    /// Account an allocation of `bytes` before it.
+    pub fn alloc(&mut self, bytes: u64) -> Result<(), Error> {
+        let need = self.memory.saturating_add(bytes);
+        if need > self.memory_limit {
+            return Err(Error::Limit {
+                what: "memory",
+                need,
+                limit: self.memory_limit,
+            });
+        }
+        self.memory = need;
+        self.peak = self.peak.max(need);
+        Ok(())
+    }
+
+    /// Account a release.
+    pub fn free(&mut self, bytes: u64) {
+        self.memory = self.memory.saturating_sub(bytes);
+    }
+
+    /// Account the work of `samples` samples before it.
+    pub fn spend(&mut self, samples: u64) -> Result<(), Error> {
+        let need = self.pixels.saturating_add(samples);
+        if need > self.pixels_limit {
+            return Err(Error::Limit {
+                what: "pixels",
+                need,
+                limit: self.pixels_limit,
+            });
+        }
+        self.pixels = need;
+        Ok(())
+    }
+}
+
+/// Отказ ОС в памяти под `count` значений `T` — предел `memory` (Р12 брифа S1-20), а
+/// не обрыв процесса; `limit` 0 — предел поставила ОС, а не [`Work`].
+fn refused<T>(count: usize) -> Error {
+    Error::Limit {
+        what: "memory",
+        need: (count as u64).saturating_mul(std::mem::size_of::<T>() as u64),
+        limit: 0,
+    }
+}
+
+/// Запас памяти ещё под `additional` значений; отказ ОС — [`Error::Limit`] `memory`.
+pub(crate) fn reserve<T>(vec: &mut Vec<T>, additional: usize) -> Result<(), Error> {
+    vec.try_reserve_exact(additional)
+        .map_err(|_| refused::<T>(additional))
+}
+
+/// Новый вектор из `len` значений `fill()`; отказ ОС — [`Error::Limit`] `memory`.
+pub(crate) fn filled<T>(len: usize, fill: impl FnMut() -> T) -> Result<Vec<T>, Error> {
+    let mut vec = Vec::new();
+    reserve(&mut vec, len)?;
+    vec.resize_with(len, fill);
+    Ok(vec)
+}
+
+/// Новый буфер из `len` нулей; отказ ОС — [`Error::Limit`] `memory`.
+pub(crate) fn zeros<S: Default>(len: usize) -> Result<Vec<S>, Error> {
+    filled(len, S::default)
+}
+
+/// A compositor error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The memory (`memory`) or work (`pixels`) limit.
+    Limit {
+        what: &'static str,
+        need: u64,
+        limit: u64,
+    },
+    /// Calls out of order (closing a group that does not exist, and the like) — an error of the
+    /// caller, not of the file.
+    Order(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Limit { what, need, limit } => {
+                write!(f, "compositor limit {what}: need {need}, limit {limit}")
+            }
+            Error::Order(what) => write!(f, "compositor: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}

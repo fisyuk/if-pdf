@@ -1,0 +1,1063 @@
+//! Случаи `measurements.md` S1-61 по именам: §1 (`cases` скрипта), §5 (`review_cases`) и
+//! поток без `endstream` при читаемой таблице (`trunc_table_cases`). Перенос
+//! `docs/tasks/S1-61/method/s161_probe.py` по байтам; сжатые данные (`xs_*`, `objstm_*`,
+//! `flate_badsum`, `cut_eof_flate_mid`) — по распакованному содержимому: zlib скрипта и
+//! `testing::zlib` сжимают по-разному.
+use std::collections::BTreeMap;
+
+use super::{
+    C1, C2, CC, CK, Classic, ID, Obj, Offsets, Start, base, body, body_with, cut_after_last_obj,
+    default_trailer, dup_bodies, dup_with, find, linearized_like, page, rebuild_cases, replace_obj,
+    replace1, second, stream, table, xref_stream_file, xref_stream_with,
+};
+use crate::testing::zlib;
+
+/// Случай: имя `measurements.md` и байты.
+pub type Case = (&'static str, Vec<u8>);
+
+const HEAD: &[u8] = super::HEAD;
+const FLATE: &[u8] = b" /Filter /FlateDecode";
+
+fn cat(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+fn trailer(size: u32, root: &str) -> Vec<u8> {
+    cat(&[
+        format!("<< /Size {size} /Root {root} ").as_bytes(),
+        ID,
+        b" >>",
+    ])
+}
+
+fn at(offsets: &Offsets, num: u32) -> usize {
+    offsets.get(&num).map_or(0, |entry| entry.0)
+}
+
+fn cut(data: &[u8], end: usize) -> Vec<u8> {
+    data.get(..end).unwrap_or(data).to_vec()
+}
+
+fn rfind(data: &[u8], needle: &[u8]) -> Option<usize> {
+    data.windows(needle.len())
+        .rposition(|window| window == needle)
+}
+
+fn with(objs: &[Obj], extra: Vec<Obj>) -> Vec<Obj> {
+    [objs.to_vec(), extra].concat()
+}
+
+fn obj(objs: &[Obj], index: usize) -> Obj {
+    objs.get(index).cloned().unwrap_or_default()
+}
+
+fn plain(objs: Vec<Obj>) -> Vec<u8> {
+    Classic::of(objs).build()
+}
+
+fn shifted(objs: Vec<Obj>) -> Vec<u8> {
+    Classic {
+        shift: 7,
+        ..Classic::of(objs)
+    }
+    .build()
+}
+
+/// Поток без `endstream`: словарь с верным `/Length`, `stream` и данные.
+fn open_stream(data: &[u8]) -> Vec<u8> {
+    cat(&[
+        format!("<< /Length {} >>\nstream\n", data.len()).as_bytes(),
+        data,
+    ])
+}
+
+/// Число `value` байтами.
+fn num(value: usize) -> Vec<u8> {
+    value.to_string().into_bytes()
+}
+
+/// zlib без сжатия (`zlib.compress(data, 0)`): один блок stored и adler32.
+fn stored(data: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(data.len()).unwrap_or(u16::MAX);
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in data {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    cat(&[
+        &[0x78, 0x01, 0x01],
+        &len.to_le_bytes(),
+        &(!len).to_le_bytes(),
+        data,
+        &((b << 16) | a).to_be_bytes(),
+    ])
+}
+
+/// Обновление (`incremental` скрипта): объект 6 → K, новая секция с `/Prev`.
+fn incremental(
+    base: &[u8],
+    prev: Option<usize>,
+    with_prev: bool,
+    update_fix: Option<usize>,
+) -> Vec<u8> {
+    let x0 = rfind(base, b"\nxref\n").map_or(0, |at| at + 1);
+    let mut update = cat(&[b"6 0 obj\n", &stream(CK, b"", None), b"\nendobj\n"]);
+    let xref = base.len() + update.len();
+    let offset = update_fix.unwrap_or(base.len());
+    update.extend_from_slice(
+        format!("xref\n0 1\n0000000000 65535 f \n6 1\n{offset:010} 00000 n \n").as_bytes(),
+    );
+    let prev = if with_prev {
+        format!(" /Prev {}", prev.unwrap_or(x0))
+    } else {
+        String::new()
+    };
+    update.extend_from_slice(&cat(&[
+        b"trailer\n<< /Size 7 /Root 1 0 R ",
+        ID,
+        prev.as_bytes(),
+        format!(" >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    ]));
+    cat(&[base, &update])
+}
+
+/// 50 000 и 200 000 объектов без xref и трейлера (`big_noxref` скрипта).
+pub fn big_noxref(n: usize) -> Vec<u8> {
+    let mut objs = base();
+    objs.extend((0..n).map(|i| {
+        (
+            u32::try_from(7 + i).unwrap_or(u32::MAX),
+            0,
+            format!("<< /K {i} /V (filler) >>").into_bytes(),
+        )
+    }));
+    cat(&[&body(&objs).0, b"%%EOF\n"])
+}
+
+/// `n` тел `6 0 obj` подряд без xref (`many_dup` скрипта).
+pub fn many_dup(n: usize) -> Vec<u8> {
+    let filler = cat(&[b"6 0 obj\n", &stream(C2, b"", None), b"\nendobj\n"]);
+    cat(&[&body(&base()).0, &filler.repeat(n), b"%%EOF\n"])
+}
+
+/// Случай перестройки, перенесённый раньше (`rebuild_cases`).
+fn rebuilt(name: &str) -> Vec<u8> {
+    rebuild_cases()
+        .into_iter()
+        .find(|(case, _)| *case == name)
+        .map(|(_, bytes)| bytes)
+        .unwrap_or_default()
+}
+
+/// §1 без случаев `rebuild_cases` и без объёмных (`big_noxref`, `many_dup`).
+#[allow(clippy::too_many_lines)]
+pub fn section1() -> Vec<Case> {
+    let objs = base();
+    let default = Classic::default;
+    let ok = default().build();
+    let o = body(&objs).1;
+    let junk = cat(&[&b"JUNKJUNKJUNK".repeat(8), b"JUNK\n"]);
+    let pages = |kids: &str, count: u32| {
+        format!("<< /Type /Pages /Kids [{kids}] /Count {count} >>").into_bytes()
+    };
+    let five = |value: Vec<u8>| plain(replace_obj(&objs, 5, value));
+    let with_trailer = |trailer: Vec<u8>, shift: usize| {
+        Classic {
+            trailer: Some(trailer),
+            shift,
+            ..default()
+        }
+        .build()
+    };
+    let no_root = cat(&[b"<< /Size 7 ", ID, b" >>"]);
+    let cat_notype = replace_obj(&objs, 1, b"<< /Pages 2 0 R >>".to_vec());
+    let no_catalog_pages = replace_obj(&objs, 1, b"<< /Type /Catalog >>".to_vec());
+    let last5 = vec![
+        obj(&objs, 0),
+        obj(&objs, 1),
+        obj(&objs, 2),
+        obj(&objs, 3),
+        obj(&objs, 5),
+        (5, 0, open_stream(C1)),
+    ];
+    let mut badsum = zlib(C1);
+    if let Some(last) = badsum.last_mut() {
+        *last ^= 0xFF;
+    }
+    let trunc = stored(C1);
+    let trunc = cut(&trunc, trunc.len() / 2 + 6);
+    let in_data = cat(&[C1.split_at(27).0, b"% endstream\n", C1.split_at(27).1]);
+    vec![
+        ("ok", ok.clone()),
+        (
+            "head_junk_rel",
+            Classic {
+                prefix: junk.clone(),
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "head_junk_rel_20",
+            Classic {
+                head: b"%PDF-2.0\n%\xe2\xe3\xcf\xd3\n".to_vec(),
+                prefix: junk.clone(),
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "head_junk_abs",
+            Classic {
+                prefix: junk,
+                rel: false,
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "head_junk_2k_abs",
+            Classic {
+                prefix: cat(&[&b"J".repeat(1999), b"\n"]),
+                rel: false,
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "head_missing",
+            Classic {
+                head: Vec::new(),
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "startxref_mid",
+            Classic {
+                startxref: Start::At(at(&o, 5) + 20),
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "startxref_beyond",
+            Classic {
+                startxref: Start::At(1_000_000),
+                ..default()
+            }
+            .build(),
+        ),
+        ("cut_mid_obj6", cut(&ok, at(&o, 6) + 40)),
+        ("cut_mid_obj4", cut(&ok, at(&o, 4) + 30)),
+        ("cut_mid_obj3", cut(&ok, at(&o, 3) + 30)),
+        (
+            "concat_two",
+            cat(&[
+                &ok,
+                &plain(vec![
+                    (1, 0, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+                    (2, 0, pages("3 0 R", 1)),
+                    (3, 0, page(4)),
+                    (4, 0, stream(CK, b"", None)),
+                ]),
+            ]),
+        ),
+        ("eof_twice_junk", cat(&[&ok, b"garbage garbage\n%%EOF\n"])),
+        (
+            "xref_one_bad",
+            Classic {
+                fix: Some(|f| vec![(6, (at(f, 5) + 30, 0))]),
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "xref_swap",
+            Classic {
+                fix: Some(|f| vec![(5, (at(f, 6), 0)), (6, (at(f, 5), 0))]),
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "xref_entry19",
+            Classic {
+                entry_eol: b"\n",
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "xref_count_more",
+            Classic {
+                count: Some(9),
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "xref_obj0_n",
+            Classic {
+                obj0: b"0000000000 65535 n",
+                ..default()
+            }
+            .build(),
+        ),
+        (
+            "xref_zero_off",
+            Classic {
+                fix: Some(|_| vec![(6, (0, 0))]),
+                ..default()
+            }
+            .build(),
+        ),
+        ("size_small", with_trailer(trailer(5, "1 0 R"), 0)),
+        ("size_large", with_trailer(trailer(100, "1 0 R"), 0)),
+        ("no_trailer_dict", with_trailer(Vec::new(), 0)),
+        ("trailer_no_root", with_trailer(no_root, 0)),
+        ("inc_ok", incremental(&ok, None, true, None)),
+        (
+            "inc_prev_bad",
+            incremental(&ok, Some(at(&o, 5) + 20), true, None),
+        ),
+        ("inc_prev_missing", incremental(&ok, None, false, None)),
+        (
+            "inc_upd_bad",
+            incremental(&ok, None, true, Some(at(&o, 5) + 20)),
+        ),
+        (
+            "inc_base_shift",
+            incremental(&shifted(objs.clone()), None, true, None),
+        ),
+        ("dup_ok_xref", dup_bodies(false)),
+        ("len_short", five(stream(C1, b"", Some(b"27")))),
+        ("len_long", five(stream(C1, b"", Some(&num(C1.len() + 30))))),
+        ("len_beyond_eof", five(stream(C1, b"", Some(b"1000000")))),
+        (
+            "len_missing",
+            five(cat(&[b"<< >>\nstream\n", C1, b"\nendstream"])),
+        ),
+        ("len_ref_missing", five(stream(C1, b"", Some(b"99 0 R")))),
+        (
+            "len_ref_ok",
+            plain(vec![
+                obj(&objs, 0),
+                obj(&objs, 1),
+                obj(&objs, 2),
+                obj(&objs, 3),
+                (5, 0, stream(C1, b"", Some(b"7 0 R"))),
+                obj(&objs, 5),
+                (7, 0, num(C1.len())),
+            ]),
+        ),
+        ("no_endstream", five(open_stream(C1))),
+        (
+            "no_endstream_endobj",
+            replace1(&five(open_stream(C1)), b"\nendobj\n6 0 obj", b"\n6 0 obj"),
+        ),
+        (
+            "no_endobj_dict",
+            replace1(
+                &ok,
+                &cat(&[&page(6), b"\nendobj\n"]),
+                &cat(&[&page(6), b"\n"]),
+            ),
+        ),
+        (
+            "stream_cr",
+            five(cat(&[
+                format!("<< /Length {} >>\nstream\r", C1.len()).as_bytes(),
+                C1,
+                b"\nendstream",
+            ])),
+        ),
+        ("flate_badsum", five(stream(&badsum, FLATE, None))),
+        ("flate_trunc", five(stream(&trunc, FLATE, None))),
+        ("obj_glued", replace1(&ok, b"5 0 obj", b"5 0obj")),
+        ("gen_mismatch", replace1(&ok, b"6 0 obj", b"6 1 obj")),
+        (
+            "ref_missing_contents",
+            plain(replace_obj(&objs, 4, page(99))),
+        ),
+        (
+            "ref_body_noentry",
+            replace1(
+                &Classic {
+                    drop: vec![7],
+                    count: Some(7),
+                    trailer: Some(trailer(7, "1 0 R")),
+                    ..Classic::of(with(
+                        &replace_obj(&objs, 4, page(7)),
+                        vec![(7, 0, stream(CK, b"", None))],
+                    ))
+                }
+                .build(),
+                b"0000000000 00001 f \ntrailer",
+                b"trailer",
+            ),
+        ),
+        (
+            "unterm_string",
+            plain(replace_obj(
+                &objs,
+                4,
+                replace1(&page(6), b"/Resources", b"/X (abc /Resources"),
+            )),
+        ),
+        ("xs_ok", xref_stream_file()),
+        ("xs_bad_flate", xref_stream_with("", true, None)),
+        ("xs_startxref_bad", xref_stream_with("", false, Some(30))),
+        ("objstm_bad_n", xref_stream_with("bad_n", false, None)),
+        (
+            "objstm_bad_first",
+            xref_stream_with("bad_first", false, None),
+        ),
+        (
+            "objstm_bad_flate",
+            xref_stream_with("bad_flate", false, None),
+        ),
+        (
+            "objstm_bad_offset",
+            xref_stream_with("bad_offset", false, None),
+        ),
+        (
+            "kids_cycle",
+            plain(replace_obj(&objs, 2, pages("3 0 R 2 0 R 4 0 R", 2))),
+        ),
+        (
+            "count_more",
+            plain(replace_obj(&objs, 2, pages("3 0 R 4 0 R", 3))),
+        ),
+        (
+            "count_less",
+            plain(replace_obj(&objs, 2, pages("3 0 R 4 0 R", 1))),
+        ),
+        (
+            "page_no_type",
+            plain(replace_obj(
+                &objs,
+                4,
+                replace1(&page(6), b"/Type /Page ", b""),
+            )),
+        ),
+        (
+            "kids_missing_ref",
+            plain(replace_obj(&objs, 2, pages("3 0 R 99 0 R 4 0 R", 2))),
+        ),
+        (
+            "parent_wrong",
+            plain(replace_obj(
+                &objs,
+                4,
+                replace1(&page(6), b"/Parent 2 0 R", b"/Parent 1 0 R"),
+            )),
+        ),
+        ("catalog_no_pages", plain(no_catalog_pages.clone())),
+        ("catalog_no_pages_shift", shifted(no_catalog_pages)),
+        (
+            "cut_cat_notype",
+            cut_after_last_obj(&plain(cat_notype.clone())),
+        ),
+        (
+            "root_page_cat_notype",
+            Classic {
+                trailer: Some(trailer(7, "3 0 R")),
+                ..Classic::of(cat_notype)
+            }
+            .build(),
+        ),
+        (
+            "no_endstream_endobj_last",
+            replace1(
+                &plain(last5),
+                &cat(&[C1, b"\nendobj\n"]),
+                &cat(&[C1, b"\n"]),
+            ),
+        ),
+        (
+            "len_short_noeol",
+            five(cat(&[b"<< /Length 27 >>\nstream\n", C1, b"endstream"])),
+        ),
+        ("endstream_in_data", five(stream(&in_data, b"", None))),
+        (
+            "endstream_in_data_badlen",
+            five(stream(&in_data, b"", Some(b"10"))),
+        ),
+    ]
+}
+
+/// Устройство с двумя трейлерами (`two_trailer_layout` скрипта): первый — `/Root 1`,
+/// последний — `<< /Size 12 >>`; `extra` — второй каталог 8 прямыми телами.
+fn two_trailer_layout(extra: &[Obj], shift: usize, lin: bool) -> Vec<u8> {
+    let mut pre = HEAD.to_vec();
+    let o7 = pre.len();
+    let v7: &[u8] = if lin {
+        b"<< /Linearized 1 /L 0 /H [0 0] /O 3 /E 0 /N 2 /T 0 >>"
+    } else {
+        b"<< /Producer (x) >>"
+    };
+    pre.extend_from_slice(&cat(&[b"7 0 obj\n", v7, b"\nendobj\n"]));
+    let fx = pre.len();
+    let first_page = |main: usize| {
+        cat(&[
+            format!(
+                "xref\n7 1\n{:010} 00000 n \ntrailer\n<< /Size 12 /Root 1 0 R ",
+                o7 + shift
+            )
+            .as_bytes(),
+            ID,
+            format!(" /Prev {:010} >>\n", main + shift).as_bytes(),
+        ])
+    };
+    let body_start = fx + first_page(0).len();
+    let mut data = Vec::new();
+    let mut offsets = BTreeMap::new();
+    for (num, r#gen, value) in with(&base(), extra.to_vec()) {
+        offsets.insert(num, body_start + data.len());
+        data.extend_from_slice(format!("{num} {gen} obj\n").as_bytes());
+        data.extend_from_slice(&value);
+        data.extend_from_slice(b"\nendobj\n");
+    }
+    let main = body_start + data.len();
+    let rows = |range: std::ops::Range<u32>| {
+        range
+            .map(|num| {
+                format!(
+                    "{:010} 00000 n \n",
+                    offsets.get(&num).copied().unwrap_or_default() + shift
+                )
+            })
+            .collect::<String>()
+    };
+    let mut table = format!("xref\n0 7\n0000000000 65535 f \n{}", rows(1..7));
+    if !extra.is_empty() {
+        table.push_str(&format!("8 4\n{}", rows(8..12)));
+    }
+    cat(&[
+        &pre,
+        &first_page(main),
+        &data,
+        table.as_bytes(),
+        format!(
+            "trailer\n<< /Size 12 >>\nstartxref\n{}\n%%EOF\n",
+            fx + shift
+        )
+        .as_bytes(),
+    ])
+}
+
+/// `lin_section_first` скрипта: в начале пустая секция `0 1` с трейлером `/Root 1 … /Prev`,
+/// в конце основная таблица (`+shift`) и трейлер с `/Root` или без.
+fn lin_section_first(shift: usize, last_has_root: bool) -> Vec<u8> {
+    let mut data = cat(&[
+        HEAD,
+        b"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 7 /Root 1 0 R ",
+        ID,
+        b" /Prev 99999 >>\n",
+    ]);
+    let mut offsets = Offsets::new();
+    for (num, r#gen, value) in base() {
+        offsets.insert(num, (data.len() + shift, r#gen));
+        data.extend_from_slice(format!("{num} {gen} obj\n").as_bytes());
+        data.extend_from_slice(&value);
+        data.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = data.len();
+    data.extend_from_slice(&table(&offsets, 7));
+    let trailer: &[u8] = if last_has_root {
+        b"<< /Size 7 /Root 1 0 R >>"
+    } else {
+        b"<< /Size 7 >>"
+    };
+    let startxref = if shift == 0 { xref } else { xref + 3 };
+    cat(&[
+        &data,
+        b"trailer\n",
+        trailer,
+        format!("\nstartxref\n{startxref}\n%%EOF\n").as_bytes(),
+    ])
+}
+
+/// §5 без случаев `rebuild_cases`.
+#[allow(clippy::too_many_lines)]
+pub fn section5() -> Vec<Case> {
+    let objs = base();
+    let second = second();
+    let tail3 = second.get(1..).unwrap_or_default().to_vec();
+    let plus = |extra: Vec<Obj>| with(&objs, extra);
+    let seven = |value: Vec<u8>| plus(vec![(7, 0, value)]);
+    let inner = cat(&[b"6 0 obj\n", &stream(CK, b"", None), b"\nendobj\n"]);
+    let inner2 = cat(&[b"6 0 obj\n<< /Length 27 >>\nstream\n", CK, b"\n"]);
+    let emb2 = cat(&[b"%% embedded\n", &inner2]);
+    let emb_da = seven(stream(&inner, b" /Type /EmbeddedFile", None));
+    let fake4 = cat(&[b"4 0 obj\n", &page(5), b"\nendobj\n"]);
+    let plain7 = shifted(seven(b"<< /S 1 >>".to_vec()));
+    let fake4_line = fake4
+        .iter()
+        .map(|byte| if *byte == b'\n' { b' ' } else { *byte })
+        .collect::<Vec<u8>>();
+    let cat8: &[u8] = b"8 0 obj\n<< /Type /Catalog /Pages 9 0 R >>\nendobj\n";
+    let data_after_es = cat(&[b"xx\nendstream\n", cat8]);
+    let fake6 = cat(&[
+        b"\x00\x01endstream\n6 0 obj\n",
+        &stream(CK, b"", None),
+        b"\nendobj\n\x02\x03",
+    ]);
+    // Каталог 8 после потока 7 с данными `data` и `/Length` (или верным), обрезан.
+    let after7 = |data: &[u8], length: Option<&[u8]>| {
+        cut_after_last_obj(&plain(with(
+            &seven(stream(data, b"", length)),
+            tail3.clone(),
+        )))
+    };
+    let trailer_in_stream = |root: u32| {
+        cut_after_last_obj(&plain(with(
+            &plus(second.clone()),
+            vec![(
+                7,
+                0,
+                stream(
+                    format!("trailer\n<< /Size 12 /Root {root} 0 R >>\n").as_bytes(),
+                    b"",
+                    None,
+                ),
+            )],
+        )))
+    };
+    let good = linearized_like(0);
+    let mut three_trailers = Classic {
+        shift: 7,
+        trailer: Some(trailer(12, "1 0 R")),
+        ..Classic::of(plus(second.clone()))
+    }
+    .build();
+    three_trailers.extend_from_slice(
+        b"trailer\n<< /Size 12 /Root 8 0 R >>\nstartxref\n999999\n%%EOF\n\
+          trailer\n<< /Size 12 >>\nstartxref\n999999\n%%EOF\n",
+    );
+    let ok6 = plain(replace_obj(&objs, 6, stream(C1, b"", None)));
+    let data_start = |file: &[u8]| {
+        find(file, b"6 0 obj", 0)
+            .and_then(|at| find(file, b"stream\n", at))
+            .map_or(0, |at| at + 7)
+    };
+    let packed = zlib(&C1.repeat(20));
+    let ok7 = plain(replace_obj(&objs, 6, stream(&packed, FLATE, None)));
+    let len_ref_wrong = vec![
+        obj(&objs, 0),
+        obj(&objs, 1),
+        obj(&objs, 2),
+        obj(&objs, 3),
+        (5, 0, stream(C1, b"", Some(b"7 0 R"))),
+        obj(&objs, 5),
+        (7, 0, b"27".to_vec()),
+    ];
+    let no_endobj = |num: u32| {
+        Classic {
+            endobjs: BTreeMap::from([(num, b"\n".to_vec())]),
+            ..Classic::default()
+        }
+        .build()
+    };
+    let gen1 = Classic {
+        fix: Some(|f| vec![(6, (at(f, 6), 1))]),
+        ..Classic::default()
+    }
+    .build();
+    let (mut nobody, mut zero_offsets) = body(&replace_obj(&objs, 4, page(7)));
+    zero_offsets.insert(7, (0, 0));
+    let zero_xref = nobody.len();
+    nobody.extend_from_slice(&cat(&[
+        &table(&zero_offsets, 8),
+        b"trailer\n",
+        &default_trailer(8),
+        format!("\nstartxref\n{zero_xref}\n%%EOF\n").as_bytes(),
+    ]));
+    let line = cat(&[&b"JUNK ".repeat(15), b"\n"]).repeat(20);
+    let head_win = |n: usize| {
+        Classic {
+            prefix: cat(&[&cut(&line, n - 1), b"\n"]),
+            rel: false,
+            ..Classic::default()
+        }
+        .build()
+    };
+    vec![
+        (
+            "emb_ok",
+            plain(seven(stream(&cat(&[b"%% embedded\n", &inner]), b"", None))),
+        ),
+        ("emb2_shift", shifted(seven(stream(&emb2, b"", None)))),
+        ("emb_hdr_cut", cut_after_last_obj(&plain(emb_da.clone()))),
+        ("emb_hdr_shift", shifted(emb_da)),
+        ("emb_trailer_cut", trailer_in_stream(8)),
+        ("len_ok_noshift", plain(seven(stream(&emb2, b"", None)))),
+        ("len5_shift", shifted(seven(stream(&emb2, b"", Some(b"5"))))),
+        (
+            "nolen_shift",
+            shifted(seven(cat(&[b"<< >>\nstream\n", &emb2, b"\nendstream"]))),
+        ),
+        (
+            "instr_shift",
+            shifted(seven(cat(&[b"<< /S (\n", &inner, b") >>"]))),
+        ),
+        (
+            "str4_shift",
+            shifted(seven(cat(&[b"<< /S (x\n", &fake4, b") >>"]))),
+        ),
+        (
+            "cmt4_shift",
+            replace1(
+                &plain7,
+                b"7 0 obj\n",
+                &cat(&[b"% ", &fake4_line, b"\n7 0 obj\n"]),
+            ),
+        ),
+        (
+            "dup4_shift",
+            replace1(&plain7, b"7 0 obj\n", &cat(&[&fake4, b"7 0 obj\n"])),
+        ),
+        (
+            "inline_shift",
+            replace1(
+                &shifted(objs.clone()),
+                b"endobj\n6 0 obj",
+                b"endobj 6 0 obj",
+            ),
+        ),
+        (
+            "closed_then_dup6_shift",
+            shifted(plus(vec![
+                (7, 0, b"<< /S (abc) >>".to_vec()),
+                (6, 0, stream(CK, b"", None)),
+            ])),
+        ),
+        ("Tc_trailer_in_stream_cut", trailer_in_stream(1)),
+        (
+            "Td_catalog_in_stream_cut",
+            cut_after_last_obj(&plain(with(&seven(stream(cat8, b"", None)), tail3.clone()))),
+        ),
+        (
+            "Td_ctrl_catalog_direct_cut",
+            cut_after_last_obj(&plain(plus(second.clone()))),
+        ),
+        (
+            "Te_cat_after_inner_endstream_goodlen",
+            after7(&data_after_es, None),
+        ),
+        (
+            "Tf_cat_after_inner_endstream_badlen",
+            after7(&data_after_es, Some(b"2")),
+        ),
+        (
+            "Tg_obj6_after_inner_endstream_goodlen_shift",
+            shifted(seven(stream(
+                &fake6,
+                format!(
+                    " /Type /XObject /Subtype /Image /Width 1 /Height {} /BitsPerComponent 8 \
+                     /ColorSpace /DeviceGray",
+                    fake6.len()
+                )
+                .as_bytes(),
+                None,
+            ))),
+        ),
+        (
+            "V1_endobj_in_data_goodlen",
+            after7(&cat(&[b"xx\nendobj\n", cat8]), None),
+        ),
+        (
+            "V2_es_eo_in_data_goodlen",
+            after7(&cat(&[b"xx\nendstream\nendobj\n", cat8]), None),
+        ),
+        (
+            "V3_es_eo_in_data_len2",
+            after7(&cat(&[b"xx\nendstream\nendobj\n", cat8]), Some(b"2")),
+        ),
+        (
+            "V4_ctrl_direct_after_stream",
+            cut_after_last_obj(&plain(with(
+                &plus(vec![
+                    (7, 0, stream(b"xx", b"", None)),
+                    (8, 0, b"<< /Type /Catalog /Pages 9 0 R >>".to_vec()),
+                ]),
+                tail3.clone(),
+            ))),
+        ),
+        ("lin_ok", good.clone()),
+        (
+            "lin_badstartxref",
+            cat(&[
+                &cut(&good, rfind(&good, b"startxref\n").unwrap_or(good.len())),
+                b"startxref\n999999\n%%EOF\n",
+            ]),
+        ),
+        ("lin_last_noroot_shift", lin_section_first(7, false)),
+        ("lin_last_root_shift", lin_section_first(7, true)),
+        (
+            "Ta_lin_shift_extra_cat",
+            two_trailer_layout(&second, 7, true),
+        ),
+        (
+            "Tb_plain_shift_lastnoroot",
+            two_trailer_layout(&[], 7, false),
+        ),
+        (
+            "Tb2_plain_shift_lastnoroot_extra_cat",
+            two_trailer_layout(&second, 7, false),
+        ),
+        ("Tb_ctrl_noshift", two_trailer_layout(&second, 0, false)),
+        ("Ti_three_trailers_last_noroot", three_trailers),
+        (
+            "three_last_noroot",
+            cat(&[
+                &rebuilt("two_trailers_shift"),
+                b"trailer\n<< /Size 11 >>\nstartxref\n999999\n%%EOF\n",
+            ]),
+        ),
+        (
+            "cut_eof_after_first_piece",
+            cut(&ok6, data_start(&ok6) + 27),
+        ),
+        (
+            "cut_eof_flate_mid",
+            cut(&ok7, data_start(&ok7) + packed.len() * 6 / 10),
+        ),
+        (
+            "noend_then_catalog_cut",
+            body_with(
+                &[
+                    obj(&objs, 1),
+                    obj(&objs, 2),
+                    obj(&objs, 3),
+                    obj(&objs, 5),
+                    (5, 0, cat(&[&open_stream(C1), b"\n"])),
+                    obj(&objs, 0),
+                ],
+                HEAD,
+                0,
+                &BTreeMap::from([(5, Vec::new())]),
+            )
+            .0,
+        ),
+        ("len_ref_wrong", plain(len_ref_wrong)),
+        ("dup_ok_xref_lenbad", dup_with(None, true)),
+        ("no_endobj_stream", no_endobj(5)),
+        ("no_endobj_dict_ok", no_endobj(4)),
+        ("gen_entry1_body0", gen1.clone()),
+        ("gen_entry1_body1", replace1(&gen1, b"6 0 obj", b"6 1 obj")),
+        ("dupok_zero5", dup_with(Some(5), false)),
+        ("dupok_zero3", dup_with(Some(3), false)),
+        ("xref_zero_nobody", nobody),
+        (
+            "xref_zero_unref",
+            Classic {
+                fix: Some(|_| vec![(7, (0, 0))]),
+                ..Classic::of(seven(b"<< /X 1 >>".to_vec()))
+            }
+            .build(),
+        ),
+        ("head_win_1018", head_win(1018)),
+        ("head_win_1019", head_win(1019)),
+        ("head_win_1024", head_win(1024)),
+        ("head_win_1025", head_win(1025)),
+        (
+            "head_tok_1025",
+            Classic {
+                prefix: cat(&[&b"J".repeat(1024), b"\n"]),
+                rel: false,
+                ..Classic::default()
+            }
+            .build(),
+        ),
+    ]
+}
+
+/// Команда K 10 × 10 в промежутке за телом 5 (`GAPK` скрипта).
+pub const GAPK: &[u8] = b"0 0 0 1 k 0 0 10 10 re f\n";
+
+/// Поток без `endstream` при читаемой таблице (`trunc_table_cases` скрипта): расположение
+/// (`mid` — за телом 5 поток 6, `last` — оно последнее перед xref, `midns` — за ним только
+/// словари), `/Length` (нет, `10`, верен) и есть ли `endobj`; в промежутке — `GAPK`.
+pub fn trunc_table() -> Vec<Case> {
+    const NAMES: [&str; 18] = [
+        "tt_mid_endobj_nolen",
+        "tt_mid_noendobj_nolen",
+        "tt_mid_endobj_badlen",
+        "tt_mid_noendobj_badlen",
+        "tt_mid_endobj_lenok",
+        "tt_mid_noendobj_lenok",
+        "tt_last_endobj_nolen",
+        "tt_last_noendobj_nolen",
+        "tt_last_endobj_badlen",
+        "tt_last_noendobj_badlen",
+        "tt_last_endobj_lenok",
+        "tt_last_noendobj_lenok",
+        "tt_midns_endobj_nolen",
+        "tt_midns_noendobj_nolen",
+        "tt_midns_endobj_badlen",
+        "tt_midns_noendobj_badlen",
+        "tt_midns_endobj_lenok",
+        "tt_midns_noendobj_lenok",
+    ];
+    let objs = base();
+    let mut out = Vec::new();
+    let mut names = NAMES.into_iter();
+    for order in [[1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 6, 5], [1, 6, 5, 2, 3, 4]] {
+        for length in [None, Some(b"10".to_vec()), Some(num(C1.len()))] {
+            for endobj in [true, false] {
+                let dict = length.as_ref().map_or_else(
+                    || b"<< >>".to_vec(),
+                    |length| cat(&[b"<< /Length ", length, b" >>"]),
+                );
+                let value = cat(&[&dict, b"\nstream\n", C1]);
+                let tail = cat(&[if endobj { b"\nendobj\n" } else { b"\n" }, GAPK]);
+                let ordered = order
+                    .iter()
+                    .filter_map(|num| objs.iter().find(|(n, ..)| n == num).cloned())
+                    .map(|(n, r#gen, old)| (n, r#gen, if n == 5 { value.clone() } else { old }))
+                    .collect();
+                let file = Classic {
+                    endobjs: BTreeMap::from([(5, tail)]),
+                    ..Classic::of(ordered)
+                }
+                .build();
+                if let Some(name) = names.next() {
+                    out.push((name, file));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Все случаи по имени: `rebuild_cases`, §1, §5 и `tt_*`; без объёмных.
+pub fn all() -> Vec<Case> {
+    [rebuild_cases(), section1(), section5(), trunc_table()].concat()
+}
+
+/// Дописывание: живое тело `num` — `value` с `endobj`, секция с `/Prev` на `base`.
+fn update(base: &[u8], num: u32, value: &[u8]) -> Vec<u8> {
+    let x0 = rfind(base, b"\nxref\n").map_or(0, |at| at + 1);
+    let mut update = cat(&[format!("{num} 0 obj\n").as_bytes(), value, b"\nendobj\n"]);
+    let xref = base.len() + update.len();
+    update.extend_from_slice(
+        format!(
+            "xref\n0 1\n0000000000 65535 f \n{num} 1\n{:010} 00000 n \n",
+            base.len()
+        )
+        .as_bytes(),
+    );
+    update.extend_from_slice(&cat(&[
+        b"trailer\n<< /Size 7 /Root 1 0 R ",
+        ID,
+        format!(" /Prev {x0} >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    ]));
+    cat(&[base, &update])
+}
+
+/// Случаи записи П2 (S1-61, бриф П2, шаг 4, и ревью диффа П2); в [`all`] не входят.
+pub fn save_p2() -> Vec<Case> {
+    let objs = base();
+    let catalog = |objs: &[Obj], extra: &str| {
+        replace_obj(
+            objs,
+            1,
+            format!("<< /Type /Catalog /Pages 2 0 R {extra} >>").into_bytes(),
+        )
+    };
+    let gen6 = |objs: Vec<Obj>| replace1(&plain(objs), b"6 0 obj", b"6 1 obj");
+    let zero = |num: u32, objs: Vec<Obj>| {
+        let fix: super::Fix = match num {
+            6 => |_| vec![(6, (0, 0))],
+            _ => |_| vec![(7, (0, 0))],
+        };
+        Classic {
+            fix: Some(fix),
+            ..Classic::of(objs)
+        }
+        .build()
+    };
+    let x7 = with(&objs, vec![(7, 0, b"<< /X 1 >>".to_vec())]);
+    let no_endobj = |num: u32, objs: Vec<Obj>| {
+        Classic {
+            endobjs: BTreeMap::from([(num, b"\n".to_vec())]),
+            ..Classic::of(objs)
+        }
+        .build()
+    };
+    // Словарь линеаризации первым телом (ревью диффа П2, п. 2).
+    let lin = || {
+        let dict = b"<< /Linearized 1 /L 0 /H [0 0] /O 3 /E 0 /N 2 /T 0 >>".to_vec();
+        [vec![(7, 0, dict)], objs.clone()].concat()
+    };
+    vec![
+        // Ревью диффа П2, п. 1: мёртвое 5 без `endobj`, живое 5 дописывания — чистое.
+        (
+            "dead5_noendobj",
+            update(&no_endobj(5, objs.clone()), 5, &stream(C1, b"", None)),
+        ),
+        ("lin_endobj", plain(lin())),
+        ("lin_noendobj", no_endobj(7, lin())),
+        ("gen_refs_both", gen6(catalog(&objs, "/S161 6 1 R"))),
+        (
+            "gen_unref",
+            replace1(
+                &plain(with(&objs, vec![(9, 0, b"<< /U 1 >>".to_vec())])),
+                b"9 0 obj",
+                b"9 1 obj",
+            ),
+        ),
+        (
+            "zero_lenbad",
+            zero(6, replace_obj(&objs, 6, stream(C2, b"", Some(b"5")))),
+        ),
+        ("zero_dup6", super::dup_with_zero(6)),
+        ("zero_dict_compact", zero(7, catalog(&x7, "/S161 7 0 R"))),
+        (
+            "zero_lenref",
+            zero(
+                6,
+                with(
+                    &replace_obj(&objs, 6, stream(C2, b"", Some(b"9 0 R"))),
+                    vec![(9, 0, C2.len().to_string().into_bytes())],
+                ),
+            ),
+        ),
+        (
+            "stream_cr_tight",
+            plain(replace_obj(
+                &objs,
+                5,
+                cat(&[
+                    format!("<</Length {}/S161 1>>\nstream\r", C1.len()).as_bytes(),
+                    C1,
+                    b"\nendstream",
+                ]),
+            )),
+        ),
+        (
+            "gen_refs_dead",
+            gen6(with(&objs, vec![(9, 0, b"<< /D 6 1 R >>".to_vec())])),
+        ),
+        (
+            "unterm_ref7",
+            super::classic(
+                &with(
+                    &catalog(&objs, "/S161 7 0 R"),
+                    vec![
+                        (7, 0, b"<< /S (abc >>".to_vec()),
+                        (6, 0, stream(CK, b"", None)),
+                    ],
+                ),
+                7,
+                None,
+                true,
+            ),
+        ),
+    ]
+}
+
+/// Страница третьего каталога — голубой 80 × 80 (для сверки красок).
+pub const THIRD: &[u8] = CC;

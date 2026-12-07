@@ -1,0 +1,47 @@
+[package]
+name = "pdfe-font"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "PDF fonts by the Ghostscript rules: the program and map of non-embedded ones, glyph choice, widths, glyph by FAPI, caches"
+
+[dependencies]
+# Распаковка шрифта подстановки CJK (бриф S1-41, Р9, Р11); BSD-3/MIT, уже в Cargo.lock.
+brotli-decompressor = "5.0.3"
+# Встраивание (бриф S1-58): сжатие программы, тег, подмножество — как у `pdfe-draw`,
+# MIT/Apache-2.0, уже в Cargo.lock.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+libm = "0.2.16"
+pdfe-content = { path = "../pdfe-content" }
+pdfe-freetype = { path = "../pdfe-freetype" }
+pdfe-model = { path = "../pdfe-model" }
+sha2 = "0.11"
+subsetter = { version = "=0.2.6", default-features = false }
+
+[dev-dependencies]
+gsref = { path = "../gsref" }
+# Проверки встраивания (бриф S1-58, «Принцип»): рендер и сведения — цикл только в dev.
+pdfe-info = { path = "../pdfe-info" }
+pdfe-render = { path = "../pdfe-render" }
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p pdfe-font --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "bombs"
+required-features = ["probes"]
+
+[[test]]
+name = "gs_bitmap"
+required-features = ["probes"]
+
+[[test]]
+name = "robust"
+required-features = ["probes"]

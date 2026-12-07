@@ -1,0 +1,882 @@
+//! Обход с классами Т41 и правила потоков и XObject П3а (бриф S1-53 П3а, проверки 1–7).
+//! Пары — Принцип (а): правила `error` мутации минус правила базы = E_r.
+use std::collections::BTreeSet;
+
+use pdfe_conform::{Cause, Level, Limits, Report, Status, Verdict};
+use pdfe_pdfx::{RULES, X1_2001, X1a2001, X4, X4p, old_variant};
+
+mod common;
+use common::{
+    Base, PAINTED, VeraCase, paint, painted, pattern2, report_bytes, stream, swap, trapped,
+    verapdf_agrees, widget_gs,
+};
+
+const P3A: [&str; 7] = [
+    "pdfx.external.opi",
+    "pdfx.external.ref",
+    "pdfx.external.filespec_ef",
+    "pdfx.external.stream_f",
+    "pdfx.filter.allowed",
+    "pdfx.ps.xobject",
+    "pdfx.image.alternates_default",
+];
+const FILTER: &str = "pdfx.filter.allowed";
+const IMAGE: &str =
+    "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 8";
+const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 1 1]";
+const LZW: &str = "/BitsPerComponent 8 /Filter /LZWDecode";
+
+fn errors(report: &Report) -> BTreeSet<&'static str> {
+    report
+        .findings
+        .iter()
+        .filter(|f| f.level == Level::Error)
+        .map(|f| f.rule)
+        .collect()
+}
+
+fn diff(base: &Report, mutated: &Report) -> BTreeSet<&'static str> {
+    errors(mutated).difference(&errors(base)).copied().collect()
+}
+
+/// Пара: E_r = правила `error` мутации минус правила базы.
+#[track_caller]
+fn pair(
+    base: &Base,
+    part: &'static pdfe_conform::Part,
+    expected: &[&str],
+    mutate: impl Fn(&mut Base),
+) {
+    let before = base.report(Some(part));
+    let mut mutated = base.clone();
+    mutate(&mut mutated);
+    let after = mutated.report(Some(part));
+    assert_eq!(
+        diff(&before, &after),
+        expected.iter().copied().collect(),
+        "{:#?}\n{:#?}",
+        after.findings,
+        after.unchecked
+    );
+}
+
+/// База со страницей: изображение 10 и форма 13 в ресурсах, содержимое 11, вложенный файл
+/// 12.
+fn page() -> Base {
+    let mut b = Base::x4();
+    b.page
+        .push_str(" /Resources << /XObject << /Im0 10 0 R /Fm0 13 0 R >> >> /Contents 11 0 R");
+    b.extra = vec![
+        stream(IMAGE, "abcd"),
+        stream("", "q /Im0 Do /Fm0 Do Q"),
+        stream("/Type /EmbeddedFile", ""),
+        stream(FORM, ""),
+    ];
+    b
+}
+
+/// База с виджетом 14 на странице: вид 15 (форма), в его ресурсах изображение 16.
+fn widget() -> Base {
+    let mut b = page();
+    b.page.push_str(" /Annots [14 0 R]");
+    b.extra.extend([
+        "<< /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 4 /AP << /N 15 0 R >> >>".to_string(),
+        stream(
+            &format!("{FORM} /Resources << /XObject << /X 16 0 R >> >>"),
+            "",
+        ),
+        stream(IMAGE, "abcd"),
+    ]);
+    b
+}
+
+fn lzw(m: &mut Base, index: usize) {
+    swap(&mut m.extra[index], "/BitsPerComponent 8", LZW);
+}
+
+fn p3a_findings(report: &Report) -> Vec<&'static str> {
+    report
+        .findings
+        .iter()
+        .filter(|f| P3A.contains(&f.rule))
+        .map(|f| f.rule)
+        .collect()
+}
+
+#[test]
+fn bases() {
+    for (base, part) in [
+        (Base::x4(), &X4),
+        (Base::x4p(), &X4p),
+        (page(), &X4),
+        (widget(), &X4),
+        (trapped(), &X4),
+    ] {
+        let report = base.report(Some(part));
+        assert!(p3a_findings(&report).is_empty(), "{:#?}", report.findings);
+        let not_implemented: BTreeSet<&str> = report
+            .unchecked
+            .iter()
+            .filter(|u| u.reason.starts_with("not implemented"))
+            .map(|u| u.rule)
+            .collect();
+        let expected: BTreeSet<&str> = RULES
+            .iter()
+            .filter(|(rule, _)| {
+                matches!(rule.status, Status::NotImplemented { .. }) && rule.clause(part).is_some()
+            })
+            .map(|(rule, _)| rule.id)
+            .collect();
+        assert_eq!(not_implemented, expected);
+        assert!(
+            P3A.iter()
+                .all(|rule| !report.unchecked.iter().any(|u| u.rule == *rule)),
+            "{:#?}",
+            report.unchecked
+        );
+    }
+}
+
+#[test]
+fn pairs() {
+    let b = page();
+    let embedded = "<< /Type /Filespec /F (x) /EF << /F 12 0 R >> >>";
+    pair(
+        &b,
+        &X4,
+        &["pdfx.external.stream_f", "pdfx.external.filespec_ef"],
+        |m| {
+            swap(
+                &mut m.extra[0],
+                "/BitsPerComponent 8",
+                "/BitsPerComponent 8 /F (x)",
+            )
+        },
+    );
+    pair(&b, &X4, &["pdfx.external.stream_f"], |m| {
+        swap(
+            &mut m.extra[0],
+            "/BitsPerComponent 8",
+            &format!("/BitsPerComponent 8 /F {embedded}"),
+        )
+    });
+    let opi = format!("/OPI << /2.0 << /Type /OPI /Version 2 /F {embedded} >> >>");
+    pair(&b, &X4, &["pdfx.external.opi"], |m| {
+        swap(
+            &mut m.extra[0],
+            "/BitsPerComponent 8",
+            &format!("/BitsPerComponent 8 {opi}"),
+        )
+    });
+    pair(&b, &X4, &["pdfx.external.opi"], |m| {
+        swap(
+            &mut m.extra[3],
+            "/BBox [0 0 1 1]",
+            &format!("/BBox [0 0 1 1] {opi}"),
+        )
+    });
+    pair(&b, &X4, &["pdfx.external.ref"], |m| {
+        swap(
+            &mut m.extra[3],
+            "/BBox [0 0 1 1]",
+            &format!("/BBox [0 0 1 1] /Ref << /F {embedded} /Page 0 >>"),
+        )
+    });
+    pair(&b, &X4, &["pdfx.external.filespec_ef"], |m| {
+        m.page.push_str(" /Annots [14 0 R]");
+        m.extra.push(
+            "<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 0 0] /FS << /Type /Filespec /F (x) >> >>"
+                .to_string(),
+        );
+    });
+    pair(&b, &X4, &["pdfx.external.filespec_ef"], |m| {
+        m.catalog
+            .push_str(" /Names << /EmbeddedFiles << /Names [(a) (x)] >> >>")
+    });
+    pair(&b, &X4, &["pdfx.external.filespec_ef"], |m| {
+        m.extra.push("<< /Type /Filespec /F (x) >>".to_string())
+    });
+    // Откаты 1, 8: фильтры.
+    for part in [&X4, &X4p] {
+        let mut base = page();
+        if *part == X4p {
+            base = Base::x4p();
+            base.page = page().page;
+            base.extra = page().extra;
+        }
+        pair(&base, part, &[FILTER], |m| lzw(m, 0));
+    }
+    for filter in [
+        "[/FlateDecode /LZWDecode]",
+        "/Crypt",
+        "/Fl",
+        "/Foo",
+        "14 0 R",
+    ] {
+        pair(&b, &X4, &[FILTER], |m| {
+            swap(
+                &mut m.extra[0],
+                "/BitsPerComponent 8",
+                &format!("/BitsPerComponent 8 /Filter {filter}"),
+            );
+            m.extra.push("/LZWDecode".to_string());
+        });
+    }
+    // `/Filter 5` — не имя: `unchecked` `File`, находки нет.
+    let mut number = b.clone();
+    swap(
+        &mut number.extra[0],
+        "/BitsPerComponent 8",
+        "/BitsPerComponent 8 /Filter 5",
+    );
+    let report = number.report(Some(&X4));
+    assert_eq!(diff(&b.report(Some(&X4)), &report), BTreeSet::new());
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|u| u.rule == FILTER && u.cause == Cause::File),
+        "{:#?}",
+        report.unchecked
+    );
+    // `/ObjStm` (бриф: пара с `/AHx`, откат 14). pdfe-cos читает контейнеры при открытии
+    // и принимает у них только `FlateDecode` без `/F`: `/AHx` и `/F` — отказ открытия
+    // `pdf.unsupported`, нарушения 6.7 и 6.8 у `/ObjStm` в открытом файле нет; откат 14 не
+    // наблюдаем (`review.md`, постановление координатора по остановке П3а, п. 1).
+    let plain = report_bytes(b.objstm(&[5, 7], ""), Some(&X4), Limits::default());
+    assert_eq!(plain.claims.len(), 1);
+    assert!(p3a_findings(&plain).is_empty(), "{:#?}", plain.findings);
+    for dict in [" /F (x)", " /Filter /AHx"] {
+        let error = pdfe_pdfx::check_bytes(
+            pdfe_model::Bytes::from(b.objstm(&[5, 7], dict)),
+            &pdfe_conform::Options {
+                part: Some(&X4),
+                limits: Limits::default(),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:?}").contains("pdf.unsupported"),
+            "{error:?}"
+        );
+    }
+    pair(&b, &X4, &["pdfx.ps.xobject"], |m| {
+        swap(&mut m.extra[3], "/Subtype /Form", "/Subtype /PS")
+    });
+    pair(&b, &X4, &["pdfx.ps.xobject"], |m| {
+        swap(
+            &mut m.extra[3],
+            "/BBox [0 0 1 1]",
+            "/BBox [0 0 1 1] /Subtype2 /PS",
+        )
+    });
+    for (value, expected) in [
+        ("true", vec!["pdfx.image.alternates_default"]),
+        ("false", vec![]),
+    ] {
+        pair(&b, &X4, &expected, |m| {
+            swap(
+                &mut m.extra[0],
+                "/BitsPerComponent 8",
+                &format!(
+                    "/BitsPerComponent 8 /Alternates [<< /Image 14 0 R /DefaultForPrinting {value} >>]"
+                ),
+            );
+            m.extra.push(stream(IMAGE, "abcd"));
+        });
+    }
+    // Откат 11: `/URLs` `DestOutputProfileRef` — в X-4p освобождены, в X-4 — нет.
+    let urls = " /DestOutputProfileRef << /ProfileName (Profile) /CheckSum <00112233445566778899aabbccddeeff> \
+                /ProfileCS (CMYK) /ICCVersion <02100000> /URLs [<< /FS /URL /F (http://example.org/profile.icc) >>] >>";
+    pair(
+        &b,
+        &X4,
+        &["pdfx.oi.profile_embedded", "pdfx.external.filespec_ef"],
+        |m| m.intent.push_str(urls),
+    );
+}
+
+#[test]
+fn exemption() {
+    let w = widget();
+    // а. Только в ресурсах вида виджета со страницы. Откат 3.
+    pair(&w, &X4, &[], |m| lzw(m, 6));
+    // б. Тот же поток ещё и в ресурсах страницы.
+    let mut shared = w.clone();
+    swap(&mut shared.page, "/Fm0 13 0 R", "/Fm0 13 0 R /Im1 16 0 R");
+    pair(&shared, &X4, &[FILTER], |m| lzw(m, 6));
+    // в. Вид TrapNet на странице — печатный. Откат 7.
+    let mut t = trapped();
+    t.ap.push_str(" /Resources << /XObject << /X 10 0 R >> >>");
+    t.extra = vec![stream(IMAGE, "abcd")];
+    pair(&t, &X4, &[FILTER], |m| lzw(m, 0));
+    // г. Виджет только в /AcroForm /Fields.
+    let mut fields = w.clone();
+    swap(&mut fields.page, " /Annots [14 0 R]", "");
+    fields.catalog.push_str(" /AcroForm << /Fields [14 0 R] >>");
+    pair(&fields, &X4, &[], |m| lzw(m, 6));
+    // д. В ресурсах вида и в /AcroForm /DR. Откат 6.
+    let mut dr = w.clone();
+    dr.catalog
+        .push_str(" /AcroForm << /Fields [14 0 R] /DR << /XObject << /X 16 0 R >> >> >>");
+    pair(&dr, &X4, &[FILTER], |m| lzw(m, 6));
+    // е. Изображение только в /Alternates печатного.
+    let b = page();
+    pair(&b, &X4, &[FILTER], |m| {
+        swap(
+            &mut m.extra[0],
+            "/BitsPerComponent 8",
+            "/BitsPerComponent 8 /Alternates [<< /Image 14 0 R >>]",
+        );
+        m.extra
+            .push(stream(IMAGE, "abcd").replace("/BitsPerComponent 8", LZW));
+    });
+    // ж. Миниатюра. Откат 5.
+    pair(&b, &X4, &[FILTER], |m| {
+        m.page.push_str(" /Thumb 14 0 R");
+        m.extra
+            .push(stream(IMAGE, "abcd").replace("/BitsPerComponent 8", LZW));
+    });
+    // з. Недостижимый объект. Откат 4.
+    pair(&b, &X4, &[FILTER], |m| {
+        m.extra
+            .push(stream(IMAGE, "abcd").replace("/BitsPerComponent 8", LZW))
+    });
+    // и. Мутация (б) в X-1a:2001 — `unchecked` «посадка П6». Brief П3в–П6, D1: a rule whose
+    // old variant is written finds it (LZW is outside every old base, T23).
+    let mut old = shared.clone();
+    lzw(&mut old, 6);
+    let report = old.report(Some(&X1a2001));
+    assert_eq!(
+        p3a_findings(&report),
+        vec![FILTER],
+        "{:#?}",
+        report.findings
+    );
+    for (rule, _) in RULES.iter().filter(|(rule, _)| P3A.contains(&rule.id)) {
+        if rule.clause(&X1a2001).is_some() && !old_variant(rule.id) {
+            assert!(
+                report
+                    .unchecked
+                    .iter()
+                    .any(|u| u.rule == rule.id && u.reason.contains("P6")),
+                "{}",
+                rule.id
+            );
+        }
+    }
+    // Brief П3в–П6, D1 (T2): the old parts exempt only colour, so `/OPI` of the image only
+    // in the Widget appearance is found in X-1a:2001 and exempt in X-4. Rollback p6 1.
+    let opi = |m: &mut Base| {
+        swap(
+            &mut m.extra[6],
+            "/BitsPerComponent 8",
+            "/BitsPerComponent 8 /OPI << /2.0 << /Type /OPI /Version 2 /F (x) >> >>",
+        )
+    };
+    pair(&w, &X4, &[], opi);
+    pair(&w, &X1a2001, &["pdfx.external.opi"], opi);
+    // D2: the X-1 level allows `/OPI`; its OPI rules are queued, so `unchecked` `Engine`.
+    let mut x1 = w.clone();
+    opi(&mut x1);
+    let report = x1.report(Some(&X1_2001));
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| f.rule != "pdfx.external.opi")
+            && report
+                .unchecked
+                .iter()
+                .any(|u| u.rule == "pdfx.external.opi"
+                    && u.reason == "X-1 OPI level: queued"
+                    && u.cause == Cause::Engine),
+        "{:#?}\n{:#?}",
+        report.findings,
+        report.unchecked
+    );
+    let report = w.report(Some(&X1_2001));
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .all(|u| u.rule != "pdfx.external.opi")
+    );
+    // к. В ресурсах вида недостижимого виджета. Откат 4б.
+    let mut orphan = w.clone();
+    swap(&mut orphan.page, " /Annots [14 0 R]", "");
+    pair(&orphan, &X4, &[FILTER], |m| lzw(m, 6));
+    // л. LZW у самого вида; на вид ссылается ещё /Names /AP. Откат 6б.
+    let mut named = w.clone();
+    named
+        .catalog
+        .push_str(" /Names << /AP << /Names [(a) 15 0 R] >> >>");
+    pair(&named, &X4, &[], |m| {
+        swap(
+            &mut m.extra[5],
+            "/BBox [0 0 1 1]",
+            "/BBox [0 0 1 1] /Filter /LZWDecode",
+        )
+    });
+    // м. Вид — ещё форма в наследуемых /Resources узла /Pages. Откат 12.
+    let mut inherited = w.clone();
+    swap(
+        &mut inherited.page,
+        " /Resources << /XObject << /Im0 10 0 R /Fm0 13 0 R >> >>",
+        "",
+    );
+    inherited
+        .pages
+        .push_str(" /Resources << /XObject << /Im0 10 0 R /Fm0 13 0 R /Fm1 15 0 R >> >>");
+    pair(&inherited, &X4, &[FILTER], |m| {
+        swap(
+            &mut m.extra[5],
+            "/BBox [0 0 1 1]",
+            "/BBox [0 0 1 1] /Filter /LZWDecode",
+        )
+    });
+}
+
+const BROKEN: &str = "<< /Type /XObject /Subtype /Image /Width >>";
+
+fn unchecked_all(report: &Report, text: &str) {
+    for rule in P3A {
+        assert!(
+            report
+                .unchecked
+                .iter()
+                .any(|u| u.rule == rule && u.cause == Cause::File && u.reason.contains(text)),
+            "{rule}: {:#?}",
+            report.unchecked
+        );
+    }
+}
+
+#[test]
+fn broken() {
+    // а. Ссылка на битый номер из ресурсов страницы; LZW в содержимом и в недостижимом. Откат 9.
+    let mut b = page();
+    swap(&mut b.page, "/Fm0 13 0 R", "/Fm0 13 0 R /B 14 0 R");
+    swap(&mut b.extra[1], "<< ", "<< /Filter /LZWDecode ");
+    b.extra.push(BROKEN.to_string());
+    b.extra
+        .push(stream(IMAGE, "abcd").replace("/BitsPerComponent 8", LZW));
+    let report = b.report(Some(&X4));
+    unchecked_all(&report, "objects not read");
+    assert_ne!(report.verdict, Verdict::Conforms);
+    let objects: Vec<u32> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule == FILTER)
+        .filter_map(|f| f.place.object.map(|id| id.num))
+        .collect();
+    assert_eq!(objects, vec![11], "{:#?}", report.findings);
+    // б. Битый объект, на который никто не ссылается: находка по недостижимому есть. Откат 9б.
+    let mut orphan = page();
+    orphan.extra.push(BROKEN.to_string());
+    orphan
+        .extra
+        .push(stream(IMAGE, "abcd").replace("/BitsPerComponent 8", LZW));
+    let report = orphan.report(Some(&X4));
+    unchecked_all(&report, "objects not read");
+    let objects: Vec<u32> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule == FILTER)
+        .filter_map(|f| f.place.object.map(|id| id.num))
+        .collect();
+    assert_eq!(objects, vec![15], "{:#?}", report.findings);
+}
+
+#[test]
+fn ceiling() {
+    // 5. Откат 10.
+    let mut limits = Limits::default();
+    limits.ceiling.items = 1;
+    let report = report_bytes(page().bytes(), Some(&X4), limits);
+    unchecked_all(&report, "over the walk cap");
+}
+
+#[test]
+fn far_number() {
+    // 5б. Номер 10⁸ в своей подсекции xref: полная проверка < 1 с — номера перебирают
+    // ключами индекса и обход П3а (откат 13), и правило П1б `meta.unfiltered`. Поток
+    // `/Type /Metadata` с `LZWDecode` недостижим: находки обоих правил — на нём.
+    let mut far = page();
+    far.far = Some((
+        100_000_000,
+        stream("/Type /Metadata /Subtype /XML /Filter /LZWDecode", "a"),
+    ));
+    let start = std::time::Instant::now();
+    let report = far.report(Some(&X4));
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs_f64() < 1.0, "{elapsed:?}");
+    let on_far: BTreeSet<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.place.object.map(|id| id.num) == Some(100_000_000))
+        .map(|f| f.rule)
+        .collect();
+    assert_eq!(
+        on_far,
+        BTreeSet::from(["pdfx.meta.unfiltered", FILTER]),
+        "{:#?}",
+        report.findings
+    );
+}
+
+#[test]
+fn deterministic_report() {
+    let mut shared = widget();
+    swap(&mut shared.page, "/Fm0 13 0 R", "/Fm0 13 0 R /Im1 16 0 R");
+    lzw(&mut shared, 6);
+    shared
+        .extra
+        .push("<< /Type /Filespec /F (x) >>".to_string());
+    let json = || serde_json::to_string(&shared.report(None)).unwrap();
+    let first = json();
+    assert!(first.contains(FILTER));
+    for _ in 0..8 {
+        assert_eq!(json(), first);
+    }
+}
+
+#[test]
+fn deterministic_report_p3b() {
+    // Проверка 6 брифа П3б: мутации 3б (ExtGState и изображение вида виджета ещё и в ресурсах
+    // страницы) и узора типа 2.
+    let mut shared = widget_gs();
+    shared
+        .page
+        .push_str(" /Resources << /ExtGState << /G0 12 0 R >> /XObject << /Im0 14 0 R >> >>");
+    swap(
+        &mut shared.extra[2],
+        "/CA 1",
+        "/CA 1 /TR /Identity /HT << /HalftoneType 1 /HalftoneName (x) >>",
+    );
+    swap(
+        &mut shared.extra[4],
+        "/BitsPerComponent 8",
+        "/BitsPerComponent 8 /Intent /Bar",
+    );
+    let mut pattern = pattern2();
+    swap(
+        &mut pattern.extra[3],
+        "/ExtGState << /CA 1 >>",
+        "/ExtGState << /CA 1 /TR /Identity /BM /Foo >>",
+    );
+    for base in [shared, pattern] {
+        let json = || serde_json::to_string(&base.report(None)).unwrap();
+        let first = json();
+        assert!(first.contains("pdfx.gs.transfer"));
+        for _ in 0..8 {
+            assert_eq!(json(), first);
+        }
+    }
+}
+
+const IMAGE_AT: &str = "/BitsPerComponent 8";
+const FORM_AT: &str = "/BBox [0 0 1 1]";
+
+/// Пары правил П3а с veraPDF (проверка 8): нарушение — в печатном содержимом страницы
+/// (изображение 10 и форма 13 базы `page()` — в ресурсах и `Do` в `/Contents`).
+const VERA_CASES: [VeraCase; 9] = [
+    // Строка `pdfx.external.stream_f`: тест запрещает ещё `FFilter`, `FDecodeParms`;
+    // синтетика — `/F`.
+    VeraCase {
+        name: "stream_f",
+        rule: "pdfx.external.stream_f",
+        tests: &[("6.1.7.1", "3")],
+        mutate: |b| swap(&mut b.extra[0], IMAGE_AT, "/BitsPerComponent 8 /F (x)"),
+    },
+    VeraCase {
+        name: "opi_image",
+        rule: "pdfx.external.opi",
+        tests: &[("6.2.8", "2")],
+        mutate: |b| {
+            swap(
+                &mut b.extra[0],
+                IMAGE_AT,
+                "/BitsPerComponent 8 /OPI << /2.0 << /Type /OPI /Version 2 \
+                 /F << /Type /Filespec /F (x) /EF << /F 12 0 R >> >> >> >>",
+            )
+        },
+    },
+    // Строка `pdfx.external.opi`: у формы 6.2.9-1 — один тест на `/OPI`, `Subtype2 /PS` и `/PS`.
+    VeraCase {
+        name: "opi_form",
+        rule: "pdfx.external.opi",
+        tests: &[("6.2.9", "1")],
+        mutate: |b| {
+            swap(
+                &mut b.extra[3],
+                FORM_AT,
+                "/BBox [0 0 1 1] /OPI << /2.0 << /Type /OPI /Version 2 \
+                 /F << /Type /Filespec /F (x) /EF << /F 12 0 R >> >> >> >>",
+            )
+        },
+    },
+    VeraCase {
+        name: "ref",
+        rule: "pdfx.external.ref",
+        tests: &[("6.2.9", "2")],
+        mutate: |b| {
+            swap(
+                &mut b.extra[3],
+                FORM_AT,
+                "/BBox [0 0 1 1] /Ref << /F << /Type /Filespec /F (x) /EF << /F 12 0 R >> >> \
+                 /Page 0 >>",
+            )
+        },
+    },
+    // Строка `pdfx.filter.allowed`: синтетика — `LZWDecode`, имя вне табл. 3.5, `Crypt` без
+    // `/Identity` (`/Name /StdCF`: без `/DecodeParms` имя — `Identity` по умолчанию, тест
+    // veraPDF такой `Crypt` пускает).
+    VeraCase {
+        name: "lzw",
+        rule: FILTER,
+        tests: &[("6.1.7.2", "1")],
+        mutate: |b| swap(&mut b.extra[0], IMAGE_AT, LZW),
+    },
+    VeraCase {
+        name: "unknown_filter",
+        rule: FILTER,
+        tests: &[("6.1.7.2", "1")],
+        mutate: |b| {
+            swap(
+                &mut b.extra[0],
+                IMAGE_AT,
+                "/BitsPerComponent 8 /Filter /Foo",
+            )
+        },
+    },
+    VeraCase {
+        name: "crypt",
+        rule: FILTER,
+        tests: &[("6.1.7.2", "1")],
+        mutate: |b| {
+            swap(
+                &mut b.extra[0],
+                IMAGE_AT,
+                "/BitsPerComponent 8 /Filter /Crypt /DecodeParms << /Name /StdCF >>",
+            )
+        },
+    },
+    VeraCase {
+        name: "ps",
+        rule: "pdfx.ps.xobject",
+        tests: &[("6.2.9", "3")],
+        mutate: |b| swap(&mut b.extra[3], "/Subtype /Form", "/Subtype /PS"),
+    },
+    // Строка `pdfx.ps.xobject`: 6.2.9-1 — один тест на `Subtype2 /PS`, `/PS` и `/OPI` формы.
+    VeraCase {
+        name: "subtype2",
+        rule: "pdfx.ps.xobject",
+        tests: &[("6.2.9", "1")],
+        mutate: |b| swap(&mut b.extra[3], FORM_AT, "/BBox [0 0 1 1] /Subtype2 /PS"),
+    },
+];
+
+/// 8. Принцип (д): синтетика П3а (`common::verapdf_agrees`).
+#[test]
+fn verapdf_agrees_on_p3a_pairs() {
+    verapdf_agrees("p3a", &page(), &VERA_CASES);
+}
+
+#[test]
+fn shared_indirect() {
+    // Ревью диффа П3а, ДП1–ДП2: общий косвенный объект у n держателей разбирается один раз —
+    // полная проверка < 1 с (откаты 16–21), находок — по одной на держателя или место.
+    // Размеры — чтобы откат шёл секунды, а не часы, и без отката < 1 с с запасом.
+    let (a, n, m, u, k) = (8_000, 6_000, 6_000, 3_000, 2_000);
+    let count =
+        |report: &Report, rule: &str| report.findings.iter().filter(|f| f.rule == rule).count();
+    let mut cases: Vec<(&str, Base, &str, usize)> = Vec::new();
+    // R: a непечатных аннотаций с общим `/AP` 15 из a ссылок на форму 16 с LZW. Форма —
+    // вид только непечатных: находок нет.
+    let mut ap = page();
+    ap.page.push_str(" /Annots 14 0 R");
+    ap.extra.push(format!(
+        "[{}]",
+        "<< /Type /Annot /Subtype /Text /Rect [0 0 0 0] /AP 15 0 R >> ".repeat(a)
+    ));
+    let views: Vec<String> = (0..a).map(|i| format!("/k{i} 16 0 R")).collect();
+    ap.extra.push(format!("<< /N << {} >> >>", views.join(" ")));
+    ap.extra
+        .push(stream(&format!("{FORM} /Filter /LZWDecode"), ""));
+    cases.push(("ap", ap, FILTER, 0));
+    // n потоков с общим `/Filter` 14 из n имён, последнее — LZW.
+    let mut filter = page();
+    filter
+        .extra
+        .push(format!("[{}/LZWDecode]", "/FlateDecode ".repeat(n - 1)));
+    filter
+        .extra
+        .extend((0..n).map(|_| stream("/Filter 14 0 R", "")));
+    cases.push(("filter", filter, FILTER, n));
+    // m изображений с общим `/Alternates` 14 из m альтернатив, последняя — для печати.
+    let mut alternates = page();
+    alternates.extra.push(format!(
+        "[{}<< /Image 10 0 R /DefaultForPrinting true >>]",
+        "<< /Image 10 0 R >> ".repeat(m - 1)
+    ));
+    alternates
+        .extra
+        .extend((0..m).map(|_| stream(&format!("{IMAGE} /Alternates 14 0 R"), "abcd")));
+    cases.push(("alternates", alternates, "pdfx.image.alternates_default", m));
+    // u словарей с общим `/DestOutputProfileRef` 14 из u строк `/URLs`.
+    let mut urls = page();
+    urls.extra
+        .push(format!("<< /URLs [{}] >>", "(u) ".repeat(u)));
+    urls.extra
+        .extend((0..u).map(|_| "<< /DestOutputProfileRef 14 0 R >>".to_string()));
+    cases.push(("urls", urls, "pdfx.external.filespec_ef", u));
+    // `/EmbeddedFiles`: k узлов с общими `/Kids` 15 (все узлы) и `/Names` из k пар.
+    let mut names = page();
+    swap(
+        &mut names.catalog,
+        "/Type /Catalog",
+        "/Type /Catalog /Names << /EmbeddedFiles 14 0 R >>",
+    );
+    names.extra.push("<< /Kids 15 0 R >>".to_string());
+    let kids: Vec<String> = (16..16 + k).map(|num| format!("{num} 0 R")).collect();
+    names.extra.push(format!("[{}]", kids.join(" ")));
+    names
+        .extra
+        .extend((0..k).map(|_| format!("<< /Kids 15 0 R /Names {} 0 R >>", 16 + k)));
+    names.extra.push(format!("[{}]", "(a) (x) ".repeat(k)));
+    cases.push(("names", names, "pdfx.external.filespec_ef", k));
+    for (name, base, rule, expected) in cases {
+        let start = std::time::Instant::now();
+        let report = base.report(Some(&X4));
+        let elapsed = start.elapsed();
+        eprintln!("{name}: {elapsed:?}");
+        assert!(elapsed.as_secs_f64() < 1.0, "{name}: {elapsed:?}");
+        assert_eq!(count(&report, rule), expected, "{name}");
+    }
+}
+
+#[test]
+fn deterministic_report_p3v() {
+    // Brief П3в–П6, "Every stage": boxes, annotations, `ViewerPreferences` and OC mutations.
+    let mut b = Base::x4();
+    b.page.push_str(
+        " /ArtBox [10 10 602 782] /BleedBox [10.0004 10 602 782] /Annots [10 0 R 11 0 R]",
+    );
+    b.pages.push_str(" /CropBox [0 0 600 792]");
+    swap(
+        &mut b.catalog,
+        "/Type /Catalog",
+        "/Type /Catalog /ViewerPreferences << /ViewArea /CropBox /PrintClip (x) >> \
+         /OCProperties << /OCGs [12 0 R 13 0 R] /D << /Order [12 0 R] /AS [] >> \
+         /Configs [<< /Name (A) >> << /Name (A) >>] >>",
+    );
+    b.extra = vec![
+        "<< /Type /Annot /Subtype /Link /Rect [100 100 200 200] >>".to_string(),
+        "<< /Type /Annot /Subtype /Widget /Rect [0 100 10.0005 200] >>".to_string(),
+        "<< /Type /OCG /Name (L0) >>".to_string(),
+        "<< /Type /OCG /Name (L1) >>".to_string(),
+    ];
+    let json = || serde_json::to_string(&b.report(None)).unwrap();
+    let first = json();
+    for rule in [
+        "pdfx.boxes.trim_xor_art",
+        "pdfx.boxes.nesting",
+        "pdfx.annot.outside",
+        "pdfx.viewer_prefs",
+        "pdfx.oc.name",
+        "pdfx.oc.order",
+        "pdfx.oc.as",
+    ] {
+        assert!(first.contains(rule), "{rule}: {first}");
+    }
+    for _ in 0..8 {
+        assert_eq!(json(), first);
+    }
+}
+
+#[test]
+fn deterministic_report_p4() {
+    // Brief П3в–П6, "Every stage": content mutations of stage B (colour, operators, `ri`,
+    // inline images, limits).
+    let mut b = painted();
+    swap(
+        &mut b.page,
+        "/ColorSpace << ",
+        "/ColorSpace << /OI [/ICCBased 6 0 R] /R [/Separation /Red /DeviceRGB 11 0 R] \
+         /N2 [/DeviceN [/Cyan /Other] /DeviceCMYK 12 0 R] ",
+    );
+    paint(
+        &mut b,
+        &format!(
+            "{PAINTED} 1 0 0 rg 0 0 1 1 re f /OI cs 0 0 0 1 sc 0 0 1 1 re f \
+             /R cs 1 sc 0 0 1 1 re f /N2 cs 1 1 sc 0 0 1 1 re f BX zz EX /Foo ri \
+             [2147483648] 0 d BI /W 1 /H 1 /CS /G /BPC 8 /F /LZW ID 00 EI"
+        ),
+    );
+    let json = || serde_json::to_string(&b.report(None)).unwrap();
+    let first = json();
+    for rule in [
+        "pdfx.color.device_space",
+        "pdfx.color.icc_same_as_oi",
+        "pdfx.color.devicen_colorants",
+        "pdfx.color.spot_name_confusing",
+        "pdfx.content.unknown_operator",
+        "pdfx.content.bx",
+        "pdfx.intent",
+        "pdfx.limits.integer",
+        "pdfx.filter.allowed",
+    ] {
+        assert!(first.contains(rule), "{rule}: {first}");
+    }
+    for _ in 0..8 {
+        assert_eq!(json(), first);
+    }
+}
+
+#[test]
+fn deterministic_report_p5() {
+    // Brief П3в–П6, "Every stage": font, name and JPX mutations of stage C — a non-embedded
+    // font shown, the colorant `/Spot` spelled with raw bytes and not UTF-8, a JPX image
+    // with two `colr` boxes (`pdfe-jpx` fixture).
+    let mut b = painted();
+    b.page = b.page.replace("/Spot", "/Caf\u{e9}#C3#28");
+    swap(
+        &mut b.page,
+        "/ExtGState",
+        "/Font << /F0 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> \
+         /XObject << /Im0 15 0 R >> /ExtGState",
+    );
+    paint(
+        &mut b,
+        &format!("{PAINTED} BT /F0 12 Tf (A) Tj ET q 1 0 0 1 0 0 cm /Im0 Do Q"),
+    );
+    let path = format!(
+        "{}/../pdfe-jpx/tests/fixtures/two_colr.jp2",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let hex: String = std::fs::read(path)
+        .unwrap()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
+        + ">";
+    b.extra.push(stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceCMYK \
+         /Filter [/ASCIIHexDecode /JPXDecode]",
+        &hex,
+    ));
+    let json = || serde_json::to_string(&b.report(None)).unwrap();
+    let first = json();
+    for rule in [
+        "pdfx.font.embedded",
+        "pdfx.name.utf8",
+        "pdfx.name.escaped",
+        "pdfx.jpx.colr_count",
+    ] {
+        assert!(first.contains(rule), "{rule}: {first}");
+    }
+    for _ in 0..8 {
+        assert_eq!(json(), first);
+    }
+}

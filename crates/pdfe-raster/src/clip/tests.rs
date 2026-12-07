@@ -1,0 +1,271 @@
+//! Обтравка по `research/21` §5. Случаи с номерами — строки таблицы §9.3 (замеры gs
+//! 10.08.0): обтравка ставится путём до `W n`, затем `0 0 100 100 re f` внутри неё.
+//! Остальное — отношения.
+
+use super::*;
+use crate::fill::fill;
+use crate::outline::outline;
+use crate::testing::{CIRCLE, Page, Summary, count_and_box, page, parse, rows};
+
+/// Обтравка цепочкой путей, затем заливка всей страницы.
+fn clipped(p: &Page, clips: &[&str]) -> Runs {
+    let frame = p.frame();
+    let limits = Limits::default();
+    let mut area = p.clip();
+    for content in clips {
+        let (path, rule) = parse(p, content);
+        if let Some((next, _)) = clip(&area, &path, rule, 1.0, &frame, &limits).unwrap() {
+            area = next;
+        }
+    }
+    let (path, rule) = parse(p, "0 0 100 100 re f");
+    let f = Fill {
+        rule,
+        coverage: Coverage::AnyPart,
+        variant: crate::Variant::Opaque,
+        flatness: 1.0,
+        clip: &area,
+        frame: &frame,
+        limits: &limits,
+    };
+    fill(&path, &f).unwrap().0
+}
+
+/// §9.3 G: обтравки с точным итогом.
+#[test]
+fn exact_cases() {
+    let p = page(72, 100.0);
+    let cases: &[(&str, &[&str], Runs)] = &[
+        (
+            "G01",
+            &["20.3 20.6 40 40 re W n"],
+            rows(&[(39, 79, &[(20, 60)])]),
+        ),
+        (
+            "G04",
+            &["10 10 80 80 re 30 30 40 40 re W* n"],
+            rows(&[
+                (10, 29, &[(10, 89)]),
+                (30, 69, &[(10, 29), (70, 89)]),
+                (70, 89, &[(10, 89)]),
+            ]),
+        ),
+        (
+            "G05",
+            &["10 10 80 80 re 30 30 40 40 re W n"],
+            rows(&[(10, 89, &[(10, 89)])]),
+        ),
+        (
+            "G08",
+            &["10 50 20 0 re W n"],
+            rows(&[(50, 50, &[(10, 29)])]),
+        ),
+        ("G09", &["10 50 m W n"], Runs::default()),
+        ("G10", &["W n"], rows(&[(0, 99, &[(0, 99)])])),
+        ("G11", &["10 10 m 10 60 l W n"], Runs::default()),
+        (
+            "G12",
+            &["10.5 10 m 10.5 60 l W n"],
+            rows(&[(40, 89, &[(10, 10)])]),
+        ),
+        (
+            "G14",
+            &["10 10 20 20 re W 50 50 10 10 re n"],
+            rows(&[(40, 49, &[(50, 59)]), (70, 89, &[(10, 29)])]),
+        ),
+        (
+            "G15",
+            &["20 20 40 40 re W n"],
+            rows(&[(40, 79, &[(20, 59)])]),
+        ),
+        (
+            "G16",
+            &["20.00390625 20.00390625 39.9921875 39.9921875 re W n"],
+            rows(&[(40, 79, &[(20, 59)])]),
+        ),
+        (
+            "G17",
+            &["19.99609375 19.99609375 40.0078125 40.0078125 re W n"],
+            rows(&[(39, 80, &[(19, 60)])]),
+        ),
+    ];
+    for (name, clips, expected) in cases {
+        assert_eq!(&clipped(&p, clips), expected, "{name}");
+    }
+}
+
+/// §9.3 G: число пикселей и рамка.
+#[test]
+fn counted_cases() {
+    let p = page(72, 100.0);
+    let circle = format!("{CIRCLE} W n");
+    let cases: Vec<(&str, Vec<&str>, Summary)> = vec![
+        (
+            "G02",
+            vec!["20 20 m 80 30 l 50 80 l h W n"],
+            (1745, (20, 79), (20, 79)),
+        ),
+        (
+            "G03",
+            vec![
+                "20 20 m 80 30 l 50 80 l h W n",
+                "30 10 m 90 60 l 10 70 l h W n",
+            ],
+            (1321, (34, 78), (24, 71)),
+        ),
+        ("G13", vec![circle.as_str()], (5140, (10, 89), (10, 89))),
+    ];
+    for (name, clips, expected) in &cases {
+        assert_eq!(count_and_box(&clipped(&p, clips)), *expected, "{name}");
+    }
+}
+
+/// Отношение: прямоугольник по §5.2 и по §5.3 — одно множество (§5.3, последняя
+/// строка), кроме вырожденных; обтравка-прямоугольник хранится прямоугольником.
+#[test]
+fn rect_rule_equals_general() {
+    let p = page(72, 100.0);
+    let frame = p.frame();
+    let limits = Limits::default();
+    let old = p.clip();
+    let mut state = 3u64;
+    let mut coord = |span: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) % (span * 256)) as f64 / 256.0
+    };
+    for _ in 0..300 {
+        let mut path = Path::new(p.matrix);
+        let (x, y) = (coord(80), coord(80));
+        path.rect(x, y, coord(30) + 0.01, coord(30) + 0.01);
+        let (by_rect, _) = clip(&old, &path, Rule::NonZero, 1.0, &frame, &limits)
+            .unwrap()
+            .unwrap();
+        let o = outline(&path, Method::Exact, 1.0, &frame, &limits).unwrap();
+        let (runs, _) = general(
+            &o,
+            &old,
+            Rule::NonZero,
+            Coverage::AnyPart,
+            1.0,
+            &frame,
+            &limits,
+        )
+        .unwrap();
+        let Area::Rect(rect) = by_rect else {
+            panic!("прямоугольник по §5.2");
+        };
+        assert_eq!(Runs::from_rect(&rect), runs);
+        assert_eq!(normalize(runs), Area::Rect(rect));
+    }
+}
+
+/// Отношение (бриф S1-18, Р9): обтравка с покрытием «центр» — множество заливки того
+/// же пути с покрытием «центр» внутри старой обтравки; прямоугольник §5.2 её не
+/// касается — у прямоугольника с дробными краями «центр» уже «любой части».
+#[test]
+fn center_clip_is_center_fill() {
+    let p = page(72, 100.0);
+    let frame = p.frame();
+    let limits = Limits::default();
+    let old = Area::Rect(PixelRect {
+        x0: 5,
+        y0: 5,
+        x1: 95,
+        y1: 95,
+    });
+    for content in [
+        "20.3 20.6 40 40 re W n",
+        "10 10 m 90 15 l 50 90 l h 30 30 m 30 60 l 60 30 l h W n",
+        CIRCLE,
+    ] {
+        let (path, rule) = parse(&p, content);
+        let (center, _) = clip_with(&old, &path, rule, Coverage::Center, 1.0, &frame, &limits)
+            .unwrap()
+            .unwrap();
+        let f = Fill {
+            rule,
+            coverage: Coverage::Center,
+            variant: crate::Variant::Opaque,
+            flatness: 1.0,
+            clip: &old,
+            frame: &frame,
+            limits: &limits,
+        };
+        let (want, _) = fill(&path, &f).unwrap();
+        assert_eq!(
+            center.cut(&Runs::from_rect(&old.outer())),
+            want,
+            "{content}"
+        );
+        let (any, _) = clip(&old, &path, rule, 1.0, &frame, &limits)
+            .unwrap()
+            .unwrap();
+        assert_ne!(any, center, "{content}");
+    }
+}
+
+/// §4.2 п. 2 до спрямления: обтравка кривой ниже страницы — пустое множество без
+/// записи точек и без работы; та же кривая на странице спрямляется.
+#[test]
+fn invisible_clip_is_not_flattened() {
+    let p = page(72, 100.0);
+    let frame = p.frame();
+    let limits = Limits::default();
+    let old = p.clip();
+    let run = |y: f64| {
+        let content = format!("10 {y} m 2000 {b} -2000 {b} 90 {y} c h W n", b = y + 50.0);
+        let (path, rule) = parse(&p, &content);
+        clip(&old, &path, rule, 0.2, &frame, &limits)
+            .unwrap()
+            .unwrap()
+    };
+    let (area, work) = run(-60.0);
+    assert!(area.is_empty());
+    assert_eq!(work, Work::default());
+    let (area, work) = run(10.0);
+    assert!(!area.is_empty() && work.edges > 200);
+}
+
+/// Отношение: `W n` прямоугольником больше страницы — то же, что без обтравки (A2).
+#[test]
+fn page_sized_clip_changes_nothing() {
+    let p = page(72, 100.0);
+    assert_eq!(clipped(&p, &["-10 -10 300 300 re W n"]), clipped(&p, &[]));
+}
+
+/// Кеш: запись живёт, пока узел держит кто-то кроме кеша; сверх ёмкости вытесняется
+/// давно не нужная.
+#[test]
+fn cache_drops_unowned_and_old() {
+    let area = |w: i32| {
+        Arc::new(Area::Rect(PixelRect {
+            x0: 0,
+            y0: 0,
+            x1: w,
+            y1: 1,
+        }))
+    };
+    let mut cache: ClipCache<u32> = ClipCache::new(2, u64::MAX);
+    let (a, b, c) = (Arc::new(1), Arc::new(2), Arc::new(3));
+    cache.insert(Arc::clone(&a), area(1));
+    cache.insert(Arc::clone(&b), area(2));
+    assert_eq!(cache.get(&a).as_deref(), Some(&*area(1)));
+    // b — давно не нужная: уходит при вставке третьей.
+    cache.insert(Arc::clone(&c), area(3));
+    assert_eq!(cache.len(), 2);
+    assert!(cache.get(&b).is_none());
+    assert!(cache.get(&a).is_some() && cache.get(&c).is_some());
+    // Узел a больше никто не держит — запись снимается.
+    drop(a);
+    cache.sweep();
+    assert_eq!(cache.len(), 1);
+    assert!(cache.get(&c).is_some());
+    // Предел байтов: остаётся одна последняя запись.
+    let mut small: ClipCache<u32> = ClipCache::new(8, 1);
+    small.insert(Arc::clone(&b), area(1));
+    small.insert(Arc::clone(&c), area(2));
+    assert_eq!(small.len(), 1);
+    assert!(small.get(&c).is_some());
+}

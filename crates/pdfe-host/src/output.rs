@@ -1,0 +1,304 @@
+//! Приёмник выходов механизма (бриф S1-46, Р3): файлы по имени пишутся потоком и
+//! фиксируются пачкой. Порта здесь нет: порт — понятие продукта, его приставку к текстам
+//! ошибок ставит переходник продукта.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::{Cursor, Seek, SeekFrom, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// An error of a sink or of a file name: a code and a text; the codes are the same as in the
+/// product report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error {
+    /// The code, for example `output.name`.
+    pub code: Cow<'static, str>,
+    /// The text for a human.
+    pub text: String,
+}
+
+impl Error {
+    /// Build an error from a code and a text.
+    pub fn new(code: impl Into<Cow<'static, str>>, text: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.text)
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// An output file opened by the sink: written as a stream, then committed ([`HostFile::commit`] — a
+/// flush to the medium).
+pub trait HostFile: Write + Seek + Send {
+    /// The file is complete: flush buffers and data to the medium.
+    fn commit(self: Box<Self>) -> std::io::Result<()>;
+}
+
+/// The kind of sink: the byte limit of the operation's outputs depends on it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SinkKind {
+    /// Files are held in the process memory.
+    Memory,
+    /// Files are written to the destination volume.
+    Disk,
+}
+
+/// The output sink: a new file by name.
+pub trait OutputSink: Send + Sync {
+    /// A new file `name`.
+    fn create(&self, name: &str) -> Result<Box<dyn HostFile>, Error>;
+
+    /// Free space on the destination volume in bytes; `None` — cannot be found out (or the files
+    /// are in memory).
+    fn free_space(&self) -> Option<u64> {
+        None
+    }
+
+    /// The kind of sink.
+    fn kind(&self) -> SinkKind;
+}
+
+/// Зафиксированные файлы приёмника в память: имя → байты.
+type Stored = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+
+/// An in-memory sink: a file is a buffer; on commit the buffer becomes the bytes of the file, taken
+/// by [`MemorySink::take`]. Without copying the bytes.
+#[derive(Clone, Default)]
+pub struct MemorySink {
+    files: Stored,
+}
+
+impl MemorySink {
+    /// An empty sink.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Take the bytes of the committed file `name`; if there is none — `None`.
+    pub fn take(&self, name: &str) -> Option<Vec<u8>> {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name)
+    }
+}
+
+impl fmt::Debug for MemorySink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = self
+            .files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        f.debug_struct("MemorySink").field("files", &count).finish()
+    }
+}
+
+impl OutputSink for MemorySink {
+    fn create(&self, name: &str) -> Result<Box<dyn HostFile>, Error> {
+        Ok(Box::new(MemoryFile {
+            name: name.to_string(),
+            cursor: Cursor::new(Vec::new()),
+            files: Arc::clone(&self.files),
+        }))
+    }
+
+    fn kind(&self) -> SinkKind {
+        SinkKind::Memory
+    }
+}
+
+/// Файл приёмника в память.
+struct MemoryFile {
+    name: String,
+    cursor: Cursor<Vec<u8>>,
+    files: Stored,
+}
+
+impl Write for MemoryFile {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.cursor.write(data)
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        self.cursor.write_all(data)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.cursor.flush()
+    }
+}
+
+impl Seek for MemoryFile {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.cursor.seek(pos)
+    }
+}
+
+impl HostFile for MemoryFile {
+    fn commit(self: Box<Self>) -> std::io::Result<()> {
+        let MemoryFile {
+            name,
+            cursor,
+            files,
+        } = *self;
+        // Без запаса роста: выходы держатся до записи, удвоение держало бы 2×.
+        let mut bytes = cursor.into_inner();
+        bytes.shrink_to_fit();
+        files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name, bytes);
+        Ok(())
+    }
+}
+
+/// A failure of the batch commit [`commit_all`].
+#[derive(Debug)]
+pub enum CommitError<L> {
+    /// The file with label `L` is not committed: an I/O error.
+    Write(L, std::io::Error),
+    /// The file flush was not performed.
+    NotRun,
+}
+
+/// Commit files as a batch: up to `threads` threads (at least one), each takes the next file;
+/// waiting for one file does not wait for another (parallel flush S1-37). The error is the first in
+/// file order, with the file label.
+pub fn commit_all<L: Send>(
+    files: Vec<(L, Box<dyn HostFile>)>,
+    threads: usize,
+) -> Result<(), CommitError<L>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    type Slot<L> = Mutex<Option<(L, Box<dyn HostFile>)>>;
+    type Done<L> = Mutex<Option<Result<(), (L, std::io::Error)>>>;
+    let workers = threads.max(1).min(files.len());
+    let slots: Vec<Slot<L>> = files.into_iter().map(|f| Mutex::new(Some(f))).collect();
+    let results: Vec<Done<L>> = slots.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(slot) = slots.get(index) else {
+                break;
+            };
+            let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let Some((label, file)) = taken else {
+                continue;
+            };
+            let result = file.commit().map_err(|err| (label, err));
+            if let Some(cell) = results.get(index) {
+                *cell.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            }
+        }
+    };
+    if workers <= 1 {
+        work();
+    } else {
+        std::thread::scope(|scope| {
+            let helpers: Vec<_> = (1..workers)
+                .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, work).ok())
+                .collect();
+            work();
+            for helper in helpers {
+                let _ = helper.join();
+            }
+        });
+    }
+    for cell in results {
+        match cell.into_inner().unwrap_or_else(PoisonError::into_inner) {
+            Some(Ok(())) => {}
+            Some(Err((label, err))) => return Err(CommitError::Write(label, err)),
+            None => return Err(CommitError::NotRun),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Файл в память: записанное потоком — байты файла после фиксации; повтор `take` —
+    /// `None`.
+    #[test]
+    fn memory_sink_keeps_committed_bytes() {
+        let sink = MemorySink::new();
+        assert_eq!(sink.kind(), SinkKind::Memory);
+        assert_eq!(sink.free_space(), None);
+        let mut a = sink.create("a.tif").unwrap();
+        let mut b = sink.create("b.tif").unwrap();
+        a.write_all(b"alpha").unwrap();
+        b.write_all(b"beta").unwrap();
+        a.seek(SeekFrom::Start(0)).unwrap();
+        a.write_all(b"A").unwrap();
+        assert_eq!(sink.take("a.tif"), None, "до фиксации байтов нет");
+        commit_all(vec![("a", a), ("b", b)], 4).unwrap();
+        assert_eq!(sink.take("a.tif").as_deref(), Some(&b"Alpha"[..]));
+        assert_eq!(sink.take("b.tif").as_deref(), Some(&b"beta"[..]));
+        assert_eq!(sink.take("a.tif"), None);
+    }
+
+    /// Файл, который не фиксируется.
+    struct Broken(Cursor<Vec<u8>>, std::io::ErrorKind);
+
+    impl Write for Broken {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for Broken {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    impl HostFile for Broken {
+        fn commit(self: Box<Self>) -> std::io::Result<()> {
+            Err(std::io::Error::from(self.1))
+        }
+    }
+
+    /// Ошибка пачки — первая по порядку файлов, при любом числе потоков; остальные файлы
+    /// пачки фиксируются.
+    #[test]
+    fn first_failure_by_file_order() {
+        for threads in [0, 1, 2, 8] {
+            let sink = MemorySink::new();
+            let files: Vec<(usize, Box<dyn HostFile>)> = vec![
+                (0, sink.create("0").unwrap()),
+                (
+                    1,
+                    Box::new(Broken(Cursor::default(), std::io::ErrorKind::StorageFull)),
+                ),
+                (2, sink.create("2").unwrap()),
+                (
+                    3,
+                    Box::new(Broken(Cursor::default(), std::io::ErrorKind::Other)),
+                ),
+            ];
+            match commit_all(files, threads) {
+                Err(CommitError::Write(label, err)) => {
+                    assert_eq!(label, 1, "потоков {threads}");
+                    assert_eq!(err.kind(), std::io::ErrorKind::StorageFull);
+                }
+                other => panic!("потоков {threads}: {other:?}"),
+            }
+            assert_eq!(sink.take("2").as_deref(), Some(&b""[..]));
+        }
+        assert!(commit_all(Vec::<((), Box<dyn HostFile>)>::new(), 4).is_ok());
+    }
+}

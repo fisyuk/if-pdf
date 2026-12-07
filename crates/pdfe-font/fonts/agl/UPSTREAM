@@ -1,0 +1,12 @@
+# Adobe Glyph List (бриф S1-18, Р6): glyphlist.txt и LICENSE.md (BSD-3)
+# zapfdingbats.txt (бриф S1-74, Р4) — с того же коммита, имена ZapfDingbats (D.6) → юникод.
+# побайтно из репозитория на закреплённом коммите; суммы — SHA256SUMS.
+# Берутся строки с одним кодом; 81 строка с несколькими пропускается.
+name agl-aglfn
+commit 4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6
+url https://github.com/adobe-type-tools/agl-aglfn
+glyphlist https://raw.githubusercontent.com/adobe-type-tools/agl-aglfn/4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6/glyphlist.txt
+zapfdingbats https://raw.githubusercontent.com/adobe-type-tools/agl-aglfn/4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6/zapfdingbats.txt
+zapfdingbats-date 2026-12-05
+license https://raw.githubusercontent.com/adobe-type-tools/agl-aglfn/4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6/LICENSE.md
+date 2026-11-28

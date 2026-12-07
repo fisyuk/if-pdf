@@ -1,0 +1,1066 @@
+//! Stroking by the rules of Ghostscript 10.08.0 (`docs/research/22_gs_stroke_rules.md`; brief
+//! S1-24, R1–R7, R13–R15): geometry with no knowledge of PDF.
+//!
+//! The order of one stroke is §2: the decision 'the whole stroke is thin' (§4.1), flattening of
+//! curves (§9), dash (§10), then a pass over the segments of each subpath: width vectors (§3),
+//! stroke adjust and the recogniser (§5), the piece of a segment with start and end (§6–§8, §11). A
+//! thin segment is drawn by its own drawer (§4.2), a thick piece is painted at once by the S1-14
+//! fill (§12). Segments and pieces are generated as a stream: the path of the strokes is not
+//! accumulated (R2). Everything that grows with data is counted before generation (R14).
+//!
+//! References `§` in this module are to the sections of `research/22`.
+
+mod adjust;
+mod dash;
+mod geom;
+mod piece;
+/// Тестовая машинка равносильного входа gs (ревью диффа шагов 4–5, п. 7): не рабочий API.
+#[doc(hidden)]
+pub mod record;
+mod source;
+mod thin;
+mod walk;
+
+use crate::guard::Frame;
+use crate::limits::{Error, Limits, Work, check};
+use crate::path::Path;
+use crate::region::{Area, Builder, Runs};
+
+/// A line cap (`J`, `/LC`; §1, §6). `Triangle` is code 3, a gs extension.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cap {
+    Butt,
+    Round,
+    Square,
+    Triangle,
+}
+
+/// A join (`j`, `/LJ`; §1, §7). `None` is code 3 ('no join'), `Triangle` is code 4; both are gs
+/// extensions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Join {
+    Miter,
+    Round,
+    Bevel,
+    None,
+    Triangle,
+}
+
+/// A dash as gs reads it (§1, §10.1): elements in `f32`, the phase in `double`. An empty array is a
+/// solid line (`None` in [`Stroke::dash`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Dash<'a> {
+    pub array: &'a [f32],
+    pub phase: f64,
+}
+
+/// Stroke limits per page (brief R14), inclusive. The count is kept by the caller in
+/// [`StrokeWork`]: the limit is checked against the accumulated count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StrokeLimits {
+    /// Stroke segments after flattening and dash, with zero ones, and the elements of the dash
+    /// array — once per stroke (intermediate diff review, item 2).
+    pub segments: u64,
+    /// Piece edges: polygons, arcs, contours 'under the join'.
+    pub edges: u64,
+    /// Pixels of thin segments inside the clip box — an estimate before the enumeration (security
+    /// review of step 2, item 2).
+    pub thin_pixels: u64,
+}
+
+impl Default for StrokeLimits {
+    fn default() -> Self {
+        StrokeLimits {
+            segments: 1 << 26,
+            edges: 1 << 30,
+            thin_pixels: 1 << 32,
+        }
+    }
+}
+
+/// The largest half-width of a stroke and the reach of a sharp join in pixels (brief R13, R14:
+/// `stroke_width`); a constant.
+pub const STROKE_WIDTH: f64 = 1_099_511_627_776.0;
+
+/// Parameters of one stroke.
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke<'a> {
+    /// |w| as gs reads it; half-width `hw = f32(|w|/2)` (§1).
+    pub width: f32,
+    pub cap: Cap,
+    pub join: Join,
+    /// `M` as gs reads it; less than 1 means 1 (§1).
+    pub miter: f32,
+    pub dash: Option<Dash<'a>>,
+    /// Stroke adjust: `/SA`, `false` by default (ISO 32000-1, Table 52: 'Initial value: false', the
+    /// parameter is device independent). With the adjustment, a non-zero width that is thin for gs
+    /// is a one-pixel line (§10.6.5), a gs thin path.
+    pub adjust: bool,
+    /// The gs stroke adjust: when `/SA` is not set, gs turns the adjustment on below 150 dpi
+    /// (`research/22` §1). Only for counting [`StrokeWork::gs_differs`]: where it differs from
+    /// `adjust` and the adjustment is applicable to the segment (§5.1) — a known divergence.
+    pub gs_adjust: bool,
+    /// The gs mode — only for comparison (the test stand, tests; diff review of steps 4–5 of S1-24,
+    /// item 2): where the ISO 32000-1 rule replaced the gs rule ([`StrokeWork::gs_differs`]), the
+    /// gs rule applies: a non-zero width that is thin for gs goes by the thin path at any `adjust`,
+    /// a dash finer than the gs threshold is solid, after a gap `a[0]` at a vertex it is `a[0]`.
+    /// The caller puts the gs adjustment ([`Stroke::gs_adjust`]) into `adjust` itself. The
+    /// divergence count in the gs mode is 0.
+    pub gs: bool,
+    /// A stroke in a Type 3 glyph: ISO 32000-1 does not specify glyph rasterization (§10.6.4, last
+    /// paragraph) — a non-zero width that is thin for gs goes by the thin path, as in gs.
+    pub glyph: bool,
+    /// The state flatness before the clamp `research/21` §3.1.
+    pub flatness: f64,
+    /// The painting variant of pieces and of a thin line ([`crate::Variant`]).
+    pub variant: crate::Variant,
+    /// R₀ is the reflection flag of the default device matrix (§3).
+    pub reflected: bool,
+    /// The clip at the moment of drawing.
+    pub clip: &'a Area,
+    pub frame: &'a Frame,
+    /// The fill limits of pieces (S1-14). `work` is the remainder of the page work limit that the
+    /// caller puts: the pieces of this stroke spend it together, each next one gets the remainder
+    /// minus the work of the previous ones (`Limits::work`, `Work::total`); after the call the
+    /// caller adds the increment [`StrokeWork::fill`] to the page count. `memory` is per piece.
+    pub fill_limits: &'a Limits,
+    pub limits: &'a StrokeLimits,
+}
+
+/// The memory of the 'gradient from strokes' recogniser (§5.4): lives with the page device and
+/// outlives strokes (brief R8).
+#[derive(Clone, Debug, Default)]
+pub struct Gradient {
+    memory: Option<adjust::Memory>,
+}
+
+impl Gradient {
+    /// Erase the memory: a fill, the start of an image or of text on a page with transparency
+    /// (§5.4; brief R8).
+    pub fn forget(&mut self) {
+        self.memory = None;
+    }
+
+    /// A fill, image or text on a page without transparency: the memory stays, its trigger is
+    /// counted in [`StrokeWork::gradient_after`] (brief R8).
+    pub fn event(&mut self) {
+        if let Some(memory) = &mut self.memory {
+            memory.before_event = true;
+        }
+    }
+}
+
+/// The stroke count of a page (brief R14): accumulated over all strokes, the limits are checked
+/// against it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct StrokeWork {
+    /// Segments after flattening and dash, with zero ones (an estimate before generation), plus the
+    /// length of the dash array for each stroke with a dash: the array is walked whole when parsing
+    /// (§10.1, §10.2).
+    pub segments: u64,
+    /// Piece edges (an estimate before the fill).
+    pub edges: u64,
+    /// Painted pieces.
+    pub pieces: u64,
+    /// Pixels of thin segments inside the clip box (before drawing).
+    pub thin_pixels: u64,
+    /// The box of the contour of the last stroke (`research/27` §17.5: pieces, contours 'under the
+    /// join' and polygons of thin segments §17.4 — 1 px across, ends by `J`, adjustment) in
+    /// `fixed`: `[x0, y0, x1, y1]`. In gs under a soft mask this is the box of the temporary group:
+    /// pixels of the thin line outside it are lost, it does not cut pieces. `None` — the stroke had
+    /// no thin line without a flag (nothing to cut).
+    pub thin_frame: Option<[i64; 4]>,
+    /// The work of piece fills: `edges`, `records` are sums, `memory` is the largest per piece.
+    pub fill: Work,
+    /// The largest memory of the union of pieces ([`stroke_area`]) in bytes.
+    pub memory: u64,
+    /// Recogniser triggers by the memory written before a fill, image or text (brief R8).
+    pub gradient_after: u64,
+    /// The stroke went beyond the gs working range: its own rule R13 (`pdf.gs_limit`).
+    pub beyond_gs: bool,
+    /// Strokes where the standard's rule replaced the gs rule — a known divergence from the
+    /// reference (Ilya's decision 2026-11-29 'the standard outranks gs'; `research/22` §13): the
+    /// gap `a[0]` of an odd array ended at a vertex (ISO 32000-1 §8.4.3.6), a dash finer than the
+    /// gs threshold (§10.2; §8.4.3.6), a non-zero width that is thin for gs, without the adjustment
+    /// outside a Type 3 glyph (§4.1, §3 item 6: in gs a thin path, by ISO 32000-1 §10.6.4 every
+    /// touched pixel), the gs adjustment when `/SA` is not set ([`Stroke::gs_adjust`]; Table 52).
+    /// Pixels of such a stroke may differ from gs; analysis — `docs/tasks/S1-24/measurements.md`
+    /// §8. In the gs mode ([`Stroke::gs`]) it is 0.
+    pub gs_differs: u64,
+}
+
+/// A stroke of the path `path`: every piece and thin segment goes to `out` in the order of §2,
+/// already clipped (brief R7). An opaque colour paints each at once: the result is the union (§12).
+pub fn stroke(
+    path: &Path,
+    s: &Stroke<'_>,
+    memory: &mut Gradient,
+    spent: &mut StrokeWork,
+    out: &mut dyn FnMut(&Runs) -> Result<(), Error>,
+) -> Result<(), Error> {
+    source::run(path, s, memory, spent, out)
+}
+
+/// The stroke region: the union of pieces and thin segments (brief R7) — for stroking with a
+/// pattern (S1-19) and for transparency (S1-20). The memory of the union is checked against the
+/// `memory` limit of the fill ([`Stroke::fill_limits`]) before every allocation and accumulated in
+/// [`StrokeWork::memory`] (brief R14).
+pub fn stroke_area(
+    path: &Path,
+    s: &Stroke<'_>,
+    memory: &mut Gradient,
+    spent: &mut StrokeWork,
+) -> Result<Runs, Error> {
+    let mut union = Union::new(s.fill_limits.memory);
+    let got =
+        stroke(path, s, memory, spent, &mut |runs| union.add(runs)).and_then(|()| union.finish());
+    spent.memory = spent.memory.max(union.peak);
+    let area = got?;
+    spent.memory = spent.memory.max(area.memory());
+    Ok(area)
+}
+
+/// Байтов на отрезок накопителя объединения.
+const SPAN: u64 = std::mem::size_of::<(i32, i32, i32)>() as u64;
+
+/// Накопитель объединения: отрезки строк копятся и время от времени сливаются, так что
+/// память не больше нескольких размеров итога.
+struct Union {
+    spans: Vec<(i32, i32, i32)>,
+    /// Отрезков после последнего слияния.
+    merged: usize,
+    peak: u64,
+    /// Предел `memory` заливки — остаток памяти страницы (бриф Р14; промежуточное ревью
+    /// диффа, п. 5).
+    limit: u64,
+}
+
+impl Union {
+    fn new(limit: u64) -> Union {
+        Union {
+            spans: Vec::new(),
+            merged: 0,
+            peak: 0,
+            limit,
+        }
+    }
+
+    /// Память `bytes` — до выделения: предел, затем наибольшее.
+    fn charge(&mut self, bytes: u64) -> Result<(), Error> {
+        check("memory", bytes, self.limit)?;
+        self.peak = self.peak.max(bytes);
+        Ok(())
+    }
+
+    fn add(&mut self, runs: &Runs) -> Result<(), Error> {
+        let need = runs.spans();
+        if self.spans.len() + need > 2 * self.merged + 65_536 {
+            self.merge()?;
+        }
+        let count = self.spans.len().saturating_add(need);
+        self.charge((count.max(self.spans.capacity()) as u64).saturating_mul(SPAN))?;
+        crate::limits::reserve(&mut self.spans, need)?;
+        for (row, spans) in runs.rows() {
+            for [a, z] in spans {
+                self.spans.push((row, *a, *z));
+            }
+        }
+        self.peak = self.peak.max(self.spans.capacity() as u64 * SPAN);
+        Ok(())
+    }
+
+    /// Сортировка и слияние касающихся отрезков строки; слитый вектор строится рядом с
+    /// прежним — его память тоже до выделения.
+    fn merge(&mut self) -> Result<(), Error> {
+        let len = self.spans.len();
+        self.charge(((self.spans.capacity() + len) as u64).saturating_mul(SPAN))?;
+        self.spans.sort_unstable();
+        let mut out: Vec<(i32, i32, i32)> = Vec::new();
+        crate::limits::reserve(&mut out, len)?;
+        for &(row, a, z) in &self.spans {
+            match out.last_mut() {
+                Some(last) if last.0 == row && a <= last.2 => last.2 = last.2.max(z),
+                _ => out.push((row, a, z)),
+            }
+        }
+        self.spans = out;
+        self.merged = self.spans.len();
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<Runs, Error> {
+        self.merge()?;
+        let (Some(&(top, ..)), Some(&(bottom, ..))) = (self.spans.first(), self.spans.last())
+        else {
+            return Ok(Runs::default());
+        };
+        // Итог рядом с накопителем: смещения строк (`u32`) и отрезки (`[i32; 2]`).
+        let rows = (i64::from(bottom) - i64::from(top) + 2) as u64;
+        let output = rows
+            .saturating_mul(4)
+            .saturating_add(self.spans.len() as u64 * 8);
+        self.charge((self.spans.capacity() as u64 * SPAN).saturating_add(output))?;
+        let mut b = Builder::new(top);
+        let mut row = top;
+        let mut buf: Vec<(i64, i64)> = Vec::new();
+        for &(r, a, z) in &self.spans {
+            if r != row {
+                b.row(row, &mut buf);
+                row = r;
+            }
+            buf.push((i64::from(a), i64::from(z)));
+        }
+        b.row(row, &mut buf);
+        Ok(b.finish())
+    }
+}
+
+/// Предел `what` по накопленному: `spent + need`.
+fn charge(what: &'static str, spent: &mut u64, need: u64, limit: u64) -> Result<(), Error> {
+    let total = spent.saturating_add(need);
+    check(what, total, limit)?;
+    *spent = total;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guard::FRAME_MARGIN;
+    use crate::region::PixelRect;
+
+    const PAGE: PixelRect = PixelRect {
+        x0: 0,
+        y0: 0,
+        x1: 100,
+        y1: 100,
+    };
+
+    fn run(path: &Path, width: f32, limits: &StrokeLimits) -> (Result<Runs, Error>, StrokeWork) {
+        run_dash(path, width, limits, None)
+    }
+
+    fn run_dash(
+        path: &Path,
+        width: f32,
+        limits: &StrokeLimits,
+        dash: Option<Dash<'_>>,
+    ) -> (Result<Runs, Error>, StrokeWork) {
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let s = Stroke {
+            width,
+            cap: Cap::Round,
+            join: Join::Round,
+            miter: 10.0,
+            dash,
+            adjust: false,
+            gs_adjust: false,
+            gs: false,
+            glyph: false,
+            flatness: 1.0,
+            variant: crate::Variant::Opaque,
+            reflected: true,
+            clip: &clip,
+            frame: &frame,
+            fill_limits: &Limits::default(),
+            limits,
+        };
+        let mut spent = StrokeWork::default();
+        let got = stroke_area(path, &s, &mut Gradient::default(), &mut spent);
+        (got, spent)
+    }
+
+    fn device(points: &[(f64, f64)]) -> Path {
+        let mut p = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        p.move_to(points[0].0, points[0].1);
+        for q in &points[1..] {
+            p.line_to(q.0, q.1);
+        }
+        p
+    }
+
+    /// Тонкий отрезок под прозрачностью — многоугольник с подгонкой (`research/27` §17.4
+    /// п. 2, П2): горизонталь на целом y без подгонки — в строке выше, с подгонкой — в
+    /// своей; подгонка gs при незаданном `/SA` (`gs_adjust`) многоугольник двигает — счёт
+    /// расхождения, как у куска. Наклонный многоугольник подгонка не двигает, а тонкую
+    /// линию без признака gs не подгоняет никогда (§17.6) — там счёта нет, хотя
+    /// `adjust` ≠ `gs_adjust` (ревью диффа шага 5в, п. 1).
+    #[test]
+    fn transparent_thin_adjust_counts_differs() {
+        let path = device(&[(10.0, 40.0), (60.0, 40.0)]);
+        let slant = device(&[(10.0, 40.0), (60.0, 47.3)]);
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let go = |path: &Path, variant: crate::Variant, adjust: bool, gs_adjust: bool| {
+            let s = Stroke {
+                width: 0.0,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                miter: 10.0,
+                dash: None,
+                adjust,
+                gs_adjust,
+                gs: false,
+                glyph: false,
+                flatness: 1.0,
+                variant,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &Limits::default(),
+                limits: &limits,
+            };
+            let mut spent = StrokeWork::default();
+            let runs = stroke_area(path, &s, &mut Gradient::default(), &mut spent).unwrap();
+            (runs.bounds().map(|b| (b.y0, b.y1)), spent.gs_differs)
+        };
+        let t = crate::Variant::Transparent;
+        assert_eq!(go(&path, t, false, true), (Some((39, 40)), 1));
+        assert_eq!(go(&path, t, true, true), (Some((40, 41)), 0));
+        assert_eq!(go(&path, t, false, false), (Some((39, 40)), 0));
+        // Наклонный: подгонка его не меняет — пиксели те же, счёта нет.
+        assert_eq!(go(&slant, t, false, true), go(&slant, t, true, true));
+        assert_eq!(go(&slant, t, false, true).1, 0);
+        // Без признака — тонкая линия §4.2: подгонки нет ни у gs, ни у движка.
+        let o = crate::Variant::Opaque;
+        assert_eq!(go(&path, o, false, true), go(&path, o, true, true));
+        assert_eq!(go(&path, o, false, true).1, 0);
+        assert_eq!(go(&slant, o, false, true).1, 0);
+    }
+
+    /// Нулевые отрезки пропускаются (§11.1): хвостовой нулевой отрезок не отменяет конец по
+    /// `J` у тонкого многоугольника под прозрачностью (`research/27` §17.4 п. 3; ревью
+    /// диффа шага 5в, п. 6) — пиксели и рамка контура те же, что без него; так же с
+    /// нулевым отрезком в начале и в середине ломаной.
+    #[test]
+    fn transparent_thin_end_cap_survives_zero_segment() {
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let go = |points: &[(f64, f64)], cap: Cap, variant: crate::Variant| {
+            let s = Stroke {
+                width: 0.0,
+                cap,
+                join: Join::Miter,
+                miter: 10.0,
+                dash: None,
+                adjust: false,
+                gs_adjust: false,
+                gs: false,
+                glyph: false,
+                flatness: 1.0,
+                variant,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &Limits::default(),
+                limits: &limits,
+            };
+            let mut spent = StrokeWork::default();
+            let runs = stroke_area(&device(points), &s, &mut Gradient::default(), &mut spent);
+            (format!("{:?}", runs.unwrap()), spent.thin_frame)
+        };
+        let line = [(10.0, 40.5), (60.0, 40.5), (60.0, 70.25)];
+        let zeros: [&[(f64, f64)]; 3] = [
+            &[(10.0, 40.5), (60.0, 40.5), (60.0, 70.25), (60.0, 70.25)],
+            &[(10.0, 40.5), (10.0, 40.5), (60.0, 40.5), (60.0, 70.25)],
+            &[(10.0, 40.5), (60.0, 40.5), (60.0, 40.5), (60.0, 70.25)],
+        ];
+        for variant in [crate::Variant::Transparent, crate::Variant::Opaque] {
+            for cap in [Cap::Butt, Cap::Round, Cap::Square] {
+                let plain = go(&line, cap, variant);
+                for z in zeros {
+                    assert_eq!(go(z, cap, variant), plain, "{variant:?} {cap:?} {z:?}");
+                }
+            }
+        }
+        // Конец по `J` и правда виден: квадратный длиннее плоского.
+        let t = crate::Variant::Transparent;
+        assert_ne!(go(&line, Cap::Square, t).0, go(&line, Cap::Butt, t).0);
+    }
+
+    /// Общий путь обводки под прозрачностью (`research/27` §17.3) живёт, пока идёт его
+    /// заливка (ревью диффа шага 5в, п. 3): память в счёте — путь плюс заливка, заливке —
+    /// остаток предела. Предел, равный счёту, проходит с теми же пикселями; на байт меньше
+    /// — `Limit` `memory`.
+    #[test]
+    fn transparent_combined_path_memory_counted() {
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let array = [0.7f32, 0.5];
+        let mut path = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        for k in 0..12 {
+            let y = 5.0 + 7.5 * f64::from(k);
+            path.move_to(3.0, y);
+            path.line_to(96.0, y + 2.5);
+        }
+        let go = |memory: u64| {
+            let fill_limits = Limits {
+                memory,
+                ..Limits::default()
+            };
+            let s = Stroke {
+                width: 2.0,
+                cap: Cap::Round,
+                join: Join::Round,
+                miter: 10.0,
+                dash: Some(Dash {
+                    array: &array,
+                    phase: 0.0,
+                }),
+                adjust: false,
+                gs_adjust: false,
+                gs: false,
+                glyph: false,
+                flatness: 1.0,
+                variant: crate::Variant::Transparent,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &fill_limits,
+                limits: &limits,
+            };
+            let mut spent = StrokeWork::default();
+            let runs = stroke_area(&path, &s, &mut Gradient::default(), &mut spent);
+            (runs.map(|r| format!("{r:?}")), spent.fill.memory)
+        };
+        let (runs, counted) = go(u64::MAX);
+        assert!(runs.is_ok());
+        let limit_of = |memory: u64| match go(memory).0 {
+            Err(Error::Limit {
+                what: "memory",
+                need,
+                limit,
+            }) => (need, limit),
+            other => panic!("{memory}: ждали Limit memory, вышло {other:?}"),
+        };
+        // Предел, равный счёту, заливке мал: её проверка — оценка сверху. Отказ заливки — с
+        // пределом за вычетом пути: память пути B.
+        let b = counted - limit_of(counted).1;
+        assert!(b > 0 && b < counted, "{b} {counted}");
+        // Путь копится до B: на байт меньше — отказ на нём (нужно ровно B); при B и больше
+        // заливке — остаток.
+        assert_eq!(limit_of(b - 1), (b, b - 1));
+        assert_eq!(limit_of(b).1, 0);
+        assert_eq!(limit_of(b + 1000).1, 1000);
+    }
+
+    /// Ревью безопасности, п. 2: пиксели тонких отрезков — предел до перебора.
+    #[test]
+    fn thin_pixels_limit_before_painting() {
+        let limits = StrokeLimits {
+            thin_pixels: 50,
+            ..StrokeLimits::default()
+        };
+        let (got, spent) = run(&device(&[(1.0, 1.0), (90.0, 80.0)]), 0.0, &limits);
+        assert!(matches!(
+            got,
+            Err(Error::Limit {
+                what: "stroke_thin_pixels",
+                ..
+            })
+        ));
+        assert_eq!(spent.thin_pixels, 0);
+        let (got, _) = run(
+            &device(&[(1.0, 1.0), (90.0, 80.0)]),
+            0.0,
+            &StrokeLimits::default(),
+        );
+        // Почти горизонтальный: по пикселю в столбцах с центром в [1, 90).
+        assert_eq!(got.unwrap().count(), 89);
+    }
+
+    /// Ревью безопасности, п. 1: путь за ±2²³ px с дальними кривыми — счёт отрезков до
+    /// порождения, без копии точек (память объединения не тронута).
+    #[test]
+    fn far_curves_are_counted_before_points() {
+        let mut p = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        p.move_to(50.0, 50.0);
+        for i in 0..64 {
+            let y = 50.0 + f64::from(i);
+            p.curve_to(1e12, y, -1e12, y + 0.5, 50.0, y + 1.0);
+        }
+        let limits = StrokeLimits {
+            segments: 1000,
+            ..StrokeLimits::default()
+        };
+        let (got, spent) = run(&p, 2.0, &limits);
+        assert!(matches!(
+            got,
+            Err(Error::Limit {
+                what: "stroke_segments",
+                ..
+            })
+        ));
+        assert!(spent.beyond_gs);
+        assert_eq!((spent.segments, spent.pieces, spent.memory), (0, 0, 0));
+    }
+
+    /// Р13, A2: линия до 10⁹ px — те же пиксели, что та же линия, обрезанная рамкой
+    /// 2¹⁶ + 2R; 10³⁰ и бесконечность — без паники, два прогона равны.
+    #[test]
+    fn far_line_equals_cut_line() {
+        let limits = StrokeLimits::default();
+        let reach = 1.0 * std::f64::consts::SQRT_2;
+        let edge = 100.0 + FRAME_MARGIN + 2.0 * reach;
+        let (far, spent) = run(&device(&[(10.0, 50.0), (1e9, 50.3)]), 2.0, &limits);
+        let t = (edge - 10.0) / (1e9 - 10.0);
+        let cut = device(&[(10.0, 50.0), (edge, 50.0 + 0.3 * t)]);
+        let (near, _) = run(&cut, 2.0, &limits);
+        assert!(spent.beyond_gs);
+        assert_eq!(far.unwrap(), near.unwrap());
+        for x in [1e30, f64::INFINITY, f64::NAN] {
+            let path = device(&[(10.0, 50.0), (x, 60.0), (20.0, x)]);
+            let a = run(&path, 2.0, &limits).0;
+            let b = run(&path, 2.0, &limits).0;
+            assert_eq!(a, b);
+        }
+    }
+
+    /// A2: пунктир `[]` = без пунктира на ломаной, замкнутом подпути и кривой. Пунктир
+    /// мельче порога gs §10.2 (у gs — сплошная) идёт штрихами, как велит ISO 32000-1
+    /// §8.4.3.6 (стандарт сильнее gs, решение Ильи 2026-11-29), и считается в
+    /// `gs_differs`; крупный — не считается.
+    #[test]
+    fn empty_dash_equals_solid() {
+        let mut curve = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        curve.move_to(10.0, 10.0);
+        curve.curve_to(80.0, 5.0, 20.0, 90.0, 90.0, 90.0);
+        let mut closed = device(&[(10.0, 10.0), (60.0, 15.0), (30.0, 70.0)]);
+        closed.close();
+        let limits = StrokeLimits::default();
+        for path in [
+            device(&[(5.0, 5.0), (90.0, 40.0), (20.0, 80.0)]),
+            closed,
+            curve,
+        ] {
+            for width in [0.0, 3.0] {
+                let solid = run(&path, width, &limits).0.unwrap();
+                let dash = |array: &[f32], phase: f64| {
+                    run_dash(&path, width, &limits, Some(Dash { array, phase }))
+                        .0
+                        .unwrap()
+                };
+                assert_eq!(dash(&[], 0.0), solid);
+                assert_eq!(dash(&[], 7.5), solid);
+                assert_ne!(dash(&[5.0, 4.0], 0.0), solid);
+                let counted = |array: &[f32]| {
+                    run_dash(&path, width, &limits, Some(Dash { array, phase: 0.3 }))
+                        .1
+                        .gs_differs
+                };
+                // |det| = 1: порог gs — 0,5 px, при hw = 1,5 — 0,5/hw ≈ 0,33 px.
+                assert_eq!(counted(&[0.3, 0.2]), 1);
+                assert_eq!(counted(&[5.0, 4.0]), 0);
+            }
+        }
+    }
+
+    /// Пунктир мельче порога gs (§10.2) — те же пиксели, что его штрихи, записанные
+    /// подпутями (ISO 32000-1 §8.4.3.6): ломаная по осям, числа двоичные, границы штрихов
+    /// не на вершинах; одна вершина внутри штриха (стык), другая в промежутке (стыка
+    /// нет). Откат (сплошная при мелком пунктире) валит тест.
+    #[test]
+    fn small_dash_equals_its_dashes() {
+        let points: [(f64, f64); 4] = [(10.0, 20.0), (60.0, 20.0), (60.0, 70.0), (20.0, 70.0)];
+        let (array, phase) = ([0.25f32, 0.125], 0.0625f64);
+        // Точка на расстоянии `t` вдоль ломаной.
+        let at = |t: f64| {
+            let mut left = t;
+            for w in points.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let len = (b.0 - a.0).abs() + (b.1 - a.1).abs();
+                if left <= len {
+                    let k = left / len;
+                    return (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+                }
+                left -= len;
+            }
+            points[points.len() - 1]
+        };
+        let vertices = [50.0f64, 100.0];
+        let total = 140.0f64;
+        let period = 0.375f64;
+        let mut explicit = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        let mut k = 0.0f64;
+        loop {
+            let (a, b) = (k * period - phase, k * period - phase + 0.25);
+            if a >= total {
+                break;
+            }
+            let (a, b) = (a.max(0.0), b.min(total));
+            let p = at(a);
+            explicit.move_to(p.0, p.1);
+            for v in vertices {
+                if a < v && v < b {
+                    let q = at(v);
+                    explicit.line_to(q.0, q.1);
+                }
+            }
+            let q = at(b);
+            explicit.line_to(q.0, q.1);
+            k += 1.0;
+        }
+        let limits = StrokeLimits::default();
+        for width in [0.0, 3.0] {
+            let (dashed, spent) = run_dash(
+                &device(&points),
+                width,
+                &limits,
+                Some(Dash {
+                    array: &array,
+                    phase,
+                }),
+            );
+            assert_eq!(spent.gs_differs, 1);
+            let (own, spent) = run(&explicit, width, &limits);
+            assert_eq!(spent.gs_differs, 0);
+            assert_eq!(dashed.unwrap(), own.unwrap(), "{width}");
+        }
+    }
+
+    /// Промежуточное ревью диффа, п. 2: массив пунктира обходится на каждой обводке, и
+    /// его длина списывается в `stroke_segments` до разбора. Пунктир из 10⁶ элементов и
+    /// до 10⁵ обводок `0 0 m 0 0 l S`: `Limit` не позже обводки ⌊2²⁶ / 10⁶⌋ + 1, а не
+    /// через 10⁵ полных обходов массива (откат — без списания — тест валит на ней же).
+    #[test]
+    fn long_dash_array_is_charged_per_stroke() {
+        let array = vec![1.0f32; 1_000_000];
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let s = Stroke {
+            width: 1.0,
+            cap: Cap::Butt,
+            join: Join::Miter,
+            miter: 10.0,
+            dash: Some(Dash {
+                array: &array,
+                phase: 0.0,
+            }),
+            adjust: false,
+            gs_adjust: false,
+            gs: false,
+            glyph: false,
+            flatness: 1.0,
+            variant: crate::Variant::Opaque,
+            reflected: true,
+            clip: &clip,
+            frame: &frame,
+            fill_limits: &Limits::default(),
+            limits: &limits,
+        };
+        let path = device(&[(0.0, 0.0), (0.0, 0.0)]);
+        let bound = limits.segments / array.len() as u64 + 1;
+        let mut spent = StrokeWork::default();
+        let mut gradient = Gradient::default();
+        for n in 1..=100_000u64 {
+            match stroke(&path, &s, &mut gradient, &mut spent, &mut |_| Ok(())) {
+                Ok(()) => assert!(n < bound, "обводка {n} без Limit: массив не списан"),
+                Err(error) => {
+                    assert!(
+                        matches!(
+                            error,
+                            Error::Limit {
+                                what: "stroke_segments",
+                                ..
+                            }
+                        ),
+                        "{error:?}"
+                    );
+                    assert!(spent.segments <= limits.segments);
+                    return;
+                }
+            }
+        }
+        panic!("10⁵ обводок без Limit");
+    }
+
+    /// Ревью безопасности части 1: точный счёт кривой (`flatten::exact_count`) делит её
+    /// пополам — 2^(k−10) вызовов, и счёт подпутя не тратит работу, которую ограничивает.
+    /// (а) 10⁴ кривых через весь рабочий диапазон в ветке `f == 0` (k = 25): без выхода
+    /// из цикла по сумме — 10⁴ полных счетов; (б) дальний путь (Р13) с кривыми в рамке
+    /// разреза, k = 39: без проверки 2^k до счёта — 2^30 вызовов уже на первой кривой. Оба
+    /// — `Limit` `stroke_segments` быстрее порога (откат любой части тест валит).
+    #[test]
+    fn curve_count_stops_at_budget() {
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let go = |path: &Path, width: f32| {
+            let s = Stroke {
+                width,
+                cap: Cap::Butt,
+                join: Join::Round,
+                miter: 10.0,
+                dash: None,
+                adjust: false,
+                gs_adjust: false,
+                gs: false,
+                glyph: false,
+                flatness: 1.0,
+                variant: crate::Variant::Opaque,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &Limits::default(),
+                limits: &limits,
+            };
+            let mut spent = StrokeWork::default();
+            let start = std::time::Instant::now();
+            let got = stroke(path, &s, &mut Gradient::default(), &mut spent, &mut |_| {
+                Ok(())
+            });
+            (got, start.elapsed(), spent)
+        };
+        // Кривые туда и обратно вдоль y = 50; размах по y — 1 `fixed`: при `hw` ≥ 1 px
+        // часть допуска по y — 0, то есть `f = 0`, а k — по размаху концов.
+        let zigzag = |x: f64, n: usize| {
+            let mut p = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+            p.move_to(-x, 50.0);
+            for i in 0..n {
+                let (from, to, y) = if i % 2 == 0 {
+                    (-x, x, 50.0 + 1.0 / 256.0)
+                } else {
+                    (x, -x, 50.0)
+                };
+                let third = (to - from) / 3.0;
+                p.curve_to(from + third, 50.0, to - third, 50.0, to, y);
+            }
+            p
+        };
+        let limited = |got: &Result<(), Error>| {
+            matches!(
+                got,
+                Err(Error::Limit {
+                    what: "stroke_segments",
+                    ..
+                })
+            )
+        };
+        // (а) Концы в ±(2²³ − 1) px, внутри диапазона gs.
+        let (got, time, spent) = go(&zigzag(8_388_607.0, 10_000), 2.0);
+        assert!(limited(&got) && !spent.beyond_gs, "{got:?}");
+        assert!(time < LIMIT, "(а): {time:?}");
+        // (б) hw = 2³⁸ px: рамка разреза — ±2R ≈ ±7,8·10¹¹ px, кривые до ±10¹¹ px в ней.
+        let (got, time, spent) = go(&zigzag(1e11, 100), 549_755_813_888.0);
+        assert!(limited(&got) && spent.beyond_gs, "{got:?}");
+        assert!(time < LIMIT, "(б): {time:?}");
+    }
+
+    /// Промежуточное ревью диффа, п. 5: память объединения `stroke_area` сверяется с
+    /// пределом `memory` заливки до резерва. Пунктир поперёк страницы — много малых
+    /// кусков: при пределе ниже памяти объединения, но не ниже памяти куска, `stroke_area`
+    /// даёт `Limit` `memory`, а прямая покраска `stroke` с тем же пределом — нет; при
+    /// пределе, равном счёту, — та же область (откат проверки тест валит).
+    #[test]
+    fn union_memory_is_limited() {
+        let path = device(&[(1.0, 2.0), (99.0, 98.0), (2.0, 97.0), (98.0, 3.0)]);
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let array = [1.0f32, 1.0];
+        let go = |memory: u64, area: bool| {
+            let fill_limits = Limits {
+                memory,
+                ..Limits::default()
+            };
+            let s = Stroke {
+                width: 2.0,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                miter: 10.0,
+                dash: Some(Dash {
+                    array: &array,
+                    phase: 0.0,
+                }),
+                adjust: false,
+                gs_adjust: false,
+                gs: false,
+                glyph: false,
+                flatness: 1.0,
+                variant: crate::Variant::Opaque,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &fill_limits,
+                limits: &limits,
+            };
+            let mut spent = StrokeWork::default();
+            let got = if area {
+                stroke_area(&path, &s, &mut Gradient::default(), &mut spent)
+            } else {
+                stroke(&path, &s, &mut Gradient::default(), &mut spent, &mut |_| {
+                    Ok(())
+                })
+                .map(|()| Runs::default())
+            };
+            (got, spent)
+        };
+        let (whole, spent) = go(u64::MAX, true);
+        let whole = whole.unwrap();
+        let (piece, union) = (spent.fill.memory, spent.memory);
+        assert!(spent.pieces > 100 && 2 * piece < union, "{spent:?}");
+        let limit = union / 2;
+        let (got, _) = go(limit, true);
+        assert!(
+            matches!(got, Err(Error::Limit { what: "memory", .. })),
+            "{got:?}"
+        );
+        assert!(go(limit, false).0.is_ok());
+        assert_eq!(go(union, true).0.unwrap(), whole);
+    }
+
+    /// Режим gs (ревью диффа шагов 4–5, п. 2): пунктир мельче порога gs — сплошная,
+    /// ненулевая толщина тоньше пикселя — тонким путём, как `0 w`; счёта нет. Без режима —
+    /// штрихи и куски, счёт 1. Откат этих двух переключателей тест валит; ошибку `a[0]` в
+    /// режиме gs ловит `gs_mode_equals_gs_canon` (`tests/stroke_table.rs`, Ж41), подгонку
+    /// устройства в режиме gs — стенд и случайные страницы A3.
+    #[test]
+    fn gs_mode_takes_gs_rules() {
+        let path = device(&[(5.0, 5.0), (90.0, 40.0), (20.0, 80.0)]);
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let array = [0.3f32, 0.2];
+        let go = |width: f32, dashed: bool, gs: bool| {
+            let s = Stroke {
+                width,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                miter: 10.0,
+                dash: dashed.then_some(Dash {
+                    array: &array,
+                    phase: 0.0,
+                }),
+                adjust: false,
+                gs_adjust: false,
+                gs,
+                glyph: false,
+                flatness: 1.0,
+                variant: crate::Variant::Opaque,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &Limits::default(),
+                limits: &limits,
+            };
+            let mut spent = StrokeWork::default();
+            let runs = stroke_area(&path, &s, &mut Gradient::default(), &mut spent).unwrap();
+            (runs, spent.gs_differs)
+        };
+        let (solid, counted) = go(3.0, false, false);
+        assert_eq!(counted, 0);
+        assert_eq!(go(3.0, true, true), (solid.clone(), 0));
+        let (dashes, counted) = go(3.0, true, false);
+        assert!(dashes != solid && counted == 1);
+        let (zero, _) = go(0.0, false, false);
+        assert_eq!(go(0.5, false, true), (zero.clone(), 0));
+        let (pieces, counted) = go(0.5, false, false);
+        assert!(pieces != zero && counted == 1);
+    }
+
+    /// Ревью диффа шагов 4–5, п. 5 (принцип 7): у `0 w` при `M` за f32 вынос рамки
+    /// обводки — 0·∞ = NaN; обводка идёт так же, как при `M` 10 (тонкий путь от `M` не
+    /// зависит). Откат (без проверки конечности) — обводка молча пропадает, тест валит.
+    #[test]
+    fn zero_width_with_infinite_miter_is_drawn() {
+        let path = device(&[(10.0, 10.0), (80.0, 20.0), (30.0, 70.0)]);
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let go = |miter: f32| {
+            let s = Stroke {
+                width: 0.0,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                miter,
+                dash: None,
+                adjust: false,
+                gs_adjust: false,
+                gs: false,
+                glyph: false,
+                flatness: 1.0,
+                variant: crate::Variant::Opaque,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &Limits::default(),
+                limits: &limits,
+            };
+            stroke_area(
+                &path,
+                &s,
+                &mut Gradient::default(),
+                &mut StrokeWork::default(),
+            )
+            .unwrap()
+        };
+        let finite = go(10.0);
+        assert_ne!(finite, Runs::default());
+        assert_eq!(go(f32::INFINITY), finite);
+    }
+
+    /// Остаток предела работы `Limits::work` — на все куски обводки вместе: каждый кусок
+    /// укладывается в предел, а их сумма — нет.
+    #[test]
+    fn piece_work_shares_caller_budget() {
+        let path = device(&[
+            (10.0, 10.0),
+            (90.0, 12.0),
+            (12.0, 30.0),
+            (88.0, 50.0),
+            (15.0, 70.0),
+            (85.0, 90.0),
+        ]);
+        let limits = StrokeLimits::default();
+        let clip = Area::Rect(PAGE);
+        let frame = Frame::new(100, 100).unwrap();
+        let go = |work: u64| {
+            let fill_limits = Limits {
+                work,
+                ..Limits::default()
+            };
+            let s = Stroke {
+                width: 6.0,
+                cap: Cap::Round,
+                join: Join::Round,
+                miter: 10.0,
+                dash: None,
+                adjust: false,
+                gs_adjust: false,
+                gs: false,
+                glyph: false,
+                flatness: 1.0,
+                variant: crate::Variant::Opaque,
+                reflected: true,
+                clip: &clip,
+                frame: &frame,
+                fill_limits: &fill_limits,
+                limits: &limits,
+            };
+            let mut spent = StrokeWork::default();
+            let got = stroke(&path, &s, &mut Gradient::default(), &mut spent, &mut |_| {
+                Ok(())
+            })
+            .map(|()| spent.fill.total());
+            (got, spent)
+        };
+        let (total, spent) = go(u64::MAX);
+        let total = total.unwrap();
+        assert_eq!(spent.pieces, 5);
+        // Куски одинаковой длины: предел в половину суммы держит любой кусок по
+        // отдельности, но не все вместе (откат — каждому куску весь предел — тест валит).
+        let half = total / 2;
+        let (got, _) = go(half);
+        assert!(
+            matches!(got, Err(Error::Limit { what: "work", .. })),
+            "{got:?}"
+        );
+        assert!(go(total).0.is_ok());
+    }
+}

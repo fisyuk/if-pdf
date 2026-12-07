@@ -1,0 +1,8 @@
+# gs 10.08.0
+# ĞºĞ¾Ğ¼Ğ°Ğ½Ğ´Ğ°: gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompressPages=false -dWriteObjStms=false -dWriteXRefStm=false -dOmitInfoDate -dOmitID -dOmitXMP -dMaxInlineImageSize=0 -dAutoFilterGrayImages=false -dGrayImageFilter=/FlateEncode -dDownsampleGrayImages=true -dGrayImageResolution=72 -dGrayImageDownsampleType=/Bicubic -dGrayImageDownsampleThreshold=1.5 -o out.pdf in.pdf
+# ÑĞ»ÑƒÑ‡Ğ°Ğ¹: noise64 15.375 Bicubic 1.5
+# Ğ²Ñ…Ğ¾Ğ´ sha256: 87fe93542cf7527efe602558441a8cec555edcc8ab0b267b331ba5c727ffe606
+# Ğ²Ñ‹Ñ…Ğ¾Ğ´: 15 15 1 8 FlateDecode
+
+&9K]o ­¿Õãô&:H\m}¯ÁÒãó
+(:KZk|Œœ¯ÃÒåó':L\k}Œ °¿Ğãõ)8K\k}±ÀÓåö)8H]l|²ÃÑåò(8J[o~±ÄÒäï(9JXk|¢³ÂÓáõ	)7G[kz¡²ÁÓäô	&7FZj}‘ °¿Òäò(:JYm¡¯ÁÓåõ	(7L[o€±ÂÑáó	)7IYk} ±ÂÒãò(:J\j~¡¯¿Ğàõ(7JZl} ±ÀÔãò

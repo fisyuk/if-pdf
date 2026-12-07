@@ -1,0 +1,31 @@
+# S1-20 шаг 3, З1 (дополнение): серый в маске у порогов пути K. Источник — gs 10.08.0,
+# `docs/tasks/S1-20/method/m_z1c.py` (28 случаев), команда: gs -dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=tiffsep -dTIFFDateTime=false -dPrintSpotCMYK=true -dMaxSpots=60 -dMaxBitmap=1000000000000000 -sCompression=none -sDefaultGrayProfile=sGrey-v4.icc -sDefaultRGBProfile=sRGB.icc -sDefaultCMYKProfile=ISOcoated_v2_bas.ICC -sOutputICCProfile=ISOcoated_v2_bas.ICC -sOutputFile=out.tif in.pdf
+# вид	намерение	компоненты	K в центре плитки
+gray	RelativeColorimetric	0.1249940	31
+gray	RelativeColorimetric	0.1250092	31
+gray	RelativeColorimetric	0.1250245	31
+gray	RelativeColorimetric	0.1250398	32
+gray	RelativeColorimetric	0.2499959	63
+gray	RelativeColorimetric	0.2500111	63
+gray	RelativeColorimetric	0.2500264	63
+gray	RelativeColorimetric	0.2500417	64
+gray	RelativeColorimetric	0.3749978	95
+gray	RelativeColorimetric	0.3750131	95
+gray	RelativeColorimetric	0.3750283	95
+gray	RelativeColorimetric	0.3750436	96
+gray	RelativeColorimetric	0.4999997	127
+gray	RelativeColorimetric	0.5000150	127
+gray	RelativeColorimetric	0.5000302	127
+gray	RelativeColorimetric	0.5000455	128
+gray	RelativeColorimetric	0.6250016	159
+gray	RelativeColorimetric	0.6250169	159
+gray	RelativeColorimetric	0.6250321	159
+gray	RelativeColorimetric	0.6250474	160
+gray	RelativeColorimetric	0.7500035	191
+gray	RelativeColorimetric	0.7500188	191
+gray	RelativeColorimetric	0.7500340	191
+gray	RelativeColorimetric	0.7500493	192
+gray	RelativeColorimetric	0.8750054	223
+gray	RelativeColorimetric	0.8750207	223
+gray	RelativeColorimetric	0.8750359	223
+gray	RelativeColorimetric	0.8750512	224

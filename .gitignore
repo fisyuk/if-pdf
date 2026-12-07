@@ -1,0 +1,18 @@
+# build
+/target/
+**/target/
+
+# client production files and closed samples: never in git
+/corpus-private
+
+# system files and editors
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# local Claude Code settings (the shared ones are in .claude/settings.json)
+.claude/settings.local.json
+
+# task worktrees (one task, one branch, its own worktree)
+/.worktrees/

@@ -1,0 +1,12 @@
+# Источник шрифтов карты невстроенных (бриф S1-18, Р5, З6): 12 TTF, LICENSE и
+# AUTHORS побайтно из архива; суммы — SHA256SUMS (пути от корня архива, папка
+# liberation-fonts-ttf-2.1.5). Лицензия — SIL OFL 1.1 с Reserved Font Name
+# «Liberation», «Arimo», «Tinos», «Cousine» (LICENSE): производные шрифты эти
+# имена носить не могут. Шрифты не правятся.
+name liberation-fonts-ttf
+version 2.1.5
+url https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz
+sha256 7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0
+size 2385008
+dir liberation-fonts-ttf-2.1.5
+date 2026-11-28

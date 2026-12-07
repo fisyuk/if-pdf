@@ -1,0 +1,322 @@
+/*
+ * Прослойка pdfe-jpx над OpenJPEG 2.5.4 (бриф S1-17, Р1, Р11, Р13).
+ *
+ * Поток — из памяти; сообщения OpenJPEG собираются в отчёт (ошибки — в
+ * message, предупреждения — первые 16 и счёт); бюджет памяти — счётный
+ * распределитель alloc.c. Типы OpenJPEG за пределы этого файла не выходят:
+ * наружу — плоские структуры pdfe_jpx_*.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "openjpeg.h"
+
+void pdfe_jpx_alloc_begin(uint64_t budget);
+int pdfe_jpx_alloc_over(void);
+uint64_t pdfe_jpx_alloc_peak(void);
+
+#define PDFE_KIND_OK 0u
+#define PDFE_KIND_MALFORMED 1u
+#define PDFE_KIND_UNSUPPORTED 2u
+#define PDFE_KIND_LIMIT 3u
+#define PDFE_KIND_USAGE 4u
+
+#define PDFE_WARNINGS 16
+#define PDFE_TEXT 256
+
+typedef struct {
+    uint32_t kind;
+    uint32_t warnings_len;
+    uint64_t warning_count;
+    uint64_t peak;
+    char message[512];
+    char warnings[PDFE_WARNINGS][PDFE_TEXT];
+} pdfe_jpx_report;
+
+typedef struct {
+    uint32_t x0, y0, x1, y1;
+    uint32_t numcomps;
+    int32_t color_space;
+    uint32_t icc_len;
+} pdfe_jpx_info;
+
+typedef struct {
+    uint32_t dx, dy, w, h, x0, y0, prec, sgnd, alpha;
+} pdfe_jpx_comp;
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    size_t pos;
+} pdfe_source;
+
+static OPJ_SIZE_T pdfe_read(void *buffer, OPJ_SIZE_T size, void *user)
+{
+    pdfe_source *src = (pdfe_source *)user;
+    size_t left = src->len - src->pos;
+    size_t n = size < left ? size : left;
+    if (n == 0) {
+        return (OPJ_SIZE_T)-1;
+    }
+    memcpy(buffer, src->data + src->pos, n);
+    src->pos += n;
+    return n;
+}
+
+static OPJ_OFF_T pdfe_skip(OPJ_OFF_T count, void *user)
+{
+    pdfe_source *src = (pdfe_source *)user;
+    if (count < 0) {
+        size_t back = (size_t)(-count);
+        if (back > src->pos) {
+            return -1;
+        }
+        src->pos -= back;
+        return count;
+    }
+    if ((uint64_t)count > (uint64_t)(src->len - src->pos)) {
+        OPJ_OFF_T moved = (OPJ_OFF_T)(src->len - src->pos);
+        src->pos = src->len;
+        return moved;
+    }
+    src->pos += (size_t)count;
+    return count;
+}
+
+static OPJ_BOOL pdfe_seek(OPJ_OFF_T to, void *user)
+{
+    pdfe_source *src = (pdfe_source *)user;
+    if (to < 0 || (uint64_t)to > (uint64_t)src->len) {
+        return OPJ_FALSE;
+    }
+    src->pos = (size_t)to;
+    return OPJ_TRUE;
+}
+
+static void pdfe_copy_text(char *dst, size_t cap, const char *msg)
+{
+    size_t n = strlen(msg);
+    while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == '\r')) {
+        n--;
+    }
+    if (n >= cap) {
+        n = cap - 1;
+    }
+    memcpy(dst, msg, n);
+    dst[n] = '\0';
+}
+
+static void pdfe_on_error(const char *msg, void *user)
+{
+    pdfe_jpx_report *report = (pdfe_jpx_report *)user;
+    size_t used = strlen(report->message);
+    if (used == 0) {
+        pdfe_copy_text(report->message, sizeof(report->message), msg);
+    } else if (used + 3 < sizeof(report->message)) {
+        report->message[used] = ';';
+        report->message[used + 1] = ' ';
+        pdfe_copy_text(report->message + used + 2, sizeof(report->message) - used - 2, msg);
+    }
+}
+
+static void pdfe_on_warning(const char *msg, void *user)
+{
+    pdfe_jpx_report *report = (pdfe_jpx_report *)user;
+    if (report->warnings_len < PDFE_WARNINGS) {
+        pdfe_copy_text(report->warnings[report->warnings_len], PDFE_TEXT, msg);
+        report->warnings_len++;
+    }
+    report->warning_count++;
+}
+
+static void pdfe_on_info(const char *msg, void *user)
+{
+    (void)msg;
+    (void)user;
+}
+
+typedef struct {
+    opj_codec_t *codec;
+    opj_stream_t *stream;
+    opj_image_t *image;
+    pdfe_source source;
+} pdfe_session;
+
+static void pdfe_close(pdfe_session *s)
+{
+    if (s->image != NULL) {
+        opj_image_destroy(s->image);
+        s->image = NULL;
+    }
+    if (s->stream != NULL) {
+        opj_stream_destroy(s->stream);
+        s->stream = NULL;
+    }
+    if (s->codec != NULL) {
+        opj_destroy_codec(s->codec);
+        s->codec = NULL;
+    }
+}
+
+static void pdfe_fail(pdfe_jpx_report *report, uint32_t kind, const char *fallback)
+{
+    if (pdfe_jpx_alloc_over()) {
+        report->kind = PDFE_KIND_LIMIT;
+        if (report->message[0] == '\0') {
+            pdfe_copy_text(report->message, sizeof(report->message), "codec_memory: превышен бюджет памяти OpenJPEG");
+        } else {
+            char text[512];
+            snprintf(text, sizeof(text), "codec_memory: превышен бюджет памяти OpenJPEG (%s)", report->message);
+            pdfe_copy_text(report->message, sizeof(report->message), text);
+        }
+        return;
+    }
+    report->kind = kind;
+    if (report->message[0] == '\0') {
+        pdfe_copy_text(report->message, sizeof(report->message), fallback);
+    }
+}
+
+/* Начать: кодек, поток, заголовок. 0 — успех. */
+static int pdfe_open(pdfe_session *s, const uint8_t *data, size_t len, int is_jp2, int raw_palette,
+                     int strict, pdfe_jpx_report *report)
+{
+    opj_dparameters_t params;
+    memset(s, 0, sizeof(*s));
+    s->source.data = data;
+    s->source.len = len;
+    s->codec = opj_create_decompress(is_jp2 ? OPJ_CODEC_JP2 : OPJ_CODEC_J2K);
+    if (s->codec == NULL) {
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: кодек не создан");
+        return -1;
+    }
+    opj_set_error_handler(s->codec, pdfe_on_error, report);
+    opj_set_warning_handler(s->codec, pdfe_on_warning, report);
+    opj_set_info_handler(s->codec, pdfe_on_info, report);
+    opj_set_default_decoder_parameters(&params);
+    if (raw_palette) {
+        params.flags |= OPJ_DPARAMETERS_IGNORE_PCLR_CMAP_CDEF_FLAG;
+    }
+    if (!opj_setup_decoder(s->codec, &params)) {
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: opj_setup_decoder");
+        return -1;
+    }
+    /* Строгий режим у OpenJPEG 2.5.4 по умолчанию (j2k.c, opj_j2k_create_decompress).
+     * Вызов с OPJ_TRUE ещё и выключает исправление TPsot==TNsot (j2k.c,
+     * opj_j2k_decoder_set_strict_mode); эталон З1 (method/jpx_ref.c) его не вызывает.
+     * Поэтому вызов — только для нестрогого режима (ревью диффа части 1 S1-17, п. 1). */
+    if (!strict && !opj_decoder_set_strict_mode(s->codec, OPJ_FALSE)) {
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: opj_decoder_set_strict_mode");
+        return -1;
+    }
+    s->stream = opj_stream_create(65536, OPJ_TRUE);
+    if (s->stream == NULL) {
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: поток не создан");
+        return -1;
+    }
+    opj_stream_set_user_data(s->stream, &s->source, NULL);
+    opj_stream_set_user_data_length(s->stream, (OPJ_UINT64)len);
+    opj_stream_set_read_function(s->stream, pdfe_read);
+    opj_stream_set_skip_function(s->stream, pdfe_skip);
+    opj_stream_set_seek_function(s->stream, pdfe_seek);
+    if (!opj_read_header(s->stream, s->codec, &s->image) || s->image == NULL) {
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: заголовок не прочитан");
+        return -1;
+    }
+    return 0;
+}
+
+static void pdfe_describe(const opj_image_t *image, pdfe_jpx_info *info, pdfe_jpx_comp *comps,
+                          uint32_t cap)
+{
+    uint32_t i;
+    info->x0 = image->x0;
+    info->y0 = image->y0;
+    info->x1 = image->x1;
+    info->y1 = image->y1;
+    info->numcomps = image->numcomps;
+    info->color_space = (int32_t)image->color_space;
+    info->icc_len = image->icc_profile_len;
+    for (i = 0; i < image->numcomps && i < cap; i++) {
+        const opj_image_comp_t *c = &image->comps[i];
+        comps[i].dx = c->dx;
+        comps[i].dy = c->dy;
+        comps[i].w = c->w;
+        comps[i].h = c->h;
+        comps[i].x0 = c->x0;
+        comps[i].y0 = c->y0;
+        comps[i].prec = c->prec;
+        comps[i].sgnd = c->sgnd;
+        comps[i].alpha = c->alpha;
+    }
+}
+
+int pdfe_jpx_read_header(const uint8_t *data, size_t len, int is_jp2, uint64_t budget,
+                         pdfe_jpx_info *info, pdfe_jpx_comp *comps, uint32_t cap,
+                         pdfe_jpx_report *report)
+{
+    pdfe_session s;
+    memset(report, 0, sizeof(*report));
+    pdfe_jpx_alloc_begin(budget);
+    if (pdfe_open(&s, data, len, is_jp2, 1, 1, report) != 0) {
+        pdfe_close(&s);
+        report->peak = pdfe_jpx_alloc_peak();
+        return -1;
+    }
+    pdfe_describe(s.image, info, comps, cap);
+    pdfe_close(&s);
+    report->peak = pdfe_jpx_alloc_peak();
+    return 0;
+}
+
+/* Разжатие. Итог — изображение OpenJPEG (освобождает pdfe_jpx_release) или NULL. */
+void *pdfe_jpx_decode(const uint8_t *data, size_t len, int is_jp2, uint64_t budget,
+                      int raw_palette, int strict, pdfe_jpx_info *info, pdfe_jpx_comp *comps,
+                      uint32_t cap, pdfe_jpx_report *report)
+{
+    pdfe_session s;
+    opj_image_t *image;
+    memset(report, 0, sizeof(*report));
+    pdfe_jpx_alloc_begin(budget);
+    if (pdfe_open(&s, data, len, is_jp2, raw_palette, strict, report) != 0) {
+        pdfe_close(&s);
+        report->peak = pdfe_jpx_alloc_peak();
+        return NULL;
+    }
+    if (!opj_decode(s.codec, s.stream, s.image) || !opj_end_decompress(s.codec, s.stream)) {
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: разжатие не удалось");
+        pdfe_close(&s);
+        report->peak = pdfe_jpx_alloc_peak();
+        return NULL;
+    }
+    pdfe_describe(s.image, info, comps, cap);
+    image = s.image;
+    s.image = NULL;
+    pdfe_close(&s);
+    report->peak = pdfe_jpx_alloc_peak();
+    return image;
+}
+
+/* Скопировать компоненту: len — число отсчётов w·h компоненты. */
+int pdfe_jpx_copy(void *handle, uint32_t comp, int32_t *dst, size_t len)
+{
+    opj_image_t *image = (opj_image_t *)handle;
+    const opj_image_comp_t *c;
+    if (image == NULL || comp >= image->numcomps) {
+        return -1;
+    }
+    c = &image->comps[comp];
+    if (c->data == NULL || (uint64_t)c->w * (uint64_t)c->h != (uint64_t)len) {
+        return -1;
+    }
+    memcpy(dst, c->data, len * sizeof(int32_t));
+    return 0;
+}
+
+void pdfe_jpx_release(void *handle)
+{
+    if (handle != NULL) {
+        opj_image_destroy((opj_image_t *)handle);
+    }
+}

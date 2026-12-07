@@ -1,0 +1,552 @@
+//! Кодеки «байты → байты»: известные ответы стандарта, обратимость кодировщиков,
+//! таблица дефектов Flate брифа S1-10 и бюджеты.
+use super::*;
+use crate::ErrorKind;
+use crate::testing::{BitWriter, ascii_hex, ascii85, lzw_encode, noise, run_length, zlib};
+
+const LARGE: usize = 1 << 24;
+const SMALL: usize = 4096;
+
+/// Распаковка без предела счётчика: итог, предупреждения или ошибка.
+fn run(
+    data: &[u8],
+    filters: &[Filter],
+    params: &[Params],
+) -> Result<(Vec<u8>, Vec<&'static str>), Error> {
+    let mut out = Vec::new();
+    let warnings = decode(
+        data,
+        filters,
+        params,
+        LARGE,
+        &mut Work::new(usize::MAX),
+        |block| out.extend_from_slice(block),
+    )?;
+    Ok((out, warnings.iter().map(|warning| warning.code).collect()))
+}
+
+fn plain(data: &[u8], filters: &[Filter]) -> Result<(Vec<u8>, Vec<&'static str>), Error> {
+    run(data, filters, &vec![Params::default(); filters.len()])
+}
+
+fn clean(data: &[u8], filters: &[Filter]) -> Vec<u8> {
+    let (out, warnings) = plain(data, filters).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    out
+}
+
+fn kind(data: &[u8], filters: &[Filter]) -> ErrorKind {
+    plain(data, filters).unwrap_err().kind
+}
+
+#[test]
+fn names_and_abbreviations() {
+    for (name, filter) in [
+        (&b"FlateDecode"[..], Filter::Flate),
+        (b"Fl", Filter::Flate),
+        (b"LZWDecode", Filter::Lzw),
+        (b"LZW", Filter::Lzw),
+        (b"ASCIIHexDecode", Filter::AsciiHex),
+        (b"AHx", Filter::AsciiHex),
+        (b"ASCII85Decode", Filter::Ascii85),
+        (b"A85", Filter::Ascii85),
+        (b"RunLengthDecode", Filter::RunLength),
+        (b"RL", Filter::RunLength),
+    ] {
+        assert_eq!(Filter::from_name(name), Some(filter));
+    }
+    assert_eq!(Filter::from_name(b"DCTDecode"), None);
+}
+
+#[test]
+fn lzw_standard_example_has_known_answer() {
+    // ISO 32000-1:2008, §7.4.4.2, пример 2.
+    let encoded = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01];
+    let expected = [0x2D, 0x2D, 0x2D, 0x2D, 0x2D, 0x41, 0x2D, 0x2D, 0x2D, 0x42];
+    for early_change in [true, false] {
+        let (out, warnings) = run(&encoded, &[Filter::Lzw], &[Params { early_change }]).unwrap();
+        assert_eq!(out, expected);
+        assert!(warnings.is_empty());
+    }
+}
+
+#[test]
+fn encoders_round_trip_through_every_filter_and_chain() {
+    let data = [noise(3000, 4, 3), vec![0; 9], noise(3001, 200, 5)].concat();
+    assert_eq!(clean(&zlib(&data), &[Filter::Flate]), data);
+    assert_eq!(
+        clean(
+            &[ascii_hex(&data).as_slice(), b"7 >\n"].concat(),
+            &[Filter::AsciiHex]
+        ),
+        [data.as_slice(), &[0x70]].concat()
+    );
+    assert_eq!(clean(&ascii85(&data), &[Filter::Ascii85]), data);
+    assert_eq!(clean(&run_length(&data), &[Filter::RunLength]), data);
+    for early_change in [false, true] {
+        for late in [0, 5] {
+            let encoded = lzw_encode(&data, early_change, late);
+            let (out, _) = run(&encoded.bytes, &[Filter::Lzw], &[Params { early_change }]).unwrap();
+            assert_eq!(out, data, "{early_change} {late}");
+        }
+    }
+    let four = ascii85(&[ascii_hex(&run_length(&zlib(&data))).as_slice(), b">"].concat());
+    let chain = [
+        Filter::Ascii85,
+        Filter::AsciiHex,
+        Filter::RunLength,
+        Filter::Flate,
+    ];
+    assert_eq!(clean(&four, &chain), data);
+    assert_eq!(
+        plain(&four, &[chain.as_slice(), &[Filter::Flate]].concat())
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        run(b"41>", &[Filter::AsciiHex], &[]).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+}
+
+#[test]
+fn broken_codecs_are_malformed() {
+    let codes = |codes: &[usize], padding: u8| {
+        let mut bits = BitWriter::default();
+        for code in codes {
+            bits.write(*code, 9);
+        }
+        bits.finish(padding)
+    };
+    assert_eq!(
+        clean(&codes(&[256, 65, 66, 258, 257], 0), &[Filter::Lzw]),
+        b"ABAB"
+    );
+    for broken in [
+        codes(&[256, 65, 300, 257], 0),
+        codes(&[256, 258, 257], 0),
+        codes(&[256, 65, 66], 0),
+        codes(&[65, 257], 0xff),
+        [codes(&[65, 257], 0), vec![0]].concat(),
+    ] {
+        assert_eq!(
+            kind(&broken, &[Filter::Lzw]),
+            ErrorKind::Malformed,
+            "{broken:?}"
+        );
+    }
+    for (filter, data) in [
+        (Filter::Ascii85, &b"9jqo^v~>"[..]),
+        (Filter::Ascii85, b"9jzqo^~>"),
+        (Filter::Ascii85, b"s8W-\"~>"),
+        (Filter::Ascii85, b"9jqo^9~>"),
+        (Filter::Ascii85, b"9jqo^"),
+        (Filter::AsciiHex, b"4G>"),
+        (Filter::AsciiHex, b"41"),
+        (Filter::AsciiHex, b"41>41"),
+        (Filter::RunLength, &[3, 1, 2, 128]),
+        (Filter::RunLength, &[0, 1]),
+        (Filter::RunLength, &[0, 1, 128, 0]),
+    ] {
+        assert_eq!(
+            kind(data, &[filter]),
+            ErrorKind::Malformed,
+            "{filter:?} {data:?}"
+        );
+    }
+    // §7.4.3: «Man » — пример стандарта; наибольшая группа — 2^32−1.
+    assert_eq!(clean(b"9jqo^~>", &[Filter::Ascii85]), b"Man ");
+    assert_eq!(clean(b"s8W-! ~ >", &[Filter::Ascii85]), [0xff; 4]);
+}
+
+/// Таблица Flate брифа S1-10: код предупреждения и итог для каждого дефекта zlib.
+#[test]
+fn flate_defects_follow_the_table() {
+    let data = noise(20_000, 7, 11);
+    let packed = zlib(&data);
+    let (body, checksum) = packed.split_at(packed.len() - 4);
+    let flate = |bytes: &[u8]| plain(bytes, &[Filter::Flate]);
+
+    // Оборван внутри данных: всё распакованное и `pdf.flate_truncated`.
+    let (out, warnings) = flate(packed.get(..packed.len() / 2).unwrap()).unwrap();
+    assert!(!out.is_empty() && data.starts_with(&out), "{}", out.len());
+    assert_eq!(warnings, ["pdf.flate_truncated"]);
+    assert_eq!(
+        flate(b"").unwrap(),
+        (Vec::new(), vec!["pdf.flate_truncated"])
+    );
+
+    // Суммы нет или она неполная: весь выход и `pdf.flate_checksum`.
+    for cut in [0, 1, 3] {
+        let bytes = [body, checksum.get(..cut).unwrap()].concat();
+        assert_eq!(
+            flate(&bytes).unwrap(),
+            (data.clone(), vec!["pdf.flate_checksum"]),
+            "{cut}"
+        );
+    }
+    // Неверная сумма — отказ.
+    let mut wrong = packed.clone();
+    *wrong.last_mut().unwrap() ^= 1;
+    let error = flate(&wrong).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+    assert!(error.message.contains("adler32"), "{error}");
+
+    // Хвост внутри `/Length`: один EOL — молча, больше пробельных — `pdf.flate_padding`,
+    // иное — `pdf.flate_tail`.
+    for eol in [&b"\r"[..], b"\n", b"\r\n"] {
+        assert_eq!(
+            flate(&[&packed, eol].concat()).unwrap(),
+            (data.clone(), vec![])
+        );
+    }
+    for padding in [&b"\r\n  \n"[..], b"\n\n", b" "] {
+        assert_eq!(
+            flate(&[&packed, padding].concat()).unwrap(),
+            (data.clone(), vec!["pdf.flate_padding"])
+        );
+    }
+    assert_eq!(
+        flate(&[&packed, &b"\nx"[..]].concat()).unwrap(),
+        (data.clone(), vec!["pdf.flate_tail"])
+    );
+    // Сумма пропущена, за данными — EOL: только `pdf.flate_checksum`.
+    assert_eq!(
+        flate(&[body, b"\n"].concat()).unwrap(),
+        (data.clone(), vec!["pdf.flate_checksum"])
+    );
+
+    // Неверный заголовок zlib.
+    for header in [&b"\x78\x9d"[..], b"\x79\x9c", b"\x78\xbb"] {
+        let bytes = [header, packed.get(2..).unwrap()].concat();
+        assert_eq!(
+            flate(&bytes).unwrap_err().kind,
+            ErrorKind::Malformed,
+            "{header:?}"
+        );
+    }
+
+    // Старое чтение потоков xref: любой хвост — `pdf.flate_tail`.
+    let mut out = Vec::new();
+    let warnings = inflate(&[&packed, &b"\n"[..]].concat(), LARGE, |block| {
+        out.extend_from_slice(block)
+    })
+    .unwrap();
+    assert_eq!(out, data);
+    assert_eq!(
+        warnings.iter().map(|w| w.code).collect::<Vec<_>>(),
+        ["pdf.flate_tail"]
+    );
+    assert!(inflate(&packed, LARGE, |_| {}).unwrap().is_empty());
+}
+
+/// Распаковать с бюджетом и вернуть ошибку и число байтов, полученных `append`.
+fn capped(data: &[u8], filters: &[Filter], budget: usize) -> (Result<Vec<Warning>, Error>, usize) {
+    let mut received = 0;
+    let params = vec![Params::default(); filters.len()];
+    let result = decode(
+        data,
+        filters,
+        &params,
+        budget,
+        &mut Work::new(usize::MAX),
+        |block| received += block.len(),
+    );
+    (result, received)
+}
+
+#[test]
+fn every_filter_stops_at_the_budget() {
+    let bomb = vec![0; 1000 * SMALL];
+    let z_bomb = [vec![b'z'; bomb.len() / 4], b"~>".to_vec()].concat();
+    for (filter, data) in [
+        (Filter::Lzw, lzw_encode(&bomb, true, 0).bytes),
+        (Filter::Flate, zlib(&bomb)),
+        (Filter::RunLength, run_length(&bomb)),
+        (Filter::Ascii85, z_bomb),
+    ] {
+        let (result, received) = capped(&data, &[filter], SMALL);
+        assert_eq!(result.unwrap_err().code(), "pdf.limit", "{filter:?}");
+        assert!(received <= SMALL, "{filter:?}: {received}");
+        let (result, received) = capped(&data, &[filter], LARGE);
+        result.unwrap();
+        assert_eq!(received, bomb.len(), "{filter:?}");
+    }
+    let (result, received) = capped(b"41>", &[], 2);
+    assert_eq!((result.unwrap_err().code(), received), ("pdf.limit", 0));
+}
+
+#[test]
+fn budget_applies_to_every_link_of_a_chain() {
+    let text = [vec![b' '; 1000 * SMALL], b"41>".to_vec()].concat();
+    let chain = [Filter::RunLength, Filter::AsciiHex];
+    let packed = run_length(&text);
+    let (result, received) = capped(&packed, &chain, SMALL);
+    assert_eq!(result.unwrap_err().code(), "pdf.limit");
+    assert_eq!(received, 0);
+    assert_eq!(clean(&packed, &chain), b"A");
+}
+
+/// Счётчик работы держит вызывающий: каждое звено вычитается из него, а исчерпание
+/// называет общий бюджет, а не бюджет потока.
+#[test]
+fn work_counter_is_charged_by_every_link() {
+    let text = [vec![b' '; 1000], b"41>".to_vec()].concat();
+    let packed = run_length(&text);
+    let chain = [Filter::RunLength, Filter::AsciiHex];
+    let mut work = Work::new(10_000);
+    decode(
+        &packed,
+        &chain,
+        &[Params::default(); 2],
+        LARGE,
+        &mut work,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(work.left(), 10_000 - text.len() - 1);
+    let mut work = Work::new(500);
+    let error = decode(
+        &packed,
+        &chain,
+        &[Params::default(); 2],
+        LARGE,
+        &mut work,
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert!(
+        error
+            .message
+            .contains("total decompression budget of the file"),
+        "{error}"
+    );
+}
+
+// Предикторы (бриф S1-17, Р4; `research/24` §6.5): кодирование здесь, обратный ход —
+// переходник; отношения, а не числа.
+
+fn pred(kind: i64, colors: i64, bits: i64, columns: i64) -> Predictor {
+    Predictor::new(kind, colors, bits, columns).unwrap()
+}
+
+/// Распаковка с предиктором последнего звена.
+fn run_pred(data: &[u8], filters: &[Filter], predictor: Predictor) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    decode_predicted(
+        data,
+        filters,
+        &vec![Params::default(); filters.len()],
+        Some(predictor),
+        LARGE,
+        &mut Work::new(usize::MAX),
+        |block| out.extend_from_slice(block),
+    )?;
+    Ok(out)
+}
+
+/// Отсчёты строки по `bits` бит, старший первым.
+fn sample(row: &[u8], s: usize, bits: usize) -> u32 {
+    if bits == 16 {
+        return u32::from(u16::from_be_bytes([row[2 * s], row[2 * s + 1]]));
+    }
+    let bit = s * bits;
+    (u32::from(row[bit / 8]) >> (8 - bits - bit % 8)) & ((1 << bits) - 1)
+}
+
+fn put(row: &mut [u8], s: usize, bits: usize, v: u32) {
+    if bits == 16 {
+        row[2 * s..2 * s + 2].copy_from_slice(&(v as u16).to_be_bytes());
+        return;
+    }
+    let bit = s * bits;
+    row[bit / 8] |= (v << (8 - bits - bit % 8)) as u8;
+}
+
+/// Кодер TIFF 2 по определению: разность с отсчётом той же компоненты слева.
+fn tiff_encode(raw: &[u8], colors: usize, bits: usize, columns: usize) -> Vec<u8> {
+    let row_len = (colors * bits * columns).div_ceil(8);
+    let mask = if bits == 16 {
+        0xFFFF
+    } else {
+        (1u32 << bits) - 1
+    };
+    let mut out = Vec::new();
+    for row in raw.chunks(row_len) {
+        let mut enc = vec![0u8; row_len];
+        for s in 0..colors * columns {
+            let left = if s >= colors {
+                sample(row, s - colors, bits)
+            } else {
+                0
+            };
+            put(
+                &mut enc,
+                s,
+                bits,
+                sample(row, s, bits).wrapping_sub(left) & mask,
+            );
+        }
+        out.extend(enc);
+    }
+    out
+}
+
+/// Кодер PNG по RFC 2083 §6 с тегом на строку.
+fn png_encode(raw: &[u8], bpp: usize, row_len: usize, tags: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut prev = vec![0u8; row_len];
+    for (y, row) in raw.chunks(row_len).enumerate() {
+        let tag = tags[y % tags.len()];
+        out.push(tag);
+        for i in 0..row_len {
+            let a = if i >= bpp { row[i - bpp] } else { 0 };
+            let b = prev[i];
+            let c = if i >= bpp { prev[i - bpp] } else { 0 };
+            let pred = match tag {
+                0 => 0,
+                1 => a,
+                2 => b,
+                3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
+                _ => {
+                    let p = i16::from(a) + i16::from(b) - i16::from(c);
+                    let (pa, pb, pc) = (
+                        (p - i16::from(a)).abs(),
+                        (p - i16::from(b)).abs(),
+                        (p - i16::from(c)).abs(),
+                    );
+                    if pa <= pb && pa <= pc {
+                        a
+                    } else if pb <= pc {
+                        b
+                    } else {
+                        c
+                    }
+                }
+            };
+            out.push(row[i].wrapping_sub(pred));
+        }
+        prev.copy_from_slice(row);
+    }
+    out
+}
+
+#[test]
+fn predictors_invert_their_encoders_at_every_bpc() {
+    for bits in [1usize, 2, 4, 8, 16] {
+        for colors in [1usize, 3, 4] {
+            let columns = 7;
+            let row_len = (colors * bits * columns).div_ceil(8);
+            let rows = 5;
+            let mut raw = noise(row_len * rows, 255, (bits * 31 + colors) as u32);
+            // Биты дополнения строки — нули, как у кодера.
+            let used = colors * bits * columns;
+            if used % 8 != 0 {
+                for row in raw.chunks_mut(row_len) {
+                    let last = row.len() - 1;
+                    row[last] &= 0xFFu8 << (8 - used % 8);
+                }
+            }
+            let tiff = tiff_encode(&raw, colors, bits, columns);
+            let p = pred(2, colors as i64, bits as i64, columns as i64);
+            let out = run_pred(&zlib(&tiff), &[Filter::Flate], p).unwrap();
+            assert_eq!(out, raw, "TIFF {bits} бит, {colors} компонент");
+            let bpp = (colors * bits).div_ceil(8);
+            let png = png_encode(&raw, bpp, row_len, &[0, 1, 2, 3, 4]);
+            for kind in 10..=15 {
+                let p = pred(kind, colors as i64, bits as i64, columns as i64);
+                let out = run_pred(&zlib(&png), &[Filter::Flate], p).unwrap();
+                assert_eq!(out, raw, "PNG {kind}, {bits} бит, {colors} компонент");
+                let out = run_pred(&lzw_encode(&png, true, 0).bytes, &[Filter::Lzw], p).unwrap();
+                assert_eq!(out, raw, "LZW PNG {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn png_tag_five_stops_after_previous_rows() {
+    let raw = noise(5 * 4, 255, 7);
+    for k in 0..4 {
+        let mut png = png_encode(&raw, 1, 5, &[0, 1, 2, 3]);
+        png[k * 6] = 5 + k as u8;
+        let mut out = Vec::new();
+        let error = decode_predicted(
+            &zlib(&png),
+            &[Filter::Flate],
+            &[Params::default()],
+            Some(pred(15, 1, 8, 5)),
+            LARGE,
+            &mut Work::new(usize::MAX),
+            |block| out.extend_from_slice(block),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed);
+        assert_eq!(out, raw[..5 * k], "строка {k}");
+    }
+}
+
+#[test]
+fn incomplete_last_row_is_not_given() {
+    let raw = noise(5 * 3, 255, 9);
+    let png = png_encode(&raw, 1, 5, &[2]);
+    let out = run_pred(&zlib(&png[..15]), &[Filter::Flate], pred(12, 1, 8, 5)).unwrap();
+    assert_eq!(out, raw[..10]);
+}
+
+#[test]
+fn predictor_parameters_are_checked_at_creation() {
+    for (p, c, b, w) in [
+        (7, 1, 8, 1),
+        (16, 1, 8, 1),
+        (3, 1, 8, 1),
+        (15, 0, 8, 1),
+        (15, 257, 8, 1),
+        (2, 61, 8, 1),
+        (15, 1, 3, 1),
+        (2, 1, 32, 1),
+        (15, 1, 8, 0),
+        (15, 1, 8, -5),
+    ] {
+        let error = Predictor::new(p, c, b, w).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{p} {c} {b} {w}");
+    }
+    assert!(Predictor::new(15, 256, 8, 1).is_ok());
+    assert!(Predictor::new(2, 60, 8, 1).is_ok());
+}
+
+#[test]
+fn predictor_row_longer_than_budget_is_limit_before_allocation() {
+    let error = decode_predicted(
+        &zlib(b"\0\0"),
+        &[Filter::Flate],
+        &[Params::default()],
+        Some(pred(15, 1, 8, i32::MAX as i64)),
+        SMALL,
+        &mut Work::new(usize::MAX),
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+}
+
+#[test]
+fn predictor_after_other_links_and_only_on_flate_or_lzw() {
+    let raw = noise(10, 255, 3);
+    let png = png_encode(&raw, 1, 5, &[1]);
+    let mut hexed = ascii_hex(&zlib(&png));
+    if !hexed.ends_with(b">") {
+        hexed.push(b'>');
+    }
+    let out = run_pred(
+        &hexed,
+        &[Filter::AsciiHex, Filter::Flate],
+        pred(15, 1, 8, 5),
+    )
+    .unwrap();
+    assert_eq!(out, raw);
+    let error = run_pred(&hexed, &[Filter::AsciiHex], pred(15, 1, 8, 5)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+}

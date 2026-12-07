@@ -1,0 +1,160 @@
+//! Полная запись `Classic` на малых файлах (бриф S1-25, Р4, Р6, Р14); синтетика по §7.5 —
+//! в `tests/save_*.rs`.
+use super::*;
+use crate::error::{ErrorKind, Limits};
+use crate::file::File;
+use crate::store::{Put, StreamData};
+use crate::testing::{Builder, CATALOG, PAGES, RED, Row, flat, object_stream, page, paint};
+
+fn open(bytes: &[u8]) -> File {
+    File::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap()
+}
+
+fn classic() -> SaveOptions {
+    SaveOptions {
+        layout: Layout::Classic,
+        ..SaveOptions::default()
+    }
+}
+
+fn simple() -> Vec<u8> {
+    flat(
+        "1.7",
+        &[
+            (1, 0, CATALOG),
+            (2, 0, PAGES),
+            (3, 0, &page("4 0 R", "")),
+            (4, 0, &paint(RED)),
+            (5, 0, b"<< /A 1 >>"),
+        ],
+    )
+}
+
+#[test]
+fn untouched_file_keeps_bodies_and_numbers() {
+    let input = simple();
+    let store = Store::from_file(open(&input));
+    let saved = store.save(&classic()).unwrap();
+    let output = File::open(saved.bytes.clone(), &Limits::default()).unwrap();
+    for number in 1..=5 {
+        let id = ObjId::new(number, 0);
+        assert_eq!(
+            output.raw(id).unwrap(),
+            store.file().unwrap().raw(id).unwrap()
+        );
+    }
+    assert_eq!(output.index().size, 6);
+    assert_eq!(saved.summary.raw, 5);
+    assert_eq!(saved.summary.rewritten, 0);
+    assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
+    assert!(saved.bytes.starts_with(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n"));
+    // /ID: без /ID во входе обе части равны.
+    let Some(Object::Array(id)) = output.trailer().get(b"ID") else {
+        panic!()
+    };
+    assert_eq!(id.len(), 2);
+    assert_eq!(id.first(), id.get(1));
+    // Идемпотентность: save(open(save(x))) == save(x).
+    let again = Store::from_file(output).save(&classic()).unwrap();
+    assert_eq!(again.bytes, saved.bytes);
+}
+
+#[test]
+fn members_become_direct_bodies() {
+    let mut builder = Builder::new("1.5");
+    let pages = builder.obj(2, 0, PAGES);
+    let page = builder.obj(3, 0, &page("4 0 R", ""));
+    let content = builder.obj(4, 0, &paint(RED));
+    let container = builder.obj(6, 0, &object_stream(&[(1, CATALOG), (5, b"<< /A 1 >>")]));
+    let rows = [
+        (0, Row::Free(65535)),
+        (1, Row::Packed(6, 0)),
+        (2, Row::At(pages, 0)),
+        (3, Row::At(page, 0)),
+        (4, Row::At(content, 0)),
+        (5, Row::Packed(6, 1)),
+        (6, Row::At(container, 0)),
+    ];
+    let xref = builder.stream(7, &rows, "/Size 8 /Root 1 0 R", true);
+    builder.startxref(xref);
+    let store = Store::from_file(open(&builder.0));
+    let saved = store.save(&classic()).unwrap();
+    let output = File::open(saved.bytes.clone(), &Limits::default()).unwrap();
+    assert_eq!(output.index().size, 8);
+    assert_eq!(
+        output
+            .raw_value(ObjId::new(5, 0))
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        b"<< /A 1 >>"
+    );
+    assert!(matches!(
+        output.index().entries.get(&6),
+        Some(crate::file::Entry::Free { r#gen: 1 })
+    ));
+    assert!(matches!(
+        output.index().entries.get(&7),
+        Some(crate::file::Entry::Free { r#gen: 1 })
+    ));
+    assert_eq!(saved.summary.dropped.object_streams, 1);
+    assert_eq!(saved.summary.dropped.xref_streams, 1);
+}
+
+#[test]
+fn new_store_writes_a_document() {
+    let mut store = Store::new(Version { major: 1, minor: 7 }, &Limits::default());
+    let error = store.save(&classic()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+    let catalog = store
+        .add(Put::Object(Object::Dict(
+            Dict::from_pairs(vec![(
+                Name::new("Type"),
+                Object::Name(Name::new("Catalog")),
+            )])
+            .unwrap(),
+        )))
+        .unwrap();
+    store
+        .add(Put::Stream {
+            dict: Dict::default(),
+            data: StreamData::Plain(Bytes::from(b"0 0 m".to_vec())),
+        })
+        .unwrap();
+    store
+        .set_trailer(Name::new("Root"), Some(Object::Ref(catalog)))
+        .unwrap();
+    let saved = store.save(&classic()).unwrap();
+    let output = File::open(saved.bytes.clone(), &Limits::default()).unwrap();
+    assert_eq!(output.index().size, 3);
+    assert!(output.warnings().is_empty());
+    assert_eq!(saved.summary.added, 2);
+    // Освобождённый каталог без нового /Root — отказ записи.
+    store.free(catalog).unwrap();
+    assert_eq!(
+        store.save(&classic()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+}
+
+#[test]
+fn strip_queue_holds_each_object_once() {
+    // 10 000 ссылок на один объект: в очередь обхода strip_unreachable (Р10) номер встаёт
+    // один раз — очередь не длиннее числа объектов, а не числа ссылок.
+    let many = format!("[{}]", "6 0 R ".repeat(10_000));
+    let input = flat(
+        "1.7",
+        &[
+            (1, 0, b"<< /Type /Catalog /Pages 2 0 R /Many 5 0 R >>"),
+            (2, 0, PAGES),
+            (3, 0, &page("4 0 R", "")),
+            (4, 0, &paint(RED)),
+            (5, 0, many.as_bytes()),
+            (6, 0, b"<< /Six true >>"),
+        ],
+    );
+    let store = Store::from_file(open(&input));
+    let (reached, peak) = full::Plan::new(&store).reachable().unwrap();
+    assert_eq!(reached.len(), 6);
+    assert!(peak <= reached.len(), "очередь {peak}");
+}

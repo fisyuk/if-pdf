@@ -1,0 +1,460 @@
+//! Документ: каталог, версия, трейлерный `/Info`, дерево страниц (§7.7).
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use pdfe_cos::filter::Work;
+use pdfe_cos::{
+    Body, Bytes, Decoded, Dict, Error, ErrorKind, File, Limits, ObjId, Object, Parsed, Put, Repair,
+    SaveOptions, Store, Stream, Version, Warning,
+};
+
+use crate::edit::Watch;
+use crate::read::{Got, Reader, kind_of, malformed, number, warning};
+use crate::tree::{self, Tree};
+use crate::value::{Value, empty};
+
+/// An open document. Shared between threads; pages and other lazy calls read objects through the
+/// change layer [`Store`] and the shared `pdfe-cos` cache.
+#[derive(Debug)]
+pub struct Document {
+    pub(crate) store: Store,
+    pub(crate) limits: Limits,
+    catalog: Value,
+    info: Option<Value>,
+    version: Version,
+    warnings: Vec<Warning>,
+    /// Objects read on opening: their warnings are only in `warnings()`.
+    pub(crate) opened: BTreeSet<ObjId>,
+    pub(crate) tree: Tree,
+    /// Numbers whose edit touches the opening view (R3).
+    pub(crate) watch: Watch,
+    /// Document save parameters by the operation registry (brief S1-26, R4).
+    save_options: SaveOptions,
+    /// The instance number in the process (brief S1-27, R4).
+    instance: u64,
+}
+
+/// Счётчик экземпляров [`Document`] в процессе: `open` и `new` берут следующий номер.
+static INSTANCES: AtomicU64 = AtomicU64::new(0);
+
+impl Document {
+    /// Open: the catalog, `/Version`, the trailer `/Info`, the type of `/OutputIntents` and the
+    /// whole page tree. The view build parses each object, except the objects of leaf pages, at
+    /// most once at any `cache_items`; its reads count against `Limits::open_items`, beyond it —
+    /// `Limit`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use pdfe_model::{Bytes, Document, Limits};
+    ///
+    /// let bytes = std::fs::read("input.pdf")?;
+    /// let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+    /// for warning in doc.warnings() {
+    ///     eprintln!("Warning: {warning}");
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn open(bytes: Bytes, limits: &Limits) -> Result<Document, Error> {
+        Document::open_with(bytes, limits, Repair::off())
+    }
+
+    /// Open with a set of repair kinds (S1-61, R1): the file by [`File::open_with`], the page tree
+    /// as in `Repair::off()` for any set (R9).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use pdfe_model::{Bytes, Document, Limits, Repair};
+    ///
+    /// let bytes = std::fs::read("broken.pdf")?;
+    /// let doc = Document::open_with(Bytes::from(bytes), &Limits::default(), Repair::gs())?;
+    /// println!("repaired: {}", doc.repaired());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn open_with(bytes: Bytes, limits: &Limits, repair: Repair) -> Result<Document, Error> {
+        Document::from_store(
+            Store::from_file(File::open_with(bytes, limits, repair)?),
+            limits,
+        )
+    }
+
+    /// The set of repair kinds the file is opened with; without a file — `Repair::off()`.
+    pub fn repair(&self) -> Repair {
+        self.store.file().map_or(Repair::off(), File::repair)
+    }
+
+    /// The file is opened with repair: [`File::repaired`]; without a file — `false`.
+    pub fn repaired(&self) -> bool {
+        self.store.file().is_some_and(File::repaired)
+    }
+
+    /// Repair warnings: [`File::repair_warnings`]; without a file — empty.
+    pub fn repair_warnings(&self) -> Vec<Warning> {
+        self.store
+            .file()
+            .map_or_else(Vec::new, File::repair_warnings)
+    }
+
+    /// A document from the change layer: the opening view by the same [`View::build`]. A tree
+    /// without pages is allowed only for a document without a source (brief S1-27, R5).
+    pub(crate) fn from_store(store: Store, limits: &Limits) -> Result<Document, Error> {
+        let view = View::build(&store, limits)?;
+        Ok(Document {
+            store,
+            limits: *limits,
+            catalog: view.catalog,
+            info: view.info,
+            version: view.version,
+            warnings: view.warnings,
+            opened: view.opened,
+            tree: view.tree,
+            watch: view.watch,
+            save_options: SaveOptions::default(),
+            instance: INSTANCES.fetch_add(1, Ordering::Relaxed) + 1,
+        })
+    }
+
+    /// The instance number in the process: every document from `open` and `new` has its own (brief
+    /// S1-27, R4). It does not reach the output.
+    pub fn instance(&self) -> u64 {
+        self.instance
+    }
+
+    /// The parameters with which the document is saved by a caller that has none of its own; by
+    /// default `SaveOptions::default()` — `Auto`, with compression, without cleanup (brief S1-26,
+    /// R4).
+    pub fn save_options(&self) -> &SaveOptions {
+        &self.save_options
+    }
+
+    /// Save parameters by the registry: the operation sets them by the ticket. Appending is the
+    /// product's (`pdfe-incremental`; a ticket flag, decision 2026-11-27; brief S1-51, T1).
+    pub fn set_save_options(&mut self, options: SaveOptions) {
+        self.save_options = options;
+    }
+
+    /// `Store::get`: the value of an in-use entry with edits; `None` — the object is absent
+    /// (§7.3.10).
+    pub fn get(&self, id: ObjId) -> Result<Option<Arc<Parsed>>, Error> {
+        self.store.get(id)
+    }
+
+    /// An indirect object as a [`Value`].
+    pub fn value(&self, id: ObjId) -> Result<Option<Value>, Error> {
+        Ok(self.store.get(id)?.map(|parsed| Value::whole(parsed, id)))
+    }
+
+    /// `Store::decode`: stream decompression counted against `budget` and the shared counter
+    /// `work`.
+    pub fn decode(
+        &self,
+        stream: &Stream,
+        budget: usize,
+        work: &mut Work,
+        append: impl FnMut(&[u8]),
+    ) -> Result<Decoded, Error> {
+        self.store.decode(stream, budget, work, append)
+    }
+
+    /// The version from the file header.
+    pub fn header(&self) -> Version {
+        self.store.header()
+    }
+
+    pub fn catalog(&self) -> &Dict {
+        self.catalog.dict().unwrap_or_else(|| empty())
+    }
+
+    /// The larger of the header and the catalog `/Version` (§7.7.2) and not lower than the required
+    /// one ([`Document::require_version`]).
+    pub fn version(&self) -> Version {
+        self.store
+            .required()
+            .map_or(self.version, |required| required.max(self.version))
+    }
+
+    /// Set the document version to `version` (S1-88 T304): in one batch a catalog `/Version` above
+    /// it is removed and [`Store::set_header`] makes `version` the header and the cap of the output.
+    /// The requirements recorded before are replaced; a later `require_version` above `version` makes
+    /// the full save refuse instead of raising the header. [`Document::version`] is `version` right
+    /// after, also when no object changed.
+    pub fn set_version(&mut self, version: Version) -> Result<(), Error> {
+        let entry = match self.catalog().get(b"Version") {
+            Some(Object::Ref(id)) => match self.store.get(*id)?.as_deref() {
+                Some(Parsed {
+                    body: Body::Object(Object::Name(name)),
+                    ..
+                }) => Some(name.as_bytes().to_vec()),
+                _ => None,
+            },
+            Some(Object::Name(name)) => Some(name.as_bytes().to_vec()),
+            _ => None,
+        };
+        let above = entry
+            .as_deref()
+            .and_then(parse_version)
+            .is_some_and(|entry| entry > version);
+        self.batch(|batch| {
+            if above && let Some(root) = batch.store().root() {
+                batch.edit(root, |put| {
+                    if let Put::Object(Object::Dict(catalog)) = put {
+                        catalog.remove(b"Version");
+                    }
+                    Ok(())
+                })?;
+            }
+            batch.set_header(version);
+            Ok(())
+        })?;
+        self.version = version;
+        Ok(())
+    }
+
+    /// The trailer `/Info` dictionary, checked on opening.
+    pub fn info(&self) -> Option<&Dict> {
+        self.info.as_ref().and_then(Value::dict)
+    }
+
+    /// Opening warnings: `File::warnings()`, then its own and the warnings of the values of the
+    /// objects read on opening, in reading order. Rebuilding the opening view after an edit
+    /// replaces its own warnings (R3).
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
+    /// The number of pages with repeats.
+    pub fn page_count(&self) -> usize {
+        self.tree.pages.len()
+    }
+
+    pub(crate) fn catalog_value(&self) -> &Value {
+        &self.catalog
+    }
+
+    /// The context of a lazy step.
+    pub(crate) fn reader(&self) -> Reader<'_> {
+        Reader::new(&self.store, Some(&self.opened))
+    }
+
+    /// A new opening view after an edit (R3).
+    pub(crate) fn set_view(&mut self, view: View) {
+        self.catalog = view.catalog;
+        self.info = view.info;
+        self.version = view.version;
+        self.warnings = view.warnings;
+        self.opened = view.opened;
+        self.tree = view.tree;
+        self.watch = view.watch;
+    }
+}
+
+/// Вид открытия: что `open` читает и проверяет сразу.
+pub(crate) struct View {
+    catalog: Value,
+    info: Option<Value>,
+    version: Version,
+    warnings: Vec<Warning>,
+    opened: BTreeSet<ObjId>,
+    tree: Tree,
+    watch: Watch,
+}
+
+impl View {
+    /// Каталог, `/Version`, трейлерный `/Info`, тип `/OutputIntents` и всё дерево
+    /// страниц. Память сборки и бюджет `Limits::open_items` — на эту сборку (бриф
+    /// S1-32, Р2); переполнение — отказ, даже если читавший ошибку проглотил.
+    pub(crate) fn build(store: &Store, limits: &Limits) -> Result<View, Error> {
+        let mut reader = Reader::building(store, limits.open_items);
+        let catalog = catalog(&mut reader)?;
+        let version = version(&mut reader, &catalog)?;
+        let info = info(&mut reader)?;
+        output_intents_kind(&mut reader, &catalog)?;
+        let tree = tree::read(&mut reader, &catalog, limits, store.file().is_none());
+        if let Some(overflow) = reader.take_overflow() {
+            return Err(overflow);
+        }
+        let tree = tree?;
+        let mut warnings = store.warnings().to_vec();
+        warnings.extend(reader.warnings);
+        let watch = Watch::new(info.as_ref().map(Value::holder), &tree);
+        Ok(View {
+            catalog,
+            info,
+            version,
+            warnings,
+            opened: reader.seen,
+            tree,
+            watch,
+        })
+    }
+}
+
+/// Каталог: словарь с `/Type /Catalog` (табл. 28).
+fn catalog(reader: &mut Reader<'_>) -> Result<Value, Error> {
+    let file = reader.file();
+    let id = file
+        .root()
+        .ok_or_else(|| malformed(file, None, "no /Root in the trailer"))?;
+    let refuse = |message: &str| malformed(file, Some(id), message);
+    let catalog = reader
+        .value(id)?
+        .ok_or_else(|| refuse("the /Root catalog is missing"))?;
+    if catalog.stream().is_some() {
+        return Err(refuse("catalog is a stream, not a dictionary"));
+    }
+    if catalog.dict().is_none() {
+        return Err(refuse(&format!(
+            "catalog is not a dictionary: {}",
+            kind_of(catalog.object())
+        )));
+    }
+    match reader.key(&catalog, b"Type")? {
+        Got::Absent => Err(refuse("catalog has no /Type")),
+        Got::Missing(target) => Err(refuse(&format!(
+            "catalog /Type refers to a missing object {}",
+            number(target)
+        ))),
+        Got::Found(value) if value.object().and_then(Object::as_name) == Some(b"Catalog") => {
+            Ok(catalog)
+        }
+        Got::Found(_) => Err(refuse("catalog /Type is not /Catalog")),
+    }
+}
+
+/// Версия документа: `/Version` каталога — имя «цифры.цифры», действует, если больше
+/// заголовка; иное — `pdf.version` и версия по заголовку (§7.7.2, табл. 28).
+fn version(reader: &mut Reader<'_>, catalog: &Value) -> Result<Version, Error> {
+    let file = reader.file();
+    let header = file.header();
+    let id = catalog.holder();
+    let found = match reader.key(catalog, b"Version")? {
+        Got::Absent => return Ok(header),
+        Got::Missing(target) => {
+            return Err(malformed(
+                file,
+                Some(id),
+                format!(
+                    "catalog /Version refers to a missing object {}",
+                    number(target)
+                ),
+            ));
+        }
+        Got::Found(value) => value,
+    };
+    match found
+        .object()
+        .and_then(Object::as_name)
+        .and_then(parse_version)
+    {
+        Some(version) => Ok(version.max(header)),
+        None => {
+            reader.warn(warning(
+                file,
+                "pdf.version",
+                Some(id),
+                format!(
+                    "catalog /Version is not a name of the form 'digits.digits' ({}): version from the header",
+                    kind_of(found.object())
+                ),
+            ));
+            Ok(header)
+        }
+    }
+}
+
+fn parse_version(name: &[u8]) -> Option<Version> {
+    let text = std::str::from_utf8(name).ok()?;
+    let (major, minor) = text.split_once('.')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(major) || !digits(minor) {
+        return None;
+    }
+    Some(Version {
+        major: major.parse().ok()?,
+        minor: minor.parse().ok()?,
+    })
+}
+
+/// Трейлерный `/Info`: косвенная ссылка на словарь (табл. 15). Прямой словарь, ссылка
+/// на отсутствующий и не словарь — отказ: Ghostscript жалуется при любом прогоне.
+fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
+    let file = reader.file();
+    // Место — секция трейлера исходника, если трейлер не правлен: у правленого
+    // прежнее смещение указало бы не на тот трейлер.
+    let offset = file
+        .file()
+        .filter(|source| source.trailer() == file.trailer())
+        .and_then(|source| source.index().revisions.first())
+        .map(|revision| revision.offset);
+    let refuse = |object: Option<ObjId>, message: String| Error {
+        kind: ErrorKind::Malformed,
+        message,
+        object,
+        offset,
+    };
+    let raw = file.trailer().get(b"Info");
+    let id = match raw {
+        None => return Ok(None),
+        Some(Object::Ref(id)) => *id,
+        Some(Object::Dict(_)) => {
+            return Err(refuse(
+                None,
+                "trailer /Info is a direct dictionary, not an indirect reference".into(),
+            ));
+        }
+        Some(other) => {
+            return Err(refuse(
+                None,
+                format!(
+                    "trailer /Info is not a reference to a dictionary: {}",
+                    kind_of(Some(other))
+                ),
+            ));
+        }
+    };
+    let Some(parsed) = reader.get(id)? else {
+        return Err(refuse(
+            Some(id),
+            format!("trailer /Info refers to a missing object {}", number(id)),
+        ));
+    };
+    match &parsed.body {
+        Body::Object(Object::Dict(_)) => Ok(Some(Value::whole(parsed, id))),
+        Body::Object(other) => Err(refuse(
+            Some(id),
+            format!(
+                "trailer /Info is not a dictionary: {}",
+                kind_of(Some(other))
+            ),
+        )),
+        Body::Stream(_) => Err(refuse(Some(id), "trailer /Info is a stream".into())),
+    }
+}
+
+/// `/OutputIntents` каталога — массив (§14.11.5); элементы читает `output_intents`.
+fn output_intents_kind(reader: &mut Reader<'_>, catalog: &Value) -> Result<(), Error> {
+    let file = reader.file();
+    let id = Some(catalog.holder());
+    match reader.key(catalog, b"OutputIntents")? {
+        Got::Absent => Ok(()),
+        Got::Missing(target) => Err(malformed(
+            file,
+            id,
+            format!(
+                "/OutputIntents refers to a missing object {}",
+                number(target)
+            ),
+        )),
+        Got::Found(value) if matches!(value.object(), Some(Object::Array(_))) => Ok(()),
+        Got::Found(value) => Err(malformed(
+            file,
+            id,
+            format!(
+                "/OutputIntents is not an array: {}",
+                kind_of(value.object())
+            ),
+        )),
+    }
+}

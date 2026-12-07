@@ -1,0 +1,325 @@
+# A9 S1-16: sha256 выходов separate на синтетике S1-14 и синтетике цвета S1-15. Пересчёт — PDFE_SEPARATE_REGEN=1 на macOS.
+A01	tiff	8	p1(Cyan).tif	59413b16aa52f1d3aaf73d6995706d885800159e20b02962a44465ccaf4d976d
+A01	tiff	8	p1(Magenta).tif	59413b16aa52f1d3aaf73d6995706d885800159e20b02962a44465ccaf4d976d
+A01	tiff	8	p1(Yellow).tif	59413b16aa52f1d3aaf73d6995706d885800159e20b02962a44465ccaf4d976d
+A01	tiff	8	p1(Black).tif	72016844e89a634544e9ef386f112f189b091b643c6b44f31691be559878a642
+A01	tiff	8	p1.tif	db30303592c9b2efafa67ee9d639c939fc4b2e3e5cd990b4e4299c7d36654c7e
+A01	tiff	16	p1(Cyan).tif	cc290c29befb1af2ad9aaa8f3d12bda8b36d70f5a076b5a4cd9a5d82061d1fa1
+A01	tiff	16	p1(Magenta).tif	cc290c29befb1af2ad9aaa8f3d12bda8b36d70f5a076b5a4cd9a5d82061d1fa1
+A01	tiff	16	p1(Yellow).tif	cc290c29befb1af2ad9aaa8f3d12bda8b36d70f5a076b5a4cd9a5d82061d1fa1
+A01	tiff	16	p1(Black).tif	9a340d6fe809156cd7f9871bb8a5bdf95d994c193c1cdd83e4a9f63cdda2126f
+A01	png	8	p1(Cyan).png	8bf54f881c377c3c96f339fc28ca8017787d562866eb6c9df3326cc25d05efca
+A01	png	8	p1(Magenta).png	8bf54f881c377c3c96f339fc28ca8017787d562866eb6c9df3326cc25d05efca
+A01	png	8	p1(Yellow).png	8bf54f881c377c3c96f339fc28ca8017787d562866eb6c9df3326cc25d05efca
+A01	png	8	p1(Black).png	2a09c7eb8b8a7a194d7506168ce421adfece5fc9ce6d34b42a4a5fdb23d85c44
+A01	png	8	p1.tif	db30303592c9b2efafa67ee9d639c939fc4b2e3e5cd990b4e4299c7d36654c7e
+A01	png	16	p1(Cyan).png	1a3d776e0a8402028c6b3e3686159dcf1c34939d56e364446fe513aa778fbda3
+A01	png	16	p1(Magenta).png	1a3d776e0a8402028c6b3e3686159dcf1c34939d56e364446fe513aa778fbda3
+A01	png	16	p1(Yellow).png	1a3d776e0a8402028c6b3e3686159dcf1c34939d56e364446fe513aa778fbda3
+A01	png	16	p1(Black).png	d6fc559a8f46d8358dbb9cbfc306055cbdaac10ff6d019299ee173a2077fd813
+A01	jpeg	8	p1(Cyan).jpg	19af6d87c2462452292ae441b683cb474a27bf0a29b14beae85d295b9920a29f
+A01	jpeg	8	p1(Magenta).jpg	19af6d87c2462452292ae441b683cb474a27bf0a29b14beae85d295b9920a29f
+A01	jpeg	8	p1(Yellow).jpg	19af6d87c2462452292ae441b683cb474a27bf0a29b14beae85d295b9920a29f
+A01	jpeg	8	p1(Black).jpg	1f03ef885ca56e21f89bae8d481d36727a41a10e2b864b89409bb315570cc59c
+A01	jpeg	8	p1.tif	db30303592c9b2efafa67ee9d639c939fc4b2e3e5cd990b4e4299c7d36654c7e
+Г-bleed_beyond_crop-media	tiff	8	p1(Cyan).tif	3a1b9bd6c947b28fc4bd5e6168748d7e83e9e8e4ca34295d8c1f1ef50cb29593
+Г-bleed_beyond_crop-media	tiff	8	p1(Magenta).tif	3a1b9bd6c947b28fc4bd5e6168748d7e83e9e8e4ca34295d8c1f1ef50cb29593
+Г-bleed_beyond_crop-media	tiff	8	p1(Yellow).tif	3a1b9bd6c947b28fc4bd5e6168748d7e83e9e8e4ca34295d8c1f1ef50cb29593
+Г-bleed_beyond_crop-media	tiff	8	p1(Black).tif	8e17f279e93ba67742548a276fcd6ed666a1cf28ff7e530c65a02e849e418e22
+Г-bleed_beyond_crop-media	tiff	8	p1.tif	73fa7a5be382e0775e9393039235e558eb4ee15c03dcb7b0e9f479f7ad6b9cd3
+Г-bleed_beyond_crop-media	tiff	16	p1(Cyan).tif	8538d4a6a9644151e22f890c79847416b7f37d92ca7aad919b7d8d7fee5fdb6a
+Г-bleed_beyond_crop-media	tiff	16	p1(Magenta).tif	8538d4a6a9644151e22f890c79847416b7f37d92ca7aad919b7d8d7fee5fdb6a
+Г-bleed_beyond_crop-media	tiff	16	p1(Yellow).tif	8538d4a6a9644151e22f890c79847416b7f37d92ca7aad919b7d8d7fee5fdb6a
+Г-bleed_beyond_crop-media	tiff	16	p1(Black).tif	f5407fa96ac1ba1397ff817eea403676bcec7ab0ae50ccaf3229b37ef03fa1f1
+Г-bleed_beyond_crop-media	png	8	p1(Cyan).png	a2b8dad9183254b2e7aa53fdd815b1b9ccc13425b852a4e551ea80ffaa33ebcc
+Г-bleed_beyond_crop-media	png	8	p1(Magenta).png	a2b8dad9183254b2e7aa53fdd815b1b9ccc13425b852a4e551ea80ffaa33ebcc
+Г-bleed_beyond_crop-media	png	8	p1(Yellow).png	a2b8dad9183254b2e7aa53fdd815b1b9ccc13425b852a4e551ea80ffaa33ebcc
+Г-bleed_beyond_crop-media	png	8	p1(Black).png	e8dc3638c8dab4e0a77c0ebc16c03d14e1aca9d397caba348666edabe43c440b
+Г-bleed_beyond_crop-media	png	8	p1.tif	73fa7a5be382e0775e9393039235e558eb4ee15c03dcb7b0e9f479f7ad6b9cd3
+Г-bleed_beyond_crop-media	png	16	p1(Cyan).png	c46655a624943869882b2043b8ddbc06da53436f498dab89565538aba1f233e9
+Г-bleed_beyond_crop-media	png	16	p1(Magenta).png	c46655a624943869882b2043b8ddbc06da53436f498dab89565538aba1f233e9
+Г-bleed_beyond_crop-media	png	16	p1(Yellow).png	c46655a624943869882b2043b8ddbc06da53436f498dab89565538aba1f233e9
+Г-bleed_beyond_crop-media	png	16	p1(Black).png	1186b4aa26792533a8a88e218543c40a5da5e2f80af2225e79d8e02562410c17
+Г-bleed_beyond_crop-media	jpeg	8	p1(Cyan).jpg	a950b3fcceaef9a87b4c53499294dcb33f2a1c4bc0239ef83fdb7003bd307ad5
+Г-bleed_beyond_crop-media	jpeg	8	p1(Magenta).jpg	a950b3fcceaef9a87b4c53499294dcb33f2a1c4bc0239ef83fdb7003bd307ad5
+Г-bleed_beyond_crop-media	jpeg	8	p1(Yellow).jpg	a950b3fcceaef9a87b4c53499294dcb33f2a1c4bc0239ef83fdb7003bd307ad5
+Г-bleed_beyond_crop-media	jpeg	8	p1(Black).jpg	772d109240dbaa54ecdcd86b73db0d107f3ef912abde6ab3b17e8a41b679e58d
+Г-bleed_beyond_crop-media	jpeg	8	p1.tif	73fa7a5be382e0775e9393039235e558eb4ee15c03dcb7b0e9f479f7ad6b9cd3
+К-gray-g	tiff	8	p1(Cyan).tif	9fe1f68c7af97b7027621e940294e7c53c57b3d56a6f376d65e34148cf9b3034
+К-gray-g	tiff	8	p1(Magenta).tif	9fe1f68c7af97b7027621e940294e7c53c57b3d56a6f376d65e34148cf9b3034
+К-gray-g	tiff	8	p1(Yellow).tif	9fe1f68c7af97b7027621e940294e7c53c57b3d56a6f376d65e34148cf9b3034
+К-gray-g	tiff	8	p1(Black).tif	fb7058300105060f43b4419c01ccea85e804d7ae093374d391445d96f524ca9f
+К-gray-g	tiff	8	p1.tif	fe117d60c18ad4d5d86c154ca2604c8fe256e2ac0f7c41547db17658a03efb3d
+К-gray-g	tiff	16	p1(Cyan).tif	32ff0b356923db38ff3d0d2896114a0680004f25c6c5414c83b7a80b3732cf3e
+К-gray-g	tiff	16	p1(Magenta).tif	32ff0b356923db38ff3d0d2896114a0680004f25c6c5414c83b7a80b3732cf3e
+К-gray-g	tiff	16	p1(Yellow).tif	32ff0b356923db38ff3d0d2896114a0680004f25c6c5414c83b7a80b3732cf3e
+К-gray-g	tiff	16	p1(Black).tif	a5c7c66953b74f7c5986a1ff44f453fba402f3a80af29585831f8cc1d21a1901
+К-gray-g	png	8	p1(Cyan).png	4eb048bc97d5c4d0b52bd1a36272e0e40f38e86419637e62faf863c1bdb91152
+К-gray-g	png	8	p1(Magenta).png	4eb048bc97d5c4d0b52bd1a36272e0e40f38e86419637e62faf863c1bdb91152
+К-gray-g	png	8	p1(Yellow).png	4eb048bc97d5c4d0b52bd1a36272e0e40f38e86419637e62faf863c1bdb91152
+К-gray-g	png	8	p1(Black).png	4eabefc07707b21a59bb6ac3edeede60af1a4cae75652b88f072a8aa6a54512c
+К-gray-g	png	8	p1.tif	fe117d60c18ad4d5d86c154ca2604c8fe256e2ac0f7c41547db17658a03efb3d
+К-gray-g	png	16	p1(Cyan).png	d6dea7fad0710385b503605bfb27723e31ae6d76e07759b6086539823c5b802a
+К-gray-g	png	16	p1(Magenta).png	d6dea7fad0710385b503605bfb27723e31ae6d76e07759b6086539823c5b802a
+К-gray-g	png	16	p1(Yellow).png	d6dea7fad0710385b503605bfb27723e31ae6d76e07759b6086539823c5b802a
+К-gray-g	png	16	p1(Black).png	8b8904e952ac4426ab0830fb1798ffe2fa431949c5b57b8ace2f57ea90d04688
+К-gray-g	jpeg	8	p1(Cyan).jpg	d9fc63681aed20bb9f58f89d0db4ed75f8df1d4fa4dd1c1509cdf41c2f420ba4
+К-gray-g	jpeg	8	p1(Magenta).jpg	d9fc63681aed20bb9f58f89d0db4ed75f8df1d4fa4dd1c1509cdf41c2f420ba4
+К-gray-g	jpeg	8	p1(Yellow).jpg	d9fc63681aed20bb9f58f89d0db4ed75f8df1d4fa4dd1c1509cdf41c2f420ba4
+К-gray-g	jpeg	8	p1(Black).jpg	58e510970ad74bc1ef54f01bdbe4d8cfac003fa42d729076f5ea049601507af5
+К-gray-g	jpeg	8	p1.tif	fe117d60c18ad4d5d86c154ca2604c8fe256e2ac0f7c41547db17658a03efb3d
+З-grid-0	tiff	8	p1(Cyan).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+З-grid-0	tiff	8	p1(Magenta).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+З-grid-0	tiff	8	p1(Yellow).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+З-grid-0	tiff	8	p1(Black).tif	dcc7e620e80c3c3a64f88d8b53ec0b9ad5cfc444da41bc52a59654d6ba8ad57a
+З-grid-0	tiff	8	p1.tif	0cce31af765596401ea6d839d69310479554d18e3e50ae90a634d202190f0334
+З-grid-0	tiff	16	p1(Cyan).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+З-grid-0	tiff	16	p1(Magenta).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+З-grid-0	tiff	16	p1(Yellow).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+З-grid-0	tiff	16	p1(Black).tif	e61300ecfcf47bdaa6d605a8795b0a901245e148738dc1d06be94d44032b8880
+З-grid-0	png	8	p1(Cyan).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+З-grid-0	png	8	p1(Magenta).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+З-grid-0	png	8	p1(Yellow).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+З-grid-0	png	8	p1(Black).png	a0aa3b3ba5034be9d49685c4870511b5089067bb5842a0791ef18e69d2a6e157
+З-grid-0	png	8	p1.tif	0cce31af765596401ea6d839d69310479554d18e3e50ae90a634d202190f0334
+З-grid-0	png	16	p1(Cyan).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+З-grid-0	png	16	p1(Magenta).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+З-grid-0	png	16	p1(Yellow).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+З-grid-0	png	16	p1(Black).png	d975961926a23fdcf7ca66aa07789a9e9e911ea68cba849fb288961a6780bf23
+З-grid-0	jpeg	8	p1(Cyan).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+З-grid-0	jpeg	8	p1(Magenta).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+З-grid-0	jpeg	8	p1(Yellow).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+З-grid-0	jpeg	8	p1(Black).jpg	de2ecbf2ab775010b9ac3746e61a94f91880c3e48dff8638a7c756a6957747a5
+З-grid-0	jpeg	8	p1.tif	0cce31af765596401ea6d839d69310479554d18e3e50ae90a634d202190f0334
+О-nested-0	tiff	8	p1(Cyan).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+О-nested-0	tiff	8	p1(Magenta).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+О-nested-0	tiff	8	p1(Yellow).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+О-nested-0	tiff	8	p1(Black).tif	0a9261ff5c8e1c637adf548c135d0204d655498c4c0b81ee6e59de0c7171106f
+О-nested-0	tiff	8	p1.tif	1666fed6f2748e2240ee06d2227b6f61d5e3b9b1044dcf4a32e4a5ec637bc798
+О-nested-0	tiff	16	p1(Cyan).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+О-nested-0	tiff	16	p1(Magenta).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+О-nested-0	tiff	16	p1(Yellow).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+О-nested-0	tiff	16	p1(Black).tif	69ad010b19a871571aedb267800ab3b6595563e2c4aeb4bdaed4c562011bdae7
+О-nested-0	png	8	p1(Cyan).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+О-nested-0	png	8	p1(Magenta).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+О-nested-0	png	8	p1(Yellow).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+О-nested-0	png	8	p1(Black).png	8ca553ef14a4d2ac259ed4be29b8688405ad2075bcddb33141aa11d237f963d9
+О-nested-0	png	8	p1.tif	1666fed6f2748e2240ee06d2227b6f61d5e3b9b1044dcf4a32e4a5ec637bc798
+О-nested-0	png	16	p1(Cyan).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+О-nested-0	png	16	p1(Magenta).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+О-nested-0	png	16	p1(Yellow).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+О-nested-0	png	16	p1(Black).png	d93d4249e5c8ac23a1eb7fa3f530392bc341d252c806c0e8a47a427094a3d587
+О-nested-0	jpeg	8	p1(Cyan).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+О-nested-0	jpeg	8	p1(Magenta).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+О-nested-0	jpeg	8	p1(Yellow).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+О-nested-0	jpeg	8	p1(Black).jpg	9ad0c1caaeaf06720a8132e587a60fd28aef514fee693ed0b7eae13918ff3ca9
+О-nested-0	jpeg	8	p1.tif	1666fed6f2748e2240ee06d2227b6f61d5e3b9b1044dcf4a32e4a5ec637bc798
+Ч-38	tiff	8	p1(Cyan).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+Ч-38	tiff	8	p1(Magenta).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+Ч-38	tiff	8	p1(Yellow).tif	826beaf648f9a4692ec69c5a5a041b78029e24b25b5620a1b3d4fe26b8a59f0d
+Ч-38	tiff	8	p1(Black).tif	63a3279c252333b9beb0cd9f159730be31b41281a363848e87ce6994897ea431
+Ч-38	tiff	8	p1.tif	c199606dddadff5f79b5c274f254743e504f01046f331c38ee0affc42d1996fc
+Ч-38	tiff	16	p1(Cyan).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+Ч-38	tiff	16	p1(Magenta).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+Ч-38	tiff	16	p1(Yellow).tif	2b8c05c14fb6fc51866a575d1dcaf6d51ec73ac07b17a63fb2ee278538153fed
+Ч-38	tiff	16	p1(Black).tif	716455ce96a2f5f48db1d72b49215ede0e3f8c9038f33528e0003840a6ab48fd
+Ч-38	png	8	p1(Cyan).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+Ч-38	png	8	p1(Magenta).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+Ч-38	png	8	p1(Yellow).png	7719cc846247e9b819857ae081b95c44caabd6551da696c217099a47f21fd911
+Ч-38	png	8	p1(Black).png	e4effab59dd2feb08e3ab5ee9be5eec470afa113767713b87a563fdd9e878a52
+Ч-38	png	8	p1.tif	c199606dddadff5f79b5c274f254743e504f01046f331c38ee0affc42d1996fc
+Ч-38	png	16	p1(Cyan).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+Ч-38	png	16	p1(Magenta).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+Ч-38	png	16	p1(Yellow).png	31672b275a6fdfa8c3466516802ca1760f480508dbac556fa357678b10138709
+Ч-38	png	16	p1(Black).png	06bc351ad377502ee393cc34a8274a1ec6236bf794c9c37bbf45ca97d33e0c86
+Ч-38	jpeg	8	p1(Cyan).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+Ч-38	jpeg	8	p1(Magenta).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+Ч-38	jpeg	8	p1(Yellow).jpg	798a276ef8eb80c571d9ea6823b5e8ae099362d4bd4a9cef50dea87a681db24b
+Ч-38	jpeg	8	p1(Black).jpg	3f014191085b45e26ad5af798e02d34d2e4e00bfc3dffd9a3c2e7851c3a856e0
+Ч-38	jpeg	8	p1.tif	c199606dddadff5f79b5c274f254743e504f01046f331c38ee0affc42d1996fc
+цвет §10-A	tiff	8	p1(Cyan).tif	126499a0cac83c3b33598485ad096a0ef63f09ab820b8a983daab2ce6a24e549
+цвет §10-A	tiff	8	p1(Magenta).tif	b7426a865ad8b9864727eaa747fcff99f7350325d4704084c166c0b5a3c86033
+цвет §10-A	tiff	8	p1(Yellow).tif	b7426a865ad8b9864727eaa747fcff99f7350325d4704084c166c0b5a3c86033
+цвет §10-A	tiff	8	p1(Black).tif	7cfb1fa258e23c446550eeac3513d3eb8e2303b2837ce4264bef53170c1a9c9b
+цвет §10-A	tiff	8	p1.tif	b6bc2891754b03c3f1a8ff4295a77b14a5c0af76ee417d1355c4d17f4c593d94
+цвет §10-A	tiff	16	p1(Cyan).tif	eda9111525e4df4352daf9e22c4d453142701b9fadabd4446ec8685781e622ab
+цвет §10-A	tiff	16	p1(Magenta).tif	0fff3e8a68ee3c2f3466e3c0e43e16f9563ea62fcd8d629db970128b1086ff47
+цвет §10-A	tiff	16	p1(Yellow).tif	0fff3e8a68ee3c2f3466e3c0e43e16f9563ea62fcd8d629db970128b1086ff47
+цвет §10-A	tiff	16	p1(Black).tif	db05bf303f5e81344fd5c1e4e6506c6918815a1af5bb465ea7a78f7fd0ed3893
+цвет §10-A	png	8	p1(Cyan).png	06d3e63eae6b6e6b4ef82cf03b3c5fe994d17d5509b71bb803b23676cb556f51
+цвет §10-A	png	8	p1(Magenta).png	e633c03d3df311ffcd2b859c07eee812ae398506aa8154f4154823fe69a57e70
+цвет §10-A	png	8	p1(Yellow).png	e633c03d3df311ffcd2b859c07eee812ae398506aa8154f4154823fe69a57e70
+цвет §10-A	png	8	p1(Black).png	5dbc50bce172804780a56900b6c8cb33aa5787774558e19044ed1122271fdc5c
+цвет §10-A	png	8	p1.tif	b6bc2891754b03c3f1a8ff4295a77b14a5c0af76ee417d1355c4d17f4c593d94
+цвет §10-A	png	16	p1(Cyan).png	f06d5bedf6a5be0ca4658cd5880d4357e2054e6024d7234a08b086ff3be6b23e
+цвет §10-A	png	16	p1(Magenta).png	60964c317c60f68859ee2fc6dc482ae3e15f855a1c852fe549191e71d4c7a640
+цвет §10-A	png	16	p1(Yellow).png	60964c317c60f68859ee2fc6dc482ae3e15f855a1c852fe549191e71d4c7a640
+цвет §10-A	png	16	p1(Black).png	17a95c053ad5f1b326afbcb3c21203454b60392987623042c24bc5fa9818e429
+цвет §10-A	jpeg	8	p1(Cyan).jpg	c302b96d1738a0db8267d91018a4e46b72fd7a2c4cff7914b820824d6cce3799
+цвет §10-A	jpeg	8	p1(Magenta).jpg	27912b3980a6cd7944a6817d79d13931f20baeedff8e84a33e6f1325407529fb
+цвет §10-A	jpeg	8	p1(Yellow).jpg	27912b3980a6cd7944a6817d79d13931f20baeedff8e84a33e6f1325407529fb
+цвет §10-A	jpeg	8	p1(Black).jpg	757ae8682b9d1d3c5d65f8b45fc765bda3b049e45bfc4c98d2fcbedb618f6f7f
+цвет §10-A	jpeg	8	p1.tif	b6bc2891754b03c3f1a8ff4295a77b14a5c0af76ee417d1355c4d17f4c593d94
+цвет КП-T	tiff	8	p1(Cyan).tif	9fe1f68c7af97b7027621e940294e7c53c57b3d56a6f376d65e34148cf9b3034
+цвет КП-T	tiff	8	p1(Magenta).tif	9fe1f68c7af97b7027621e940294e7c53c57b3d56a6f376d65e34148cf9b3034
+цвет КП-T	tiff	8	p1(Yellow).tif	9fe1f68c7af97b7027621e940294e7c53c57b3d56a6f376d65e34148cf9b3034
+цвет КП-T	tiff	8	p1(Black).tif	9fe1f68c7af97b7027621e940294e7c53c57b3d56a6f376d65e34148cf9b3034
+цвет КП-T	tiff	8	p1s1(SpotA).tif	991a0a2d5e1cb3d313adee48cdd59135721ff923437501fda887da5cafeb3687
+цвет КП-T	tiff	8	p1.tif	b5c2beef7ffa5472856f34c8523a948c75aee4c2410ed5c1716bc344ed0c919f
+цвет КП-T	tiff	16	p1(Cyan).tif	32ff0b356923db38ff3d0d2896114a0680004f25c6c5414c83b7a80b3732cf3e
+цвет КП-T	tiff	16	p1(Magenta).tif	32ff0b356923db38ff3d0d2896114a0680004f25c6c5414c83b7a80b3732cf3e
+цвет КП-T	tiff	16	p1(Yellow).tif	32ff0b356923db38ff3d0d2896114a0680004f25c6c5414c83b7a80b3732cf3e
+цвет КП-T	tiff	16	p1(Black).tif	32ff0b356923db38ff3d0d2896114a0680004f25c6c5414c83b7a80b3732cf3e
+цвет КП-T	tiff	16	p1s1(SpotA).tif	12f0c9eef7a982c48de8561c222fb1be81ad7cce4e2038949ba6c653525aa31f
+цвет КП-T	png	8	p1(Cyan).png	4eb048bc97d5c4d0b52bd1a36272e0e40f38e86419637e62faf863c1bdb91152
+цвет КП-T	png	8	p1(Magenta).png	4eb048bc97d5c4d0b52bd1a36272e0e40f38e86419637e62faf863c1bdb91152
+цвет КП-T	png	8	p1(Yellow).png	4eb048bc97d5c4d0b52bd1a36272e0e40f38e86419637e62faf863c1bdb91152
+цвет КП-T	png	8	p1(Black).png	4eb048bc97d5c4d0b52bd1a36272e0e40f38e86419637e62faf863c1bdb91152
+цвет КП-T	png	8	p1s1(SpotA).png	a89e25d779959fc0b9a977d8947d571df4a3d0728ce459087a96887545b93012
+цвет КП-T	png	8	p1.tif	b5c2beef7ffa5472856f34c8523a948c75aee4c2410ed5c1716bc344ed0c919f
+цвет КП-T	png	16	p1(Cyan).png	d6dea7fad0710385b503605bfb27723e31ae6d76e07759b6086539823c5b802a
+цвет КП-T	png	16	p1(Magenta).png	d6dea7fad0710385b503605bfb27723e31ae6d76e07759b6086539823c5b802a
+цвет КП-T	png	16	p1(Yellow).png	d6dea7fad0710385b503605bfb27723e31ae6d76e07759b6086539823c5b802a
+цвет КП-T	png	16	p1(Black).png	d6dea7fad0710385b503605bfb27723e31ae6d76e07759b6086539823c5b802a
+цвет КП-T	png	16	p1s1(SpotA).png	4f1ca533633ad0b7163b1aa2076309861f816f5556acc93eaba7a9ff49fae56b
+цвет КП-T	jpeg	8	p1(Cyan).jpg	d9fc63681aed20bb9f58f89d0db4ed75f8df1d4fa4dd1c1509cdf41c2f420ba4
+цвет КП-T	jpeg	8	p1(Magenta).jpg	d9fc63681aed20bb9f58f89d0db4ed75f8df1d4fa4dd1c1509cdf41c2f420ba4
+цвет КП-T	jpeg	8	p1(Yellow).jpg	d9fc63681aed20bb9f58f89d0db4ed75f8df1d4fa4dd1c1509cdf41c2f420ba4
+цвет КП-T	jpeg	8	p1(Black).jpg	d9fc63681aed20bb9f58f89d0db4ed75f8df1d4fa4dd1c1509cdf41c2f420ba4
+цвет КП-T	jpeg	8	p1s1(SpotA).jpg	ee0302b739565e0923d809ed2e6dc8f75592703fc26b55a7cf5acda83e17a9bb
+цвет КП-T	jpeg	8	p1.tif	b5c2beef7ffa5472856f34c8523a948c75aee4c2410ed5c1716bc344ed0c919f
+цвет Ф-t0-bps1-size2	tiff	8	p1(Cyan).tif	8acf0b57bef0bd3a66e7b8eb112b00fb87beea6c8ed3d6b5404ccb1ab14cc1aa
+цвет Ф-t0-bps1-size2	tiff	8	p1(Magenta).tif	50defd18de8ed9838dd532834fa360b77d2cc40db69069eea0c6ab5336892568
+цвет Ф-t0-bps1-size2	tiff	8	p1(Yellow).tif	118410f872db41b428379bb77f4cfb3f0088110ed13c7286643d129adf056d78
+цвет Ф-t0-bps1-size2	tiff	8	p1(Black).tif	50defd18de8ed9838dd532834fa360b77d2cc40db69069eea0c6ab5336892568
+цвет Ф-t0-bps1-size2	tiff	8	p1.tif	e4423494d43e0764aa7f8ee3f1445bb3d831c0a96d8b5ed78ce7d026be2b60ef
+цвет Ф-t0-bps1-size2	tiff	16	p1(Cyan).tif	fcf64b5807ecb3ef0cc0f74566dc067213ed21325c38f92bca27f6079d9fd3a8
+цвет Ф-t0-bps1-size2	tiff	16	p1(Magenta).tif	cbecf2986cc48668809f5f9d2ae9a0454ee157e11a216341cc9df253e1881bbb
+цвет Ф-t0-bps1-size2	tiff	16	p1(Yellow).tif	0adbf5300135e601c157650b75996dfc82e8b4f700944d2a48deb6a0d4c45f9b
+цвет Ф-t0-bps1-size2	tiff	16	p1(Black).tif	cbecf2986cc48668809f5f9d2ae9a0454ee157e11a216341cc9df253e1881bbb
+цвет Ф-t0-bps1-size2	png	8	p1(Cyan).png	2f217ab5a2cf3c049525bf84518a46fed81421c10983620cd95389e1ddc79737
+цвет Ф-t0-bps1-size2	png	8	p1(Magenta).png	cc6a79f6b1b3ef5d3c8a392c2d3f4e7a60754cf0caff45301a830daa824cdb6f
+цвет Ф-t0-bps1-size2	png	8	p1(Yellow).png	c71ff3e52e704e5c5ba226081bb0f6fabac6d6c2f91ad13a7d90ff0f5b24ba2b
+цвет Ф-t0-bps1-size2	png	8	p1(Black).png	cc6a79f6b1b3ef5d3c8a392c2d3f4e7a60754cf0caff45301a830daa824cdb6f
+цвет Ф-t0-bps1-size2	png	8	p1.tif	e4423494d43e0764aa7f8ee3f1445bb3d831c0a96d8b5ed78ce7d026be2b60ef
+цвет Ф-t0-bps1-size2	png	16	p1(Cyan).png	a369013e2d07ad0429bc879ae67b45eeab16c9c348499e63e896d1f2a310e6d9
+цвет Ф-t0-bps1-size2	png	16	p1(Magenta).png	005228f4d3b005dfa6101966ddc8d7076f93676a5ef95e11cbcd97ca66b64475
+цвет Ф-t0-bps1-size2	png	16	p1(Yellow).png	a4f3ed84ded7060c883a8a5c9a151d17e812c8de07082185c2ddf92f0fb5c727
+цвет Ф-t0-bps1-size2	png	16	p1(Black).png	005228f4d3b005dfa6101966ddc8d7076f93676a5ef95e11cbcd97ca66b64475
+цвет Ф-t0-bps1-size2	jpeg	8	p1(Cyan).jpg	7a8bfdf49ec1c695b435a3e26170d486326d0240aa4a2673dda8d923a6393c22
+цвет Ф-t0-bps1-size2	jpeg	8	p1(Magenta).jpg	a3bc231d0ad1ee343bac6d3eae1c3aa73ee82ce39a464fbfd4f2929e803f194b
+цвет Ф-t0-bps1-size2	jpeg	8	p1(Yellow).jpg	58c4f5e92d6cc75cb40ab6b4d0f16a037a0c05c7ada83078c9a6f254c6f9bfd0
+цвет Ф-t0-bps1-size2	jpeg	8	p1(Black).jpg	a3bc231d0ad1ee343bac6d3eae1c3aa73ee82ce39a464fbfd4f2929e803f194b
+цвет Ф-t0-bps1-size2	jpeg	8	p1.tif	e4423494d43e0764aa7f8ee3f1445bb3d831c0a96d8b5ed78ce7d026be2b60ef
+цвет И-rgb-relative	tiff	8	p1(Cyan).tif	2f627c70fd7d2455da2ffae13c5e04c575589d5cf10466de10e0a08504e55a84
+цвет И-rgb-relative	tiff	8	p1(Magenta).tif	70a3e89f4832fce3d7c0b05b2a5698525cffeaedbef69667f8a6b6205408cf18
+цвет И-rgb-relative	tiff	8	p1(Yellow).tif	832ab631ece6c262974c6a75c4180b228dd55acca3391669693700058df99d59
+цвет И-rgb-relative	tiff	8	p1(Black).tif	3708e263f8429eacd4ad3654cc71a55c7d4397ad30018efa75f9398adb06aac1
+цвет И-rgb-relative	tiff	8	p1.tif	daf6962067b1dd9182097b451bd66909bd3ee8dceb13b41cacb0c98b025a1b03
+цвет И-rgb-relative	tiff	16	p1(Cyan).tif	e1dccb8ae69f42fb49bbc377e89fbe65214bf966c5f391759207f924371229b0
+цвет И-rgb-relative	tiff	16	p1(Magenta).tif	20b6e7a5fafb564bb0194bea1139c775a3dedab2b72c3b4285f300b7357e5f8e
+цвет И-rgb-relative	tiff	16	p1(Yellow).tif	9204c651cb911300372f1e53aac72d9a4e63ddcabe4e550a67ff7271f9a61516
+цвет И-rgb-relative	tiff	16	p1(Black).tif	e199523347b19b0d45f675e31e7e1372aead8e9da63c4982a4705471bd8c9fa6
+цвет И-rgb-relative	png	8	p1(Cyan).png	9524fdc1bdc402106b8a9c9c89ed6eb8cee8b388dc30487e1df29f0ddec097cb
+цвет И-rgb-relative	png	8	p1(Magenta).png	d4a96396bb21aa9f0e9cb322b4437a07f3bbb369b6315a4e66012a9b2849f5c7
+цвет И-rgb-relative	png	8	p1(Yellow).png	8dc2cfb333e5be3d289f9c948f7a6c168d86aaffa4f34a0f4216cd8d2d67f26c
+цвет И-rgb-relative	png	8	p1(Black).png	4f9a791a3de68d0f0d67b13b9e4a93606a7e98428a83682d63054d932dd35745
+цвет И-rgb-relative	png	8	p1.tif	daf6962067b1dd9182097b451bd66909bd3ee8dceb13b41cacb0c98b025a1b03
+цвет И-rgb-relative	png	16	p1(Cyan).png	3aaac41a314895b7844cd0bd40cc04583658644b40278217916de085b9221841
+цвет И-rgb-relative	png	16	p1(Magenta).png	60760c3fd111885aa5c905cd4254ecdee14e53f5bd9ed05383a4dfdac754252d
+цвет И-rgb-relative	png	16	p1(Yellow).png	4379e52494c1790a895b1d5dfc9da5d943a09e4d96df9ffdac2e0d1222730864
+цвет И-rgb-relative	png	16	p1(Black).png	570b4fddc1169911240bf7f517160a719ff489bde026b16770af278a017ee271
+цвет И-rgb-relative	jpeg	8	p1(Cyan).jpg	b773a4809a374bc7b8ebaf5811d395c989a425710795c742ac08d0a917d646ee
+цвет И-rgb-relative	jpeg	8	p1(Magenta).jpg	4b1317aa2a36f9945afc21da689a5eb7f72b85e11e591ab8a757d23e89f88c77
+цвет И-rgb-relative	jpeg	8	p1(Yellow).jpg	d5d8d529e17aeccc57a3c72b0021ab8d215073dd71387f8150cc13c10959002d
+цвет И-rgb-relative	jpeg	8	p1(Black).jpg	8daf12ecef89599bdf1eeb263b0c7a9db103736607d14ccef23e084a6e9b20ce
+цвет И-rgb-relative	jpeg	8	p1.tif	daf6962067b1dd9182097b451bd66909bd3ee8dceb13b41cacb0c98b025a1b03
+цвет П-case	tiff	8	p1(Cyan).tif	ae809b63a9f0a2c4c4905c452208854f3002fc77bdc5d2c4b7fc073c3ebe3afb
+цвет П-case	tiff	8	p1(Magenta).tif	b7426a865ad8b9864727eaa747fcff99f7350325d4704084c166c0b5a3c86033
+цвет П-case	tiff	8	p1(Yellow).tif	efff84864b9a220570e2cd9303ea0898bb78e5a5b15d6a53ba510da0e20c5e4b
+цвет П-case	tiff	8	p1(Black).tif	abbb8707160c0d89015ae27d7a9781a6281587e5440663982af1a8e79678bdff
+цвет П-case	tiff	8	p1s1(cyan).tif	f433c424ed4985d3e827f02d0363fa6666d2396eaca89877ebccf6603d3afaef
+цвет П-case	tiff	8	p1s2(black).tif	efd97c70efa1f70ad500898e2da2668ed15412f7ed1bd5d7a2f03cf459d212ee
+цвет П-case	tiff	8	p1.tif	bde059ce11c62b3fa7c813c1f14f90700e0697e7ccebc07d8d3d548e3bebbb5b
+цвет П-case	tiff	16	p1(Cyan).tif	e7af342526237a05bbb3466ec5531468b05eda17fc494968af96887933cf09f2
+цвет П-case	tiff	16	p1(Magenta).tif	0fff3e8a68ee3c2f3466e3c0e43e16f9563ea62fcd8d629db970128b1086ff47
+цвет П-case	tiff	16	p1(Yellow).tif	f3df1ab58676f9c85e266ba4b876fe4c1d72889884cd79a68142f5e344eb6ac5
+цвет П-case	tiff	16	p1(Black).tif	41d7a4eb0fbb1d7e821493a8b0e83fcb027b84de2f981d1309ef8ffb6f1fb091
+цвет П-case	tiff	16	p1s1(cyan).tif	cd176cb75bf5832f4a67fdf23b7a0bfe19b174d789ccd04fd6b714322101eeb4
+цвет П-case	tiff	16	p1s2(black).tif	368bf98bd29e9f95b66508817321db2ac984c5cf8753a7fcb19cc2e3625eb97c
+цвет П-case	png	8	p1(Cyan).png	0c059cab9f639eb31860b1f0184b5ec1d57aa9b580956d087e9074108b128c93
+цвет П-case	png	8	p1(Magenta).png	e633c03d3df311ffcd2b859c07eee812ae398506aa8154f4154823fe69a57e70
+цвет П-case	png	8	p1(Yellow).png	3cc38178bc5dde5adf0828cddf395b412970bd2c0540dc44410f0507718d567f
+цвет П-case	png	8	p1(Black).png	acc04c5c5db0d5e130621748ce15b26b4a94e9e3e0186e9ebb795b9e5848132c
+цвет П-case	png	8	p1s1(cyan).png	9fdc65284ebf9e40f6cdce1319a7039e18fb47babf622e0533d9e9fe47a7a4b1
+цвет П-case	png	8	p1s2(black).png	91bee66ce401c4123a83f42e9833a31368dd796fec0db14d6be215a4fc706f15
+цвет П-case	png	8	p1.tif	bde059ce11c62b3fa7c813c1f14f90700e0697e7ccebc07d8d3d548e3bebbb5b
+цвет П-case	png	16	p1(Cyan).png	b5f93b297a9db675ff92e57f6caffc5eaf3cd6f2095d2fa0f9f2403031a54c06
+цвет П-case	png	16	p1(Magenta).png	60964c317c60f68859ee2fc6dc482ae3e15f855a1c852fe549191e71d4c7a640
+цвет П-case	png	16	p1(Yellow).png	4f1810aa515b8e60104cdf5b6ea62721113103904a3849f3e16f36de048d8e45
+цвет П-case	png	16	p1(Black).png	93d8f8d4cac5eab2d6edd7180a4cf591d49c92bcc51ea798a1ccd464a6ef9888
+цвет П-case	png	16	p1s1(cyan).png	3d2dffe19a541c178484e510ffaa4575f6c2514406ca5a1097457a4a8d8f9bab
+цвет П-case	png	16	p1s2(black).png	4701e3e31e38330108b72017c667680d9cff63e5d8eea9cc56534ce6028beb9a
+цвет П-case	jpeg	8	p1(Cyan).jpg	f1c8ab3ba925cca28def63b1b270ac6e8763534ce4e1f2dfbef385c66d807689
+цвет П-case	jpeg	8	p1(Magenta).jpg	27912b3980a6cd7944a6817d79d13931f20baeedff8e84a33e6f1325407529fb
+цвет П-case	jpeg	8	p1(Yellow).jpg	8d7ffc610433cbc999fa9766fa1013da51f5bc5934a884a11e2fe29d78ea2b00
+цвет П-case	jpeg	8	p1(Black).jpg	b28ba1d321f31812984d4eac11d372a4fe459ab86a9255ddd1a1cbf42c49031d
+цвет П-case	jpeg	8	p1s1(cyan).jpg	3ce4f489a3b43b65b1fb7b976875a4bde79a271b3dfcec3ae9d1acde2e93bd0d
+цвет П-case	jpeg	8	p1s2(black).jpg	07a7842bb5c0f534c6886a40344fe1e5b7113ec49be65bb754331f70b5eb966c
+цвет П-case	jpeg	8	p1.tif	bde059ce11c62b3fa7c813c1f14f90700e0697e7ccebc07d8d3d548e3bebbb5b
+цвет О-gray-OP0	tiff	8	p1(Cyan).tif	b7426a865ad8b9864727eaa747fcff99f7350325d4704084c166c0b5a3c86033
+цвет О-gray-OP0	tiff	8	p1(Magenta).tif	b7426a865ad8b9864727eaa747fcff99f7350325d4704084c166c0b5a3c86033
+цвет О-gray-OP0	tiff	8	p1(Yellow).tif	b7426a865ad8b9864727eaa747fcff99f7350325d4704084c166c0b5a3c86033
+цвет О-gray-OP0	tiff	8	p1(Black).tif	d468c0656252059b0e85e768cf8c0f14caab76eb17808c63d8cc0fa33e6fdb8f
+цвет О-gray-OP0	tiff	8	p1s1(SpotA).tif	57b0e1df188a447da9550236d91a2b389e187cd46af86b87a4e4be1f1c004fb4
+цвет О-gray-OP0	tiff	8	p1.tif	57d2d173c98935d75e792beb38d607bba3b2f8c0362c7f7da058d3e7dca2c82f
+цвет О-gray-OP0	tiff	16	p1(Cyan).tif	0fff3e8a68ee3c2f3466e3c0e43e16f9563ea62fcd8d629db970128b1086ff47
+цвет О-gray-OP0	tiff	16	p1(Magenta).tif	0fff3e8a68ee3c2f3466e3c0e43e16f9563ea62fcd8d629db970128b1086ff47
+цвет О-gray-OP0	tiff	16	p1(Yellow).tif	0fff3e8a68ee3c2f3466e3c0e43e16f9563ea62fcd8d629db970128b1086ff47
+цвет О-gray-OP0	tiff	16	p1(Black).tif	df272aacb915d30e493eb1e5611838d8923438d653485e70d18565f3dfe6a515
+цвет О-gray-OP0	tiff	16	p1s1(SpotA).tif	d1be69be5e594c2eaefb7f122fd9625b002786b9491af711d0d27c14c195a18d
+цвет О-gray-OP0	png	8	p1(Cyan).png	e633c03d3df311ffcd2b859c07eee812ae398506aa8154f4154823fe69a57e70
+цвет О-gray-OP0	png	8	p1(Magenta).png	e633c03d3df311ffcd2b859c07eee812ae398506aa8154f4154823fe69a57e70
+цвет О-gray-OP0	png	8	p1(Yellow).png	e633c03d3df311ffcd2b859c07eee812ae398506aa8154f4154823fe69a57e70
+цвет О-gray-OP0	png	8	p1(Black).png	92a3ef26d77045139c46cd46c6c5ebe22d26dc047ae37a4d10a63bf54f61eee9
+цвет О-gray-OP0	png	8	p1s1(SpotA).png	3b28a504e447c98fbf882c18e45e3ad51913b5e548cac9f46a2ed33a2d18edd1
+цвет О-gray-OP0	png	8	p1.tif	57d2d173c98935d75e792beb38d607bba3b2f8c0362c7f7da058d3e7dca2c82f
+цвет О-gray-OP0	png	16	p1(Cyan).png	60964c317c60f68859ee2fc6dc482ae3e15f855a1c852fe549191e71d4c7a640
+цвет О-gray-OP0	png	16	p1(Magenta).png	60964c317c60f68859ee2fc6dc482ae3e15f855a1c852fe549191e71d4c7a640
+цвет О-gray-OP0	png	16	p1(Yellow).png	60964c317c60f68859ee2fc6dc482ae3e15f855a1c852fe549191e71d4c7a640
+цвет О-gray-OP0	png	16	p1(Black).png	20f2b01c054aab6124e7f967b238f2a5c2712800f1621c53de681b79e4b813d7
+цвет О-gray-OP0	png	16	p1s1(SpotA).png	55a69eea1c9d70c20fef067e8db70581e6df255ae73377d2aa12946b52096ca7
+цвет О-gray-OP0	jpeg	8	p1(Cyan).jpg	27912b3980a6cd7944a6817d79d13931f20baeedff8e84a33e6f1325407529fb
+цвет О-gray-OP0	jpeg	8	p1(Magenta).jpg	27912b3980a6cd7944a6817d79d13931f20baeedff8e84a33e6f1325407529fb
+цвет О-gray-OP0	jpeg	8	p1(Yellow).jpg	27912b3980a6cd7944a6817d79d13931f20baeedff8e84a33e6f1325407529fb
+цвет О-gray-OP0	jpeg	8	p1(Black).jpg	bd76eabae941da922eec91476ec0093687f3046c320d2e8b5a911e5e7dc55620
+цвет О-gray-OP0	jpeg	8	p1s1(SpotA).jpg	746ddaa71c97ec9751b91d4e3e6e3718cd802ebcfb0f828744e2d3839578de89
+цвет О-gray-OP0	jpeg	8	p1.tif	57d2d173c98935d75e792beb38d607bba3b2f8c0362c7f7da058d3e7dca2c82f
+цвет Р-ht-default	tiff	8	p1(Cyan).tif	a8b824a8b3b89be41fb531dc0397ad14607b1987739df63a1e9e627552d134be
+цвет Р-ht-default	tiff	8	p1(Magenta).tif	0618020a5d174496c6a25f4998eafc0506382f71ef0d2007fdaf11b9fecd54f0
+цвет Р-ht-default	tiff	8	p1(Yellow).tif	ed96ed51fab3d0f98819bfef288372e0990c51d6a12b5ec8e026adb0c7b70411
+цвет Р-ht-default	tiff	8	p1(Black).tif	6be9cbeace96fa7488732604bd57bf53bed26e46350d6b513647de780b2daff2
+цвет Р-ht-default	tiff	8	p1s1(SpotA).tif	3f67670b2754b6acf60ddb89f35954155cfd92ba42c2d008b3db24419b60af12
+цвет Р-ht-default	tiff	8	p1.tif	838ac0fa97cebfc88f2aac4d0e2968215c09979ef0921286ff4295a780faab30
+цвет Р-ht-default	tiff	16	p1(Cyan).tif	ad1a3e6eb9c9cf85e7beca0952362e11d640c7102dac5f66dec9e4c2b50140f0
+цвет Р-ht-default	tiff	16	p1(Magenta).tif	a80cc649d6e0294f7774d9b0a53040abafb076d9e41d370e4446387919823574
+цвет Р-ht-default	tiff	16	p1(Yellow).tif	920e89ac531c21de954c3f69ff63335bafbca776c93ad13a143f1cdc713f8142
+цвет Р-ht-default	tiff	16	p1(Black).tif	9c8432f48339e5ce3f3703f144352e6c1d56686b29c3b18d683e1a656b62952c
+цвет Р-ht-default	tiff	16	p1s1(SpotA).tif	feb2db0797386ef6aa3c95321a1a8f4bc37c10c88ae194259c443003811a6180
+цвет Р-ht-default	png	8	p1(Cyan).png	51250f45ece856f63b64546f723ba52c74dfc515e7c99645eaf01e1fe72f2331
+цвет Р-ht-default	png	8	p1(Magenta).png	b1fcd99e186b7a78a9ba633da3d11236da7da7af538a30cd4e1587e80d22d875
+цвет Р-ht-default	png	8	p1(Yellow).png	7c2d87413fdb761701c5f6e444cf71673edb90b60b121e219be0a2ddbeddccad
+цвет Р-ht-default	png	8	p1(Black).png	6805f577de81c3d9f79e73608dba4f425e0b31d62812166cfcc4376d26afa894
+цвет Р-ht-default	png	8	p1s1(SpotA).png	7c30272d9ee4b7a38f24bbd0d8ee8fc310631b76c4961504a4251501c663a4ba
+цвет Р-ht-default	png	8	p1.tif	838ac0fa97cebfc88f2aac4d0e2968215c09979ef0921286ff4295a780faab30
+цвет Р-ht-default	png	16	p1(Cyan).png	361a1e634a3364e31dcbb567e8a780e7b8b0649db8120b086919a222e5ee1124
+цвет Р-ht-default	png	16	p1(Magenta).png	6c31feb6464b8b358ee74c42dde4560cabdaa8f6694d44c609a135cb06ad78a2
+цвет Р-ht-default	png	16	p1(Yellow).png	bd2768e6166a8811f5f62afbc5ce457bfcbc772a8c0a6a93df9c1f8cfe22350a
+цвет Р-ht-default	png	16	p1(Black).png	b5ed1659ae390eeb4589458ffb6d8cc3b3bd7fba060bf9364ca3870310eab67f
+цвет Р-ht-default	png	16	p1s1(SpotA).png	ef893edf5ee1ca93ed69037df7456af5b47ddbca6178fe014d731e2173f1917f
+цвет Р-ht-default	jpeg	8	p1(Cyan).jpg	cd2d24e2174da22dc3311903d34dbf8e1ed69abfe3633aba41c56c2e79be2e68
+цвет Р-ht-default	jpeg	8	p1(Magenta).jpg	ae47087ea9d3a411cef11ccef986e34ae4c0dce886957a77abd878a433605b69
+цвет Р-ht-default	jpeg	8	p1(Yellow).jpg	0e227af82c7202938b1773a985982729ca339826581a93e9b8dac5f372a3c3c2
+цвет Р-ht-default	jpeg	8	p1(Black).jpg	a7350dcc44a7f471b32dcc2c9a8cc966a36f6ef720c9738e028b4069caf26398
+цвет Р-ht-default	jpeg	8	p1s1(SpotA).jpg	0968c7f6795e8c534a04a3f99c9b41dee0b90450ca55cabae76bfab36360de97
+цвет Р-ht-default	jpeg	8	p1.tif	838ac0fa97cebfc88f2aac4d0e2968215c09979ef0921286ff4295a780faab30

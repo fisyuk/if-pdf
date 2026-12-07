@@ -1,0 +1,16 @@
+[package]
+name = "pdfe-freetype"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "Apache-2.0 AND FTL"
+description = "FreeType 2.15.0 facade: a face from memory, glyph, outline and monochrome raster by the Ghostscript path"
+links = "freetype"
+build = "build.rs"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+sha2 = "0.11"

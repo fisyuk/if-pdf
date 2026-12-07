@@ -1,0 +1,78 @@
+//! In-place transformations of a document (brief S1-52, `docs/tasks/S1-52/design.md`): conversion
+//! of colour to the CMYK of the output condition; only the converted colours change, the rest is
+//! kept byte for
+//! byte (principles 1, 5, 6). The API is in `design.md`, 'API'; `run` prepares on `&Document` and
+//! writes with one `commit` (T14).
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::sync::Arc;
+//!
+//! use pdfe_color::{Profiles, transform_api};
+//! use pdfe_model::{Bytes, Document, Limits, SaveOptions};
+//! use pdfe_transform::{ColorTarget, Plan, Sources};
+//!
+//! let bytes = std::fs::read("input.pdf")?;
+//! let mut doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+//! let builtin = Profiles::builtin();
+//! let sources = Sources::new(
+//!     Arc::from(transform_api::gray(&builtin)),
+//!     Arc::from(transform_api::rgb(&builtin)),
+//!     Arc::from(transform_api::cmyk(&builtin)),
+//! );
+//! let destination: Arc<[u8]> = Arc::from(std::fs::read("press.icc")?);
+//! let mut plan = Plan::default();
+//! plan.colors = Some(ColorTarget::new(destination, sources));
+//! let report = pdfe_transform::run(&mut doc, &plan, &pdfe_transform::Limits::default())?;
+//! println!("{} warnings", report.warnings.len());
+//! let saved = doc.save(&SaveOptions::default())?;
+//! std::fs::write("output.pdf", &*saved.bytes)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+#![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
+mod annots;
+mod attributes;
+mod black;
+mod copies;
+mod entries;
+mod error;
+mod images;
+mod inks;
+mod lexical;
+mod mesh;
+mod numbers;
+mod pass;
+mod plan;
+mod report;
+mod run;
+mod shadings;
+mod spaces;
+
+pub use black::{BlackPaint, BlackReport};
+pub use error::{Error, code};
+pub use inks::Inks;
+/// Правило «профиль = P» (Т3) — для переписи и стенда (бриф П1г, шаг 2а); вне «API».
+#[doc(hidden)]
+pub use pass::same_profile;
+pub use pdfe_color::{KeepBlack, KeepCmyk, KeepGray, KeepRgb};
+/// The inks step's options ([`Plan::inks`]), for callers without `pdfe-inks` of their own.
+pub use pdfe_inks::Convert as InksConvert;
+pub use plan::{
+    Blend, ColorTarget, ImageEncode, InksScope, Model, OutputIntentRule, Overprint, Plan, Sources,
+};
+pub use report::{AnnotationEntries, Groups, Report, Uncalled, Warning};
+pub use run::{Limits, run};

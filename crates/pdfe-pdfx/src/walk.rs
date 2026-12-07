@@ -1,0 +1,2656 @@
+//! Обход объектов с классами Т41 (бриф S1-53 П3а, «Решение», п. 1–5).
+//!
+//! Один проход по живым номерам (ключи индекса исходника и правок по возрастанию, отсев
+//! `live_gen`): объект читается раз, из него берутся рёбра (ссылки значения), рёбра `/AP`
+//! аннотаций — отдельно, кандидаты в находки и короткий слепок ([`Lite`]) ключей, нужных
+//! для разрешения ссылок после прохода. Значения не держатся. Затем — дерево страниц,
+//! замыкания T, R, O, P, N и отсев кандидатов по классу (Т41, толкование 15930-7 §6.2).
+//!
+//! П3б (бриф S1-53 П3б, п. 1–5): места ExtGState, полутонов, действий, страниц и краски файла
+//! записываются в проходе ([`Spot`]); держатели по местам, косвенные значения по слепку и
+//! отсев — после прохода ([`Gs`]).
+use std::collections::{BTreeMap, BTreeSet};
+
+use pdfe_conform::Part;
+use pdfe_model::{Body, Dict, Document, ObjId, Object, Store};
+
+use crate::X4p;
+use crate::facts::named;
+
+pub(crate) const OPI: &str = "pdfx.external.opi";
+pub(crate) const REF: &str = "pdfx.external.ref";
+pub(crate) const FILESPEC_EF: &str = "pdfx.external.filespec_ef";
+/// No file specification at all (15930-4 §6.4, 15930-3 §6.15, 15930-6 §6.4; T25).
+pub(crate) const FILESPEC_NONE: &str = "pdfx.external.filespec_none";
+pub(crate) const STREAM_F: &str = "pdfx.external.stream_f";
+pub(crate) const FILTER: &str = "pdfx.filter.allowed";
+/// DCT and CCITT only on Image XObjects, CCITT only for 1 bit (15930-1 §6.8).
+pub(crate) const IMAGE_ONLY: &str = "pdfx.filter.image_only";
+pub(crate) const PS: &str = "pdfx.ps.xobject";
+pub(crate) const ALTERNATES: &str = "pdfx.image.alternates_default";
+pub(crate) const TRANSFER: &str = "pdfx.gs.transfer";
+pub(crate) const HALFTONE: &str = "pdfx.gs.halftone";
+pub(crate) const BLEND: &str = "pdfx.gs.blend_mode";
+pub(crate) const INTENT: &str = "pdfx.intent";
+/// `ri` and `/RI` of X-1:2001 and X-1a:2001 (15930-1 annex A, T36).
+pub(crate) const INTENT_FORBIDDEN: &str = "pdfx.intent.forbidden";
+pub(crate) const ACTION: &str = "pdfx.actions";
+pub(crate) const PRESENTATIONS: &str = "pdfx.presentations";
+/// Transparency of the old parts (T39): `/SMask` of an ExtGState other than `/None`, any
+/// `/SMask` of an image.
+pub(crate) const T_SMASK: &str = "pdfx.transparency.smask";
+/// A transparency group of a form; of a page too on base PDF 1.3 (T39).
+pub(crate) const T_GROUP: &str = "pdfx.transparency.group";
+/// `/BM` of an ExtGState other than `Normal` and `Compatible` (every element of an array).
+pub(crate) const T_BLEND: &str = "pdfx.transparency.blend";
+/// `/CA` or `/ca` of an ExtGState other than 1.0.
+pub(crate) const T_ALPHA: &str = "pdfx.transparency.alpha";
+
+/// Типы действий — табл. 8.44 PDF Reference 1.6.
+const ACTION_TYPES: [&[u8]; 18] = [
+    b"GoTo",
+    b"GoToR",
+    b"GoToE",
+    b"Launch",
+    b"Thread",
+    b"URI",
+    b"Sound",
+    b"Movie",
+    b"Hide",
+    b"Named",
+    b"SubmitForm",
+    b"ResetForm",
+    b"ImportData",
+    b"JavaScript",
+    b"SetOCGState",
+    b"Rendition",
+    b"Trans",
+    b"GoTo3DView",
+];
+
+/// Режимы наложения — табл. 7.2, 7.3 PDF Reference 1.6 и `Compatible` (§7.6.3: «still
+/// recognized as a valid blend mode»).
+const BLEND_MODES: [&[u8]; 17] = [
+    b"Normal",
+    b"Compatible",
+    b"Multiply",
+    b"Screen",
+    b"Overlay",
+    b"Darken",
+    b"Lighten",
+    b"ColorDodge",
+    b"ColorBurn",
+    b"HardLight",
+    b"SoftLight",
+    b"Difference",
+    b"Exclusion",
+    b"Hue",
+    b"Saturation",
+    b"Color",
+    b"Luminosity",
+];
+
+/// Намерения 15930-7 §6.23.
+pub(crate) const INTENTS: [&[u8]; 4] = [
+    b"RelativeColorimetric",
+    b"AbsoluteColorimetric",
+    b"Perceptual",
+    b"Saturation",
+];
+
+/// Основные краски пространства условия (Т12).
+const PRIMARY: [(&[u8; 4], &[&[u8]]); 3] = [
+    (b"GRAY", &[b"Gray"]),
+    (b"RGB ", &[b"Red", b"Green", b"Blue"]),
+    (b"CMYK", &[b"Cyan", b"Magenta", b"Yellow", b"Black"]),
+];
+
+/// Ключи полутона типа 5, которые не компоненты (табл. 6.7 PDF Reference 1.6).
+const TONE_OWN: [&[u8]; 3] = [b"Type", b"HalftoneType", b"HalftoneName"];
+
+/// Подтипы аннотаций — табл. 8.16 PDF Reference 1.6.
+const ANNOTS: [&[u8]; 25] = [
+    b"Text",
+    b"Link",
+    b"FreeText",
+    b"Line",
+    b"Square",
+    b"Circle",
+    b"Polygon",
+    b"PolyLine",
+    b"Highlight",
+    b"Underline",
+    b"Squiggly",
+    b"StrikeOut",
+    b"Stamp",
+    b"Caret",
+    b"Ink",
+    b"Popup",
+    b"FileAttachment",
+    b"Sound",
+    b"Movie",
+    b"Widget",
+    b"Screen",
+    b"PrinterMark",
+    b"TrapNet",
+    b"Watermark",
+    b"3D",
+];
+
+/// Фильтры табл. 3.5 PDF Reference 1.6 без `LZWDecode` и `Crypt` (15930-7 §6.8).
+/// Сокращения табл. 4.44 — только во встроенных изображениях (§4.8.6).
+pub(crate) const FILTERS: [&[u8]; 8] = [
+    b"ASCIIHexDecode",
+    b"ASCII85Decode",
+    b"FlateDecode",
+    b"RunLengthDecode",
+    b"CCITTFaxDecode",
+    b"JBIG2Decode",
+    b"DCTDecode",
+    b"JPXDecode",
+];
+
+/// A stream filter allowed in `part`: X-4 — [`FILTERS`]; the old parts (bases PDF 1.3 and
+/// 1.4) — the same without `JBIG2Decode` (PDF 1.4, excluded by 15930-4 §6.5 and 15930-6
+/// §6.5) and `JPXDecode` (PDF 1.5): brief П3в–П6, D1, T23.
+pub(crate) fn filter_allowed(name: &[u8], old: bool) -> bool {
+    FILTERS.contains(&name) && !(old && matches!(name, b"JBIG2Decode" | b"JPXDecode"))
+}
+
+/// Действия с файловой спецификацией в `/F` (Т25).
+const ACTIONS: [&[u8]; 6] = [
+    b"GoToR",
+    b"GoToE",
+    b"Launch",
+    b"Thread",
+    b"SubmitForm",
+    b"ImportData",
+];
+
+/// Сколько номеров называет текст `unchecked`.
+const FIRST: usize = 8;
+
+/// Класс объекта (Т41).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Class {
+    Printed,
+    NonPrint,
+    Other,
+}
+
+/// Находка правила П3а после отсева по классу.
+pub(crate) struct Found {
+    pub rule: &'static str,
+    pub object: ObjId,
+    pub key: Option<String>,
+    pub text: String,
+}
+
+/// A leaf of the page tree (brief П3в–П6, A1): its object and the nodes above it, nearest
+/// first (for inherited `MediaBox` and `CropBox`).
+pub(crate) struct Leaf {
+    pub id: ObjId,
+    pub up: Vec<ObjId>,
+}
+
+/// A name of 15930-7 §6.6 (`BaseFont`, `FontName`, a Separation colorant, a DeviceN
+/// component, a `/Colorants` key): the object whose body spells it, the key path, the name
+/// after `#xx`.
+pub(crate) struct HeldName {
+    pub object: ObjId,
+    pub key: Option<String>,
+    pub name: Vec<u8>,
+}
+
+/// Итог обхода: находки по правилам и причины `unchecked`.
+pub(crate) struct Objects {
+    pub found: Vec<Found>,
+    /// Leaves of the tree from `/Root /Pages` by `/Kids`, in tree order.
+    pub pages: Vec<Leaf>,
+    /// Битые и непрочитанные объекты: текст `unchecked` для всех семи правил.
+    pub unread: Option<String>,
+    /// `/Filter` — не имя и после разрешения ссылок: текст `unchecked` правила фильтров.
+    pub not_name: Option<String>,
+    /// `/TransferFunction` полутона без пространства условия (Т43): текст `unchecked`.
+    pub halftone_unknown: Option<String>,
+    /// Font and colorant names of 15930-7 §6.6 with a byte outside 33–126, in printing
+    /// objects (brief П3в–П6, C2).
+    pub names: Vec<HeldName>,
+    /// Names past [`HELD_BYTES`]: text of `unchecked` for both name rules.
+    pub names_over: Option<String>,
+    /// Objects that are §6.6 holders as a whole: an indirect name, array of names or
+    /// `/Colorants` dictionary (diff review П5+П6, D2).
+    pub held_whole: BTreeSet<ObjId>,
+    /// Image XObjects whose `/Filter` names `JPXDecode`, printing (§6.27).
+    pub jpx: Vec<ObjId>,
+    classes: Vec<Class>,
+    nums: Vec<u32>,
+}
+
+impl Objects {
+    /// Класс номера; номера нет среди живых — прочий.
+    #[allow(dead_code)] // П4
+    pub(crate) fn class(&self, num: u32) -> Class {
+        self.nums
+            .binary_search(&num)
+            .ok()
+            .and_then(|index| self.classes.get(index).copied())
+            .unwrap_or(Class::Other)
+    }
+}
+
+/// Слепок значения: ссылки, имена, логические, целые, `null`, строка-метка и словари только
+/// с ключами, которые разрешаются после прохода. Числа и `null` в массивах выпадают (индекс
+/// остаётся), длина массива — для «не имя».
+#[derive(Clone, Debug)]
+enum Lite {
+    Ref(u32),
+    Name(Vec<u8>),
+    Bool(bool),
+    Int(i64),
+    /// A real (`/CA`, `/ca`, T39); elsewhere it counts as a value without a snapshot.
+    Real(f64),
+    Null,
+    Str,
+    Other,
+    Array {
+        len: usize,
+        items: Vec<(usize, Lite)>,
+    },
+    Dict {
+        stream: bool,
+        entries: Vec<(Vec<u8>, Lite)>,
+    },
+    /// Все ссылки значения вглубь (`/Resources`, `/Contents`, `/Group`).
+    Refs(Vec<u32>),
+}
+
+/// Ключи словарей, которые держит слепок. Словарь объекта, значение `/ExtGState` и полутон
+/// держат ещё все ключи со ссылкой или словарём: имена ExtGState, триггеры `/AA` и краски
+/// компонентов не перечислить (бриф П3б, п. 1).
+const KEPT: [&[u8]; 31] = [
+    b"F",
+    b"EF",
+    b"1.3",
+    b"2.0",
+    b"URLs",
+    b"Names",
+    b"Kids",
+    b"EmbeddedFiles",
+    b"DefaultForPrinting",
+    b"Annots",
+    b"Pages",
+    b"Resources",
+    b"Contents",
+    b"Group",
+    // П3б
+    b"ExtGState",
+    b"S",
+    b"Next",
+    b"JavaScript",
+    b"PresSteps",
+    b"TR",
+    b"TR2",
+    b"HTP",
+    b"BM",
+    b"RI",
+    b"HT",
+    b"HalftoneType",
+    b"HalftoneName",
+    b"TransferFunction",
+    // П6, T39: transparency of an ExtGState.
+    b"SMask",
+    b"CA",
+    b"ca",
+];
+
+fn refs(object: &Object, out: &mut Vec<u32>) {
+    match object {
+        Object::Ref(id) => out.push(id.num),
+        Object::Array(items) => items.iter().for_each(|item| refs(item, out)),
+        Object::Dict(dict) => dict.iter().for_each(|(_, value)| refs(value, out)),
+        _ => {}
+    }
+}
+
+/// Полутон: словарь или поток с `/HalftoneType` или `/Type /Halftone` (бриф П3б, п. 1).
+fn halftone(dict: &Dict) -> bool {
+    dict.get(b"HalftoneType").is_some() || name(dict, b"Type") == Some(b"Halftone")
+}
+
+/// Слепок словаря: ключи [`KEPT`]; `wide` (словарь объекта, значение `/ExtGState`) и полутон —
+/// ещё все ключи со ссылкой или словарём.
+fn lite_dict(dict: &Dict, stream: bool, wide: bool) -> Lite {
+    let wide = wide || halftone(dict);
+    let entries = dict
+        .iter()
+        .filter_map(|(key, value)| {
+            let key = key.as_bytes();
+            let value = if [b"Resources".as_slice(), b"Contents", b"Group"].contains(&key) {
+                let mut found = Vec::new();
+                refs(value, &mut found);
+                Lite::Refs(found)
+            } else if key == b"ExtGState" {
+                lite_map(value)
+            } else if KEPT.contains(&key)
+                || (wide && matches!(value, Object::Ref(_) | Object::Dict(_)))
+            {
+                lite(value)
+            } else {
+                return None;
+            };
+            Some((key.to_vec(), value))
+        })
+        .collect();
+    Lite::Dict { stream, entries }
+}
+
+/// Слепок словаря-перечня (`/ExtGState` ресурсов, `/AA`): все ключи со ссылкой или словарём.
+fn lite_map(value: &Object) -> Lite {
+    match value {
+        Object::Dict(dict) => lite_dict(dict, false, true),
+        other => lite(other),
+    }
+}
+
+fn lite(object: &Object) -> Lite {
+    match object {
+        Object::Ref(id) => Lite::Ref(id.num),
+        Object::Name(name) => Lite::Name(name.as_bytes().to_vec()),
+        Object::Bool(value) => Lite::Bool(*value),
+        Object::Int(value) => Lite::Int(*value),
+        Object::Real(real) => Lite::Real(real.value()),
+        Object::Null => Lite::Null,
+        Object::Str(_) => Lite::Str,
+        Object::Array(items) => Lite::Array {
+            len: items.len(),
+            items: items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| (index, lite(item)))
+                .filter(|(_, item)| {
+                    !matches!(
+                        item,
+                        Lite::Other | Lite::Int(_) | Lite::Real(_) | Lite::Null
+                    )
+                })
+                .collect(),
+        },
+        Object::Dict(dict) => lite_dict(dict, false, false),
+    }
+}
+
+impl Lite {
+    fn get(&self, key: &[u8]) -> Option<&Lite> {
+        match self {
+            Lite::Dict { entries, .. } => entries
+                .iter()
+                .find(|(name, _)| name.as_slice() == key)
+                .map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    fn dict(&self) -> bool {
+        matches!(self, Lite::Dict { stream: false, .. })
+    }
+
+    fn refs(&self) -> &[u32] {
+        match self {
+            Lite::Refs(found) => found,
+            _ => &[],
+        }
+    }
+}
+
+fn name<'d>(dict: &'d Dict, key: &[u8]) -> Option<&'d [u8]> {
+    dict.get(key).and_then(Object::as_name)
+}
+
+/// Шаг пути от держателя: ключ словаря или индекс массива.
+#[derive(Clone, Copy)]
+enum Seg<'v> {
+    Key(&'v [u8]),
+    Index(usize),
+}
+
+fn join(path: &[Seg<'_>], tail: &[u8]) -> String {
+    let mut parts: Vec<String> = path
+        .iter()
+        .map(|seg| match seg {
+            Seg::Key(key) => String::from_utf8_lossy(key).into_owned(),
+            Seg::Index(index) => index.to_string(),
+        })
+        .collect();
+    if !tail.is_empty() {
+        parts.push(String::from_utf8_lossy(tail).into_owned());
+    }
+    parts.join("/")
+}
+
+fn append(key: &str, tail: &str) -> String {
+    if key.is_empty() {
+        tail.to_string()
+    } else {
+        format!("{key}/{tail}")
+    }
+}
+
+/// Аннотация: держатель, путь от него, печатный подтип, рёбра `/AP`.
+struct Annot {
+    holder: usize,
+    path: String,
+    printing: bool,
+    ap: Vec<u32>,
+    ap_index: Vec<usize>,
+}
+
+/// Что разрешить у значения места после прохода.
+enum How {
+    /// Файловая спецификация (Т25).
+    Spec,
+    /// Словарь с `/F`: `/Ref` формы, `/Movie` аннотации.
+    WithF,
+    /// `/OPI` изображения или формы: `/1.3`, `/2.0` — словари с `/F`.
+    Opi,
+    /// `DestOutputProfileRef`: элементы `/URLs`.
+    ProfileRef,
+    /// `/D` MediaClipData: спецификация, если не поток.
+    Mcd,
+    Filter,
+    Alternates,
+    /// `/SMask` of an image (T39).
+    ImageSMask,
+    /// `/Group` of a form, or of a page (`true`) (T39).
+    Group(bool),
+}
+
+struct Pending {
+    how: How,
+    holder: usize,
+    key: String,
+    value: Lite,
+}
+
+/// Место П3б, записанное в проходе (бриф П3б, п. 1).
+#[derive(Clone, Copy)]
+enum Role {
+    /// Значение `/Resources` или `/DR`.
+    Resources,
+    /// Сам ExtGState: `/Type /ExtGState`, `/ExtGState` узора `/PatternType 2`.
+    ExtGState,
+    /// Полутон по своим ключам.
+    Halftone,
+    /// `/Intent` изображения.
+    Intent,
+    /// Действие по `/S` или по месту.
+    Action,
+    /// Значение `/AA`: элементы — действия.
+    ActionMap,
+    /// `/Type /Page`.
+    Page,
+    /// Краска `[/Separation /N …]`.
+    Separation,
+    /// Краски `[/DeviceN [/N …] …]`.
+    DeviceN,
+}
+
+struct Spot {
+    role: Role,
+    holder: usize,
+    key: String,
+    value: Lite,
+}
+
+/// Кандидат в находку до отсева: правило, держатель, ключ, текст.
+struct Candidate {
+    rule: &'static str,
+    holder: usize,
+    key: String,
+    text: String,
+}
+
+#[derive(Default)]
+struct Pass {
+    nums: Vec<u32>,
+    gens: Vec<u16>,
+    service: Vec<bool>,
+    edges: Vec<Vec<usize>>,
+    lites: Vec<Lite>,
+    annots: Vec<Annot>,
+    annots_of: Vec<Vec<usize>>,
+    pending: Vec<Pending>,
+    spots: Vec<Spot>,
+    candidates: Vec<Candidate>,
+    unread: Vec<usize>,
+    first_error: Option<&'static str>,
+    ceiling: bool,
+    /// Номера целей рёбер до перевода в индексы.
+    raw_edges: Vec<Vec<u32>>,
+    /// Objects that are an indirect value of `/Sort` (brief П3в–П6, A6 (a)).
+    sorts: BTreeSet<u32>,
+    /// Names of §6.6 with a byte outside 33–126: holder, key path, name (brief П3в–П6, C2).
+    held: Vec<(usize, String, Vec<u8>)>,
+    /// Bytes of `held` (names and key paths), at most [`HELD_BYTES`] and one entry.
+    held_bytes: usize,
+    /// Names with a byte outside 33–126 not held: `held_bytes` had reached [`HELD_BYTES`].
+    held_over: usize,
+    /// Objects a §6.6 name holder refers to: the name, its array or `/Colorants` dictionary.
+    held_refs: Vec<u32>,
+    /// The objects of `held_refs` read as holders.
+    held_whole: BTreeSet<ObjId>,
+    /// Image XObjects whose `/Filter` names `JPXDecode`.
+    jpx: Vec<usize>,
+}
+
+/// Разбор значения одного объекта.
+struct Scan<'p> {
+    pass: &'p mut Pass,
+    index: usize,
+    edges: Vec<u32>,
+    annots: Vec<usize>,
+}
+
+impl<'p> Scan<'p> {
+    fn pending(&mut self, how: How, key: String, value: &Object) {
+        self.pass.pending.push(Pending {
+            how,
+            holder: self.index,
+            key,
+            value: lite(value),
+        });
+    }
+
+    fn candidate(&mut self, rule: &'static str, key: &str, text: impl Into<String>) {
+        self.pass.candidates.push(Candidate {
+            rule,
+            holder: self.index,
+            key: key.to_string(),
+            text: text.into(),
+        });
+    }
+
+    fn spot(&mut self, role: Role, key: String, value: Lite) {
+        self.pass.spots.push(Spot {
+            role,
+            holder: self.index,
+            key,
+            value,
+        });
+    }
+
+    /// Сам словарь как значение места: словарь объекта — ссылкой на объект (его слепок),
+    /// вложенный — своим слепком.
+    fn own(&self, dict: &Dict, path: &[Seg<'_>], stream: bool) -> Lite {
+        if path.is_empty() {
+            Lite::Ref(self.pass.nums.get(self.index).copied().unwrap_or(0))
+        } else {
+            lite_dict(dict, stream, false)
+        }
+    }
+
+    /// Места П3б, узнаваемые по самому словарю и его ключам (бриф П3б, п. 1).
+    fn spots(&mut self, dict: &Dict, path: &[Seg<'_>], stream: bool) {
+        for key in [b"Resources".as_slice(), b"DR"] {
+            if let Some(value) = dict.get(key) {
+                self.spot(Role::Resources, join(path, key), lite(value));
+            }
+        }
+        let kind = name(dict, b"Type");
+        if kind == Some(b"ExtGState") {
+            let own = self.own(dict, path, stream);
+            self.spot(Role::ExtGState, join(path, b""), own);
+        }
+        if matches!(dict.get(b"PatternType"), Some(Object::Int(2)))
+            && let Some(value) = dict.get(b"ExtGState")
+        {
+            self.spot(Role::ExtGState, join(path, b"ExtGState"), lite(value));
+        }
+        if halftone(dict) {
+            let own = self.own(dict, path, stream);
+            self.spot(Role::Halftone, join(path, b""), own);
+        }
+        let subtype = name(dict, b"Subtype");
+        if stream {
+            if subtype == Some(b"Image")
+                && let Some(value) = dict.get(b"Intent")
+            {
+                self.spot(Role::Intent, join(path, b""), lite(value));
+            }
+            return;
+        }
+        // Brief П3в–П6, A6 (a): the value of `/Sort` (`/Type /CollectionSort`, PDF 1.7) is
+        // not an action; an indirect one is dropped after the pass.
+        if let Some(Object::Ref(id)) = dict.get(b"Sort") {
+            self.pass.sorts.insert(id.num);
+        }
+        let sorted = matches!(path.last(), Some(Seg::Key(key)) if *key == b"Sort");
+        let action = name(dict, b"S").is_some_and(|s| ACTION_TYPES.contains(&s));
+        if action && !sorted && matches!(kind, None | Some(b"Action")) {
+            let own = self.own(dict, path, stream);
+            self.spot(Role::Action, join(path, b""), own);
+        }
+        // `/A` у `/Movie` — активация (табл. 8.33), `/Next` закладки — соседняя закладка.
+        let annot = subtype.is_some_and(|s| ANNOTS.contains(&s) && s != b"Movie");
+        let outline = dict.get(b"Title").is_some() && dict.get(b"Parent").is_some();
+        if (annot || outline)
+            && let Some(value) = dict.get(b"A")
+        {
+            self.spot(Role::Action, join(path, b"A"), lite(value));
+        }
+        if let Some(value) = dict.get(b"OpenAction") {
+            self.spot(Role::Action, join(path, b"OpenAction"), lite(value));
+        }
+        if let Some(value) = dict.get(b"AA") {
+            self.spot(Role::ActionMap, join(path, b"AA"), lite_map(value));
+        }
+        if kind == Some(b"Page") {
+            let own = self.own(dict, path, stream);
+            self.spot(Role::Page, join(path, b""), own);
+            if let Some(group) = dict.get(b"Group") {
+                self.pending(How::Group(true), join(path, b"Group"), group);
+            }
+        }
+    }
+
+    fn value<'v>(&mut self, value: &'v Object, path: &mut Vec<Seg<'v>>, ap: Option<usize>) {
+        match value {
+            Object::Ref(id) => match ap.and_then(|a| self.pass.annots.get_mut(a)) {
+                Some(annot) => annot.ap.push(id.num),
+                None => self.edges.push(id.num),
+            },
+            Object::Array(items) => {
+                if let (Some(head), Some(second)) =
+                    (items.first().and_then(Object::as_name), items.get(1))
+                {
+                    match head {
+                        b"Separation" => self.spot(Role::Separation, join(path, b""), lite(second)),
+                        b"DeviceN" => self.spot(Role::DeviceN, join(path, b""), lite(second)),
+                        _ => {}
+                    }
+                    self.held_array(head, second, path);
+                }
+                for (index, item) in items.iter().enumerate() {
+                    path.push(Seg::Index(index));
+                    self.value(item, path, ap);
+                    path.pop();
+                }
+            }
+            Object::Dict(dict) => self.dict(dict, path, ap, false),
+            _ => {}
+        }
+    }
+
+    fn dict<'v>(
+        &mut self,
+        dict: &'v Dict,
+        path: &mut Vec<Seg<'v>>,
+        ap: Option<usize>,
+        stream: bool,
+    ) {
+        self.spots(dict, path, stream);
+        self.held_dict(dict, path);
+        let mut annot = None;
+        if !stream {
+            let subtype = name(dict, b"Subtype");
+            if ap.is_none() && subtype.is_some_and(|subtype| ANNOTS.contains(&subtype)) {
+                let index = self.pass.annots.len();
+                self.pass.annots.push(Annot {
+                    holder: self.index,
+                    path: join(path, b""),
+                    printing: matches!(subtype, Some(b"TrapNet" | b"PrinterMark")),
+                    ap: Vec::new(),
+                    ap_index: Vec::new(),
+                });
+                self.annots.push(index);
+                annot = Some(index);
+                if subtype == Some(b"FileAttachment")
+                    && let Some(fs) = dict.get(b"FS")
+                {
+                    self.pending(How::Spec, join(path, b"FS"), fs);
+                }
+                if subtype == Some(b"Movie")
+                    && let Some(movie) = dict.get(b"Movie")
+                {
+                    self.pending(How::WithF, join(path, b"Movie"), movie);
+                }
+            }
+            self.places(dict, path);
+        }
+        for (key, value) in dict.iter() {
+            let child = match annot {
+                Some(index) if key.as_bytes() == b"AP" => Some(index),
+                Some(_) => None,
+                None => ap,
+            };
+            path.push(Seg::Key(key.as_bytes()));
+            self.value(value, path, child);
+            path.pop();
+        }
+    }
+
+    /// Места файловых спецификаций, узнаваемые по самому словарю (Т25).
+    fn places(&mut self, dict: &Dict, path: &[Seg<'_>]) {
+        if name(dict, b"Type") == Some(b"Filespec") {
+            if path.is_empty() {
+                let num = self.pass.nums.get(self.index).copied().unwrap_or(0);
+                self.pass.pending.push(Pending {
+                    how: How::Spec,
+                    holder: self.index,
+                    key: String::new(),
+                    value: Lite::Ref(num),
+                });
+            } else {
+                self.pass.pending.push(Pending {
+                    how: How::Spec,
+                    holder: self.index,
+                    key: join(path, b""),
+                    value: lite_dict(dict, false, false),
+                });
+            }
+        }
+        let action = name(dict, b"S");
+        if action.is_some_and(|action| ACTIONS.contains(&action))
+            && let Some(file) = dict.get(b"F")
+        {
+            self.pending(How::Spec, join(path, b"F"), file);
+        }
+        if action == Some(b"MCD")
+            && let Some(data) = dict.get(b"D")
+        {
+            self.pending(How::Mcd, join(path, b"D"), data);
+        }
+        if name(dict, b"Type") == Some(b"OPI")
+            && let Some(file) = dict.get(b"F")
+        {
+            self.pending(How::Spec, join(path, b"F"), file);
+        }
+        if let Some(reference) = dict.get(b"DestOutputProfileRef") {
+            self.pending(
+                How::ProfileRef,
+                join(path, b"DestOutputProfileRef"),
+                reference,
+            );
+        }
+    }
+
+    /// Правила словаря потока (бриф П3а, п. 5).
+    fn stream(&mut self, dict: &Dict) {
+        let subtype = name(dict, b"Subtype");
+        if let Some(file) = dict.get(b"F") {
+            self.candidate(STREAM_F, "F", "key /F in a stream dictionary");
+            self.pending(How::Spec, "F".to_string(), file);
+        }
+        if matches!(subtype, Some(b"Image" | b"Form"))
+            && let Some(opi) = dict.get(b"OPI")
+        {
+            self.candidate(OPI, "OPI", "key /OPI in an XObject");
+            self.pending(How::Opi, "OPI".to_string(), opi);
+        }
+        if subtype == Some(b"Form")
+            && let Some(reference) = dict.get(b"Ref")
+        {
+            self.candidate(REF, "Ref", "key /Ref in a Form XObject");
+            self.pending(How::WithF, "Ref".to_string(), reference);
+        }
+        if subtype == Some(b"PS") {
+            self.candidate(PS, "Subtype", "PostScript XObject (/Subtype /PS)");
+        }
+        if subtype == Some(b"Form") && name(dict, b"Subtype2") == Some(b"PS") {
+            self.candidate(PS, "Subtype2", "Form XObject with /Subtype2 /PS");
+        }
+        if subtype == Some(b"Image")
+            && let Some(alternates) = dict.get(b"Alternates")
+        {
+            self.pending(How::Alternates, "Alternates".to_string(), alternates);
+        }
+        if subtype == Some(b"Image")
+            && let Some(mask) = dict.get(b"SMask")
+        {
+            self.pending(How::ImageSMask, "SMask".to_string(), mask);
+        }
+        if subtype == Some(b"Form")
+            && let Some(group) = dict.get(b"Group")
+        {
+            self.pending(How::Group(false), "Group".to_string(), group);
+        }
+        if let Some(filter) = dict.get(b"Filter") {
+            self.pending(How::Filter, "Filter".to_string(), filter);
+        }
+        self.image_only(dict, subtype);
+        let jpx = |object: &Object| object.as_name() == Some(b"JPXDecode".as_slice());
+        let filtered = match dict.get(b"Filter") {
+            Some(Object::Array(items)) => items.iter().any(jpx),
+            Some(other) => jpx(other),
+            None => false,
+        };
+        if subtype == Some(b"Image") && filtered {
+            self.pass.jpx.push(self.index);
+        }
+    }
+
+    /// `pdfx.filter.image_only` (15930-1 §6.8): `DCTDecode` and `CCITTFaxDecode` name only
+    /// filters of Image XObjects, and `CCITTFaxDecode` only of a 1-bit image. The `/Filter`
+    /// value is read as written in the stream dictionary (a name or an array of names), as
+    /// the JPX list above reads it; the rule applies to X-1:2001 and X-1a:2001 only.
+    fn image_only(&mut self, dict: &Dict, subtype: Option<&[u8]>) {
+        let names: Vec<&[u8]> = match dict.get(b"Filter") {
+            Some(Object::Array(items)) => items.iter().filter_map(Object::as_name).collect(),
+            Some(other) => other.as_name().into_iter().collect(),
+            None => Vec::new(),
+        };
+        let image = subtype == Some(b"Image".as_slice());
+        let text = names.iter().find_map(|filter| match *filter {
+            b"DCTDecode" | b"CCITTFaxDecode" if !image => Some(format!(
+                "filter /{} on a stream that is not an Image XObject",
+                named(filter)
+            )),
+            b"CCITTFaxDecode" => match dict.get(b"BitsPerComponent") {
+                Some(Object::Int(bits)) if *bits != 1 => Some(format!(
+                    "filter /CCITTFaxDecode on an image of {bits} bits per component"
+                )),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some(text) = text {
+            self.candidate(IMAGE_ONLY, "Filter", text);
+        }
+    }
+
+    /// A name of §6.6 spelled in this object (brief П3в–П6, C2): kept only with a byte
+    /// outside 33–126, the only names either rule can find; `key` is built only then.
+    fn hold(&mut self, key: impl FnOnce() -> String, name: &[u8]) {
+        hold(self.pass, self.index, key, name);
+    }
+
+    /// Names of §6.6 in an array: the colorant of `[/Separation name …]`, the components
+    /// of `[/DeviceN [names] …]`; an indirect one is read after the pass.
+    fn held_array(&mut self, head: &[u8], second: &Object, path: &[Seg<'_>]) {
+        match (head, second) {
+            (b"Separation", Object::Name(name)) => {
+                self.hold(|| held_key(path, b"1"), name.as_bytes());
+            }
+            (b"DeviceN", Object::Array(items)) => {
+                for (index, item) in items.iter().enumerate() {
+                    match item {
+                        Object::Name(name) => {
+                            let key = || held_key(path, format!("1/{index}").as_bytes());
+                            self.hold(key, name.as_bytes());
+                        }
+                        Object::Ref(id) => self.pass.held_refs.push(id.num),
+                        _ => {}
+                    }
+                }
+            }
+            (b"Separation" | b"DeviceN", Object::Ref(id)) => self.pass.held_refs.push(id.num),
+            _ => {}
+        }
+    }
+
+    /// Names of §6.6 in a dictionary: `/BaseFont`, `/FontName`, the keys of `/Colorants`.
+    fn held_dict(&mut self, dict: &Dict, path: &[Seg<'_>]) {
+        for key in [b"BaseFont".as_slice(), b"FontName"] {
+            match dict.get(key) {
+                Some(Object::Name(name)) => self.hold(|| held_key(path, key), name.as_bytes()),
+                Some(Object::Ref(id)) => self.pass.held_refs.push(id.num),
+                _ => {}
+            }
+        }
+        match dict.get(b"Colorants") {
+            Some(Object::Dict(colorants)) => {
+                for (key, _) in colorants.iter() {
+                    self.hold(|| held_key(path, b"Colorants"), key.as_bytes());
+                }
+            }
+            Some(Object::Ref(id)) => self.pass.held_refs.push(id.num),
+            _ => {}
+        }
+    }
+}
+
+/// Most bytes of held §6.6 names, names and key paths together (security review
+/// 2026-12-06, S1-53 П5+П6): the walk copies a key path per name, and a file can hold many
+/// names under long paths. Past it a name is counted, not held.
+const HELD_BYTES: usize = 16 << 20;
+
+/// Keep a §6.6 name with a byte outside 33–126 (an ASCII-printable name is UTF-8 and has
+/// nothing to escape). The bytes are tested before `key` is built.
+fn hold(pass: &mut Pass, holder: usize, key: impl FnOnce() -> String, name: &[u8]) {
+    if name.iter().all(|byte| (33..=126).contains(byte)) {
+        return;
+    }
+    if pass.held_bytes >= HELD_BYTES {
+        pass.held_over = pass.held_over.saturating_add(1);
+        return;
+    }
+    let key = key();
+    pass.held_bytes = pass
+        .held_bytes
+        .saturating_add(key.len().saturating_add(name.len()));
+    pass.held.push((holder, key, name.to_vec()));
+}
+
+/// Key path of a held name: [`join`] with each segment cut to 127 bytes plus `…`, as a
+/// name in a finding text ([`named`]).
+fn held_key(path: &[Seg<'_>], tail: &[u8]) -> String {
+    let mut parts: Vec<String> = path
+        .iter()
+        .map(|seg| match seg {
+            Seg::Key(key) => named(key),
+            Seg::Index(index) => index.to_string(),
+        })
+        .collect();
+    if !tail.is_empty() {
+        parts.push(named(tail));
+    }
+    parts.join("/")
+}
+
+impl Pass {
+    fn index(&self, num: u32) -> Option<usize> {
+        self.nums.binary_search(&num).ok()
+    }
+
+    fn lite(&self, index: usize) -> &Lite {
+        self.lites.get(index).unwrap_or(&Lite::Other)
+    }
+
+    /// Значение места: ссылка — объект (новый держатель, путь пуст), иначе как есть.
+    fn deref<'a>(
+        &'a self,
+        holder: usize,
+        key: &str,
+        value: &'a Lite,
+    ) -> Option<(usize, String, &'a Lite)> {
+        match value {
+            Lite::Ref(num) => {
+                let index = self.index(*num)?;
+                Some((index, String::new(), self.lite(index)))
+            }
+            other => Some((holder, key.to_string(), other)),
+        }
+    }
+}
+
+/// Разрешение мест после прохода.
+struct Resolve<'a> {
+    pass: &'a Pass,
+    x4p: bool,
+    /// An old part (T23: its filter set).
+    old: bool,
+    /// A part on base PDF 1.3 (T39: a page group counts).
+    base13: bool,
+    exempt_objects: BTreeSet<usize>,
+    exempt_places: BTreeSet<(usize, String)>,
+    seen_objects: BTreeSet<usize>,
+    seen_places: BTreeSet<(usize, String)>,
+    filters_seen: BTreeMap<usize, FilterSeen>,
+    alternates_seen: BTreeMap<usize, Option<usize>>,
+    candidates: Vec<Candidate>,
+    not_name: Vec<usize>,
+}
+
+impl Resolve<'_> {
+    /// Элементы `/URLs` спецификаций `DestOutputProfileRef`: (держатель, ключ, значение).
+    /// Косвенные словарь и массив `/URLs` отдают элементы один раз за проход `done`: места у
+    /// них свои, повтор ничего не добавит, а общий массив у M держателей дал бы M×L.
+    fn urls(
+        &self,
+        done: &mut [BTreeSet<usize>; 2],
+        holder: usize,
+        key: &str,
+        value: &Lite,
+    ) -> Vec<(usize, String, Lite)> {
+        let mut out = Vec::new();
+        let Some((holder, key, reference)) = self.pass.deref(holder, key, value) else {
+            return out;
+        };
+        if matches!(value, Lite::Ref(_)) && !done[0].insert(holder) {
+            return out;
+        }
+        let Some(urls) = reference.get(b"URLs") else {
+            return out;
+        };
+        let Some((holder, key, list)) = self.pass.deref(holder, &append(&key, "URLs"), urls) else {
+            return out;
+        };
+        if matches!(urls, Lite::Ref(_)) && !done[1].insert(holder) {
+            return out;
+        }
+        let urls = list;
+        if let Lite::Array { items, .. } = urls {
+            for (index, item) in items {
+                out.push((holder, append(&key, &index.to_string()), item.clone()));
+            }
+        }
+        out
+    }
+
+    fn spec(&mut self, holder: usize, key: &str, value: &Lite) {
+        match value {
+            Lite::Ref(num) => {
+                let Some(index) = self.pass.index(*num) else {
+                    return;
+                };
+                if self.exempt_objects.contains(&index) || !self.seen_objects.insert(index) {
+                    return;
+                }
+                let found = self.pass.lite(index);
+                if matches!(found, Lite::Str) || found.dict() {
+                    self.none(index, String::new(), found);
+                }
+                let text = match found {
+                    Lite::Str => "file specification is a string, without /EF",
+                    found if found.dict() && found.get(b"EF").is_none() => {
+                        "file specification without /EF"
+                    }
+                    _ => return,
+                };
+                self.candidates.push(Candidate {
+                    rule: FILESPEC_EF,
+                    holder: index,
+                    key: String::new(),
+                    text: text.to_string(),
+                });
+            }
+            Lite::Str | Lite::Dict { stream: false, .. } => {
+                let place = (holder, key.to_string());
+                if self.exempt_places.contains(&place) || !self.seen_places.insert(place) {
+                    return;
+                }
+                self.none(holder, key.to_string(), value);
+                let text = match value {
+                    Lite::Str => "file specification is a string, without /EF",
+                    found if found.get(b"EF").is_none() => "file specification without /EF",
+                    _ => return,
+                };
+                self.candidates.push(Candidate {
+                    rule: FILESPEC_EF,
+                    holder,
+                    key: key.to_string(),
+                    text: text.to_string(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn with_f(&mut self, holder: usize, key: &str, value: &Lite) {
+        if let Some((holder, key, dict)) = self.pass.deref(holder, key, value)
+            && let Some(file) = dict.get(b"F")
+        {
+            self.spec(holder, &append(&key, "F"), file);
+        }
+    }
+
+    /// `/Filter` держателя; косвенный объект разбирается один раз на все держатели.
+    fn filter(&mut self, holder: usize, value: &Lite) {
+        let (seen, direct) = match value {
+            Lite::Ref(num) => {
+                let Some(index) = self.pass.index(*num) else {
+                    return;
+                };
+                let seen = match self.filters_seen.get(&index) {
+                    Some(seen) => seen.clone(),
+                    None => {
+                        let seen = filter_seen(self.pass, self.pass.lite(index), self.old);
+                        self.filters_seen.insert(index, seen.clone());
+                        seen
+                    }
+                };
+                (seen, false)
+            }
+            other => (filter_seen(self.pass, other, self.old), true),
+        };
+        match seen {
+            FilterSeen::Bad(index, text) => {
+                let key = match (index, direct) {
+                    (Some(index), true) => format!("Filter/{index}"),
+                    _ => "Filter".to_string(),
+                };
+                self.candidates.push(Candidate {
+                    rule: FILTER,
+                    holder,
+                    key,
+                    text,
+                });
+            }
+            FilterSeen::NotName => self.not_name.push(holder),
+            FilterSeen::Fine => {}
+        }
+    }
+
+    /// `/SMask` of an image (T39): any value but `null` or a missing object, old parts only.
+    fn image_smask(&mut self, holder: usize, key: &str, value: &Lite) {
+        if !self.old {
+            return;
+        }
+        let Some((_, _, found)) = self.pass.deref(holder, key, value) else {
+            return;
+        };
+        if !matches!(found, Lite::Null) {
+            self.candidates.push(Candidate {
+                rule: T_SMASK,
+                holder,
+                key: key.to_string(),
+                text: "/SMask on an image XObject".to_string(),
+            });
+        }
+    }
+
+    /// `/Group` with `/S /Transparency` (T39), old parts only: of a form, and of a page on
+    /// base PDF 1.3 (on base 1.4 a page group is allowed).
+    fn group(&mut self, holder: usize, key: &str, value: &Lite, page: bool) {
+        if !self.old || (page && !self.base13) {
+            return;
+        }
+        let Some((_, _, found)) = self.pass.deref(holder, key, value) else {
+            return;
+        };
+        let kind = found
+            .get(b"S")
+            .and_then(|s| self.pass.deref(holder, key, s))
+            .map(|(_, _, s)| s);
+        if matches!(kind, Some(Lite::Name(name)) if name.as_slice() == b"Transparency") {
+            let what = if page { "page" } else { "form XObject" };
+            self.candidates.push(Candidate {
+                rule: T_GROUP,
+                holder,
+                key: key.to_string(),
+                text: format!("transparency group (/S /Transparency) of a {what}"),
+            });
+        }
+    }
+
+    /// `/Alternates` изображения; косвенный массив разбирается один раз на все изображения.
+    fn alternates(&mut self, holder: usize, value: &Lite) {
+        let found = match value {
+            Lite::Ref(num) => {
+                let Some(index) = self.pass.index(*num) else {
+                    return;
+                };
+                match self.alternates_seen.get(&index) {
+                    Some(found) => *found,
+                    None => {
+                        let found = default_alternate(self.pass, self.pass.lite(index));
+                        self.alternates_seen.insert(index, found);
+                        found
+                    }
+                }
+            }
+            other => default_alternate(self.pass, other),
+        };
+        if let Some(index) = found {
+            self.candidates.push(Candidate {
+                rule: ALTERNATES,
+                holder,
+                key: format!("Alternates/{index}"),
+                text: "alternate with /DefaultForPrinting true".to_string(),
+            });
+        }
+    }
+
+    fn opi(&mut self, holder: usize, key: &str, value: &Lite) {
+        let Some((holder, key, opi)) = self.pass.deref(holder, key, value) else {
+            return;
+        };
+        for version in ["1.3", "2.0"] {
+            if let Some(dict) = opi.get(version.as_bytes()) {
+                self.with_f(holder, &append(&key, version), dict);
+            }
+        }
+    }
+
+    fn mcd(&mut self, holder: usize, key: &str, value: &Lite) {
+        if let Lite::Ref(num) = value
+            && let Some(index) = self.pass.index(*num)
+            && matches!(self.pass.lite(index), Lite::Dict { stream: true, .. })
+        {
+            return;
+        }
+        self.spec(holder, key, value);
+    }
+
+    /// `pdfx.external.filespec_none`: every file specification at a T25 place, with `/EF`
+    /// or without, a string included.
+    fn none(&mut self, holder: usize, key: String, found: &Lite) {
+        let text = match found {
+            Lite::Str => "file specification (a string)",
+            _ => "file specification (a dictionary)",
+        };
+        self.candidates.push(Candidate {
+            rule: FILESPEC_NONE,
+            holder,
+            key,
+            text: text.to_string(),
+        });
+    }
+
+    /// Значения дерева `/EmbeddedFiles` (Т25).
+    fn embedded(&mut self, catalog: usize) {
+        let pass = self.pass;
+        let Some(names) = pass.lite(catalog).get(b"Names") else {
+            return;
+        };
+        let Some((holder, key, names)) = pass.deref(catalog, "Names", names) else {
+            return;
+        };
+        let Some(root) = names.get(b"EmbeddedFiles") else {
+            return;
+        };
+        let mut stack = vec![(holder, append(&key, "EmbeddedFiles"), root.clone())];
+        let mut visited = BTreeSet::new();
+        // Косвенные `/Names` и `/Kids` — раз на все узлы: общий массив не даёт K×L.
+        let (mut names_seen, mut kids_seen) = (BTreeSet::new(), BTreeSet::new());
+        while let Some((holder, key, node)) = stack.pop() {
+            let Some((holder, key, node)) = pass.deref(holder, &key, &node) else {
+                continue;
+            };
+            if key.is_empty() && !visited.insert(holder) {
+                continue;
+            }
+            if let Some(list) = node.get(b"Names")
+                && let Some((list_holder, list_key, Lite::Array { items, .. })) =
+                    pass.deref(holder, &append(&key, "Names"), list)
+                && (!matches!(list, Lite::Ref(_)) || names_seen.insert(list_holder))
+            {
+                for (index, item) in items {
+                    if index % 2 == 1 {
+                        self.spec(list_holder, &append(&list_key, &index.to_string()), item);
+                    }
+                }
+            }
+            if let Some(kids) = node.get(b"Kids")
+                && let Some((kids_holder, kids_key, Lite::Array { items, .. })) =
+                    pass.deref(holder, &append(&key, "Kids"), kids)
+                && (!matches!(kids, Lite::Ref(_)) || kids_seen.insert(kids_holder))
+            {
+                for (index, item) in items.iter().rev() {
+                    stack.push((
+                        kids_holder,
+                        append(&kids_key, &index.to_string()),
+                        item.clone(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Итог разбора значения `/Filter`: плохое имя (номер элемента, текст находки), не имя,
+/// все имена допустимы.
+#[derive(Clone)]
+enum FilterSeen {
+    Bad(Option<usize>, String),
+    NotName,
+    Fine,
+}
+
+fn filter_seen(pass: &Pass, top: &Lite, old: bool) -> FilterSeen {
+    let names: Vec<(Option<usize>, Option<&[u8]>)> = match top {
+        Lite::Name(name) => vec![(None, Some(name.as_slice()))],
+        Lite::Array { len, items } => {
+            let mut list: Vec<(Option<usize>, Option<&[u8]>)> =
+                (0..*len).map(|index| (Some(index), None)).collect();
+            for (index, item) in items {
+                let resolved = match item {
+                    Lite::Ref(num) => pass.index(*num).map(|index| pass.lite(index)),
+                    other => Some(other),
+                };
+                if let (Some(slot), Some(Lite::Name(name))) = (list.get_mut(*index), resolved) {
+                    slot.1 = Some(name.as_slice());
+                }
+            }
+            list
+        }
+        _ => return FilterSeen::NotName,
+    };
+    let bad = names.iter().find_map(|(index, name)| match name {
+        Some(name) if !filter_allowed(name, old) => Some((*index, *name)),
+        _ => None,
+    });
+    match bad {
+        Some((index, name)) if old => FilterSeen::Bad(
+            index,
+            format!(
+                "filter /{} outside the filters of the part's base or forbidden by the part",
+                named(name)
+            ),
+        ),
+        Some((index, name)) => FilterSeen::Bad(
+            index,
+            format!(
+                "filter /{} is outside Table 3.5 of PDF Reference 1.6 or forbidden",
+                named(name)
+            ),
+        ),
+        None if names.iter().any(|(_, name)| name.is_none()) => FilterSeen::NotName,
+        None => FilterSeen::Fine,
+    }
+}
+
+/// Номер первой альтернативы с `/DefaultForPrinting true`.
+fn default_alternate(pass: &Pass, list: &Lite) -> Option<usize> {
+    let Lite::Array { items, .. } = list else {
+        return None;
+    };
+    items.iter().find_map(|(index, item)| {
+        let (_, _, alternate) = pass.deref(0, "", item)?;
+        (alternate.dict() && matches!(alternate.get(b"DefaultForPrinting"), Some(Lite::Bool(true))))
+            .then_some(*index)
+    })
+}
+
+/// Замыкание по рёбрам и рёбрам `/AP` печатных аннотаций; в `avoid` не входит.
+fn closure(pass: &Pass, roots: &[usize], avoid: &[bool], printed: &[bool]) -> Vec<bool> {
+    let size = pass.nums.len();
+    let mut seen = vec![false; size];
+    let mut stack: Vec<usize> = roots.to_vec();
+    let blocked = |index: usize| avoid.get(index).copied().unwrap_or(false);
+    while let Some(index) = stack.pop() {
+        if blocked(index) || seen.get(index).copied().unwrap_or(true) {
+            continue;
+        }
+        if let Some(slot) = seen.get_mut(index) {
+            *slot = true;
+        }
+        if let Some(edges) = pass.edges.get(index) {
+            stack.extend(edges.iter().copied().filter(|next| !blocked(*next)));
+        }
+        for annot in pass.annots_of.get(index).into_iter().flatten() {
+            if printed.get(*annot).copied().unwrap_or(false)
+                && let Some(annot) = pass.annots.get(*annot)
+            {
+                stack.extend(annot.ap_index.iter().copied());
+            }
+        }
+    }
+    seen
+}
+
+fn mask(size: usize, indices: impl IntoIterator<Item = usize>) -> Vec<bool> {
+    let mut out = vec![false; size];
+    for index in indices {
+        if let Some(slot) = out.get_mut(index) {
+            *slot = true;
+        }
+    }
+    out
+}
+
+fn at(set: &[bool], index: usize) -> bool {
+    set.get(index).copied().unwrap_or(false)
+}
+
+/// Живые номера по возрастанию с поколением: ключи индекса исходника и правок, отсев
+/// `live_gen`, без `0`. Не `1..next_id`: номер 4·10⁹ в xref допустим, перебор до него —
+/// часы (проверка 5б).
+pub(crate) fn live(store: &Store) -> Vec<(u32, u16)> {
+    let mut numbers: BTreeSet<u32> = store
+        .file()
+        .map(|file| file.index().entries.keys().copied().collect())
+        .unwrap_or_default();
+    numbers.extend(store.changes().keys().copied());
+    numbers
+        .into_iter()
+        .filter(|&num| num != 0)
+        .filter_map(|num| store.live_gen(num).map(|r#gen| (num, r#gen)))
+        .collect()
+}
+
+impl Objects {
+    /// Обход документа: `items` — потолок элементов прочитанных объектов
+    /// (`Limits::ceiling.items`).
+    ///
+    /// `space` — пространство условия для `/TransferFunction` полутонов (Т12) или причина,
+    /// почему его нет (Т43).
+    pub(crate) fn read(
+        doc: &Document,
+        part: &'static Part,
+        items: u64,
+        space: Result<[u8; 4], String>,
+    ) -> Objects {
+        let store = doc.store();
+        let mut pass = Pass::default();
+        for (num, r#gen) in live(store) {
+            pass.nums.push(num);
+            pass.gens.push(r#gen);
+            pass.service.push(store.is_service(num));
+        }
+        let size = pass.nums.len();
+        pass.lites = vec![Lite::Null; size];
+        pass.raw_edges = vec![Vec::new(); size];
+        pass.annots_of = vec![Vec::new(); size];
+        let mut left = items;
+        for index in 0..size {
+            let (Some(&num), Some(&r#gen)) = (pass.nums.get(index), pass.gens.get(index)) else {
+                continue;
+            };
+            if left == 0 {
+                pass.ceiling = true;
+                pass.unread.push(index);
+                continue;
+            }
+            let parsed = match doc.get(ObjId::new(num, r#gen)) {
+                Ok(Some(parsed)) => parsed,
+                Ok(None) => continue,
+                Err(error) => {
+                    pass.first_error.get_or_insert(error.code());
+                    pass.unread.push(index);
+                    continue;
+                }
+            };
+            left = left.saturating_sub(parsed.items.max(1) as u64);
+            let service = pass.service.get(index).copied().unwrap_or(false);
+            let mut scan = Scan {
+                pass: &mut pass,
+                index,
+                edges: Vec::new(),
+                annots: Vec::new(),
+            };
+            let lite = match &parsed.body {
+                Body::Stream(stream) => {
+                    scan.stream(&stream.dict);
+                    if !service {
+                        scan.dict(&stream.dict, &mut Vec::new(), None, true);
+                    }
+                    lite_dict(&stream.dict, true, false)
+                }
+                Body::Object(object) => {
+                    if !service {
+                        scan.value(object, &mut Vec::new(), None);
+                    }
+                    match object {
+                        Object::Dict(dict) => lite_dict(dict, false, true),
+                        other => lite(other),
+                    }
+                }
+            };
+            let (edges, annots) = (scan.edges, scan.annots);
+            if let Some(slot) = pass.raw_edges.get_mut(index) {
+                *slot = edges;
+            }
+            if let Some(slot) = pass.annots_of.get_mut(index) {
+                *slot = annots;
+            }
+            if let Some(slot) = pass.lites.get_mut(index) {
+                *slot = lite;
+            }
+        }
+        let raw = std::mem::take(&mut pass.raw_edges);
+        pass.edges = raw
+            .iter()
+            .map(|targets| targets.iter().filter_map(|num| pass.index(*num)).collect())
+            .collect();
+        let ap_index: Vec<Vec<usize>> = pass
+            .annots
+            .iter()
+            .map(|annot| annot.ap.iter().filter_map(|num| pass.index(*num)).collect())
+            .collect();
+        for (annot, targets) in pass.annots.iter_mut().zip(ap_index) {
+            annot.ap_index = targets;
+        }
+        // Brief П3в–П6, C2: an indirect §6.6 name, array of names or `/Colorants` dictionary
+        // spells its names in its own body.
+        let mut refs = std::mem::take(&mut pass.held_refs);
+        refs.sort_unstable();
+        refs.dedup();
+        for num in refs {
+            let Some(index) = pass.index(num) else {
+                continue;
+            };
+            let Some(r#gen) = pass.gens.get(index).copied() else {
+                continue;
+            };
+            let Ok(Some(parsed)) = doc.get(ObjId::new(num, r#gen)) else {
+                continue;
+            };
+            let Body::Object(object) = &parsed.body else {
+                continue;
+            };
+            pass.held_whole.insert(ObjId::new(num, r#gen));
+            match object {
+                Object::Name(name) => hold(&mut pass, index, String::new, name.as_bytes()),
+                Object::Array(items) => {
+                    for (at, item) in items.iter().enumerate() {
+                        if let Object::Name(name) = item {
+                            hold(&mut pass, index, || at.to_string(), name.as_bytes());
+                        }
+                    }
+                }
+                Object::Dict(dict) => {
+                    for (key, _) in dict.iter() {
+                        hold(&mut pass, index, String::new, key.as_bytes());
+                    }
+                }
+                _ => {}
+            }
+        }
+        finish(
+            pass,
+            *part == X4p,
+            crate::old(part),
+            crate::base13(part),
+            store.root().map(|root| root.num),
+            store.trailer(),
+            space,
+        )
+    }
+}
+
+/// Дерево страниц, замыкания, разрешение мест и отсев (п. 2–5).
+fn finish(
+    mut pass: Pass,
+    x4p: bool,
+    all: bool,
+    base13: bool,
+    root: Option<u32>,
+    trailer: &Dict,
+    space: Result<[u8; 4], String>,
+) -> Objects {
+    let size = pass.nums.len();
+    let catalog = root.and_then(|root| pass.index(root));
+    // Страницы — листья дерева от /Root /Pages по /Kids; ресурсы — свои или узла выше.
+    let mut nodes = mask(size, catalog);
+    let mut leaves: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut stack: Vec<(usize, Option<usize>, Option<usize>)> = Vec::new();
+    if let Some(catalog) = catalog
+        && let Some(Lite::Ref(pages)) = pass.lite(catalog).get(b"Pages")
+        && let Some(pages) = pass.index(*pages)
+    {
+        stack.push((pages, None, None));
+    }
+    let mut visited = vec![false; size];
+    // The node that reached each node first: a tree, whatever cycles the file has.
+    let mut parent: Vec<Option<usize>> = vec![None; size];
+    while let Some((index, inherited, from)) = stack.pop() {
+        if at(&visited, index) {
+            continue;
+        }
+        if let Some(slot) = visited.get_mut(index) {
+            *slot = true;
+        }
+        if let Some(slot) = parent.get_mut(index) {
+            *slot = from;
+        }
+        let node = pass.lite(index);
+        if !node.dict() {
+            continue;
+        }
+        if let Some(slot) = nodes.get_mut(index) {
+            *slot = true;
+        }
+        let resources = if node.get(b"Resources").is_some() {
+            Some(index)
+        } else {
+            inherited
+        };
+        match node.get(b"Kids") {
+            Some(kids) => {
+                let list = match kids {
+                    Lite::Ref(num) => pass.index(*num).map(|index| pass.lite(index)),
+                    other => Some(other),
+                };
+                if let Some(Lite::Array { items, .. }) = list {
+                    for (_, kid) in items.iter().rev() {
+                        if let Lite::Ref(num) = kid
+                            && let Some(kid) = pass.index(*num)
+                        {
+                            stack.push((kid, resources, Some(index)));
+                        }
+                    }
+                }
+            }
+            None => leaves.push((index, resources)),
+        }
+    }
+    // Размещённые аннотации: /Annots листьев.
+    let mut placed: BTreeSet<(usize, String)> = BTreeSet::new();
+    for &(page, _) in &leaves {
+        let (holder, prefix, list) = match pass.lite(page).get(b"Annots") {
+            Some(Lite::Ref(num)) => match pass.index(*num) {
+                Some(index) => (index, String::new(), pass.lite(index)),
+                None => continue,
+            },
+            Some(other) => (page, "Annots".to_string(), other),
+            None => continue,
+        };
+        if let Lite::Array { items, .. } = list {
+            for (index, item) in items {
+                match item {
+                    Lite::Ref(num) => {
+                        if let Some(annot) = pass.index(*num) {
+                            placed.insert((annot, String::new()));
+                        }
+                    }
+                    Lite::Dict { .. } => {
+                        placed.insert((holder, append(&prefix, &index.to_string())));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let leaf_id = |index: usize| {
+        ObjId::new(
+            pass.nums.get(index).copied().unwrap_or(0),
+            pass.gens.get(index).copied().unwrap_or(0),
+        )
+    };
+    let pages: Vec<Leaf> = leaves
+        .iter()
+        .map(|&(leaf, _)| {
+            let mut up = Vec::new();
+            let mut at_node = parent.get(leaf).copied().flatten();
+            while let Some(node) = at_node {
+                up.push(leaf_id(node));
+                at_node = parent.get(node).copied().flatten();
+            }
+            Leaf {
+                id: leaf_id(leaf),
+                up,
+            }
+        })
+        .collect();
+    let leaf_mask = mask(size, leaves.iter().map(|&(leaf, _)| leaf));
+    // Предикат «печатная» один — для корней P, разреза O и R.
+    let printed: Vec<bool> = pass
+        .annots
+        .iter()
+        .map(|annot| annot.printing && placed.contains(&(annot.holder, annot.path.clone())))
+        .collect();
+    let mut trailer_refs = Vec::new();
+    for (_, value) in trailer.iter() {
+        refs(value, &mut trailer_refs);
+    }
+    let trailer_roots: Vec<usize> = trailer_refs
+        .iter()
+        .filter_map(|num| pass.index(*num))
+        .collect();
+    let none = vec![false; size];
+    let reach = closure(&pass, &trailer_roots, &none, &printed);
+    // R: виды непечатных аннотаций, достигнутых от трейлера; словари видов и состояний —
+    // вглубь до потоков. `best` — лучшая глубина на все аннотации сразу: узел раскрывается,
+    // только когда глубина улучшилась (не больше трёх раз), — общий `/AP` у A аннотаций не
+    // даёт A×K записей.
+    let mut best = vec![u8::MAX; size];
+    let mut work: Vec<(usize, u8)> = Vec::new();
+    for (annot, is_printed) in pass.annots.iter().zip(&printed) {
+        if *is_printed || !at(&reach, annot.holder) {
+            continue;
+        }
+        work.extend(annot.ap_index.iter().map(|index| (*index, 0)));
+        while let Some((index, depth)) = work.pop() {
+            match best.get_mut(index) {
+                Some(slot) if depth < *slot => *slot = depth,
+                _ => continue,
+            }
+            if depth < 2 && pass.lite(index).dict() {
+                for next in pass.edges.get(index).into_iter().flatten() {
+                    if best.get(*next).is_some_and(|slot| depth + 1 < *slot) {
+                        work.push((*next, depth + 1));
+                    }
+                }
+            }
+        }
+    }
+    let r: Vec<bool> = best.iter().map(|depth| *depth != u8::MAX).collect();
+    let r_roots: Vec<usize> = (0..size).filter(|index| at(&r, *index)).collect();
+    let o = closure(&pass, &trailer_roots, &r, &printed);
+    let mut p_roots = Vec::new();
+    for &(page, resources) in &leaves {
+        let lite = pass.lite(page);
+        for key in [b"Contents".as_slice(), b"Group"] {
+            if let Some(found) = lite.get(key) {
+                p_roots.extend(found.refs().iter().filter_map(|num| pass.index(*num)));
+            }
+        }
+        if let Some(provider) = resources
+            && let Some(found) = pass.lite(provider).get(b"Resources")
+        {
+            p_roots.extend(found.refs().iter().filter_map(|num| pass.index(*num)));
+        }
+    }
+    for (annot, is_printed) in pass.annots.iter().zip(&printed) {
+        if *is_printed {
+            p_roots.extend(annot.ap_index.iter().copied());
+        }
+    }
+    let p = closure(&pass, &p_roots, &nodes, &printed);
+    let n = closure(&pass, &r_roots, &nodes, &printed);
+    let classes: Vec<Class> = (0..size)
+        .map(|index| {
+            if pass.service.get(index).copied().unwrap_or(false) {
+                Class::Other
+            } else if at(&p, index) {
+                Class::Printed
+            } else if at(&n, index) && !at(&o, index) {
+                Class::NonPrint
+            } else {
+                Class::Other
+            }
+        })
+        .collect();
+    let reached = pass
+        .unread
+        .iter()
+        .any(|index| at(&o, *index) || at(&n, *index) || at(&p, *index));
+    // Места: исключения X-4p — первыми, затем по порядку прохода.
+    let mut resolve = Resolve {
+        pass: &pass,
+        x4p,
+        old: all,
+        base13,
+        exempt_objects: BTreeSet::new(),
+        exempt_places: BTreeSet::new(),
+        seen_objects: BTreeSet::new(),
+        seen_places: BTreeSet::new(),
+        filters_seen: BTreeMap::new(),
+        alternates_seen: BTreeMap::new(),
+        candidates: Vec::new(),
+        not_name: Vec::new(),
+    };
+    if resolve.x4p {
+        let mut done = [BTreeSet::new(), BTreeSet::new()];
+        for pending in &pass.pending {
+            if matches!(pending.how, How::ProfileRef) {
+                for (holder, key, value) in
+                    resolve.urls(&mut done, pending.holder, &pending.key, &pending.value)
+                {
+                    match value {
+                        Lite::Ref(num) => {
+                            if let Some(index) = pass.index(num) {
+                                resolve.exempt_objects.insert(index);
+                            }
+                        }
+                        _ => {
+                            resolve.exempt_places.insert((holder, key));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut done = [BTreeSet::new(), BTreeSet::new()];
+    for pending in &pass.pending {
+        let (holder, key, value) = (pending.holder, pending.key.as_str(), &pending.value);
+        match pending.how {
+            How::Spec => resolve.spec(holder, key, value),
+            How::WithF => resolve.with_f(holder, key, value),
+            How::Opi => resolve.opi(holder, key, value),
+            How::ProfileRef => {
+                for (holder, key, value) in resolve.urls(&mut done, holder, key, value) {
+                    resolve.spec(holder, &key, &value);
+                }
+            }
+            How::Mcd => resolve.mcd(holder, key, value),
+            How::Filter => resolve.filter(holder, value),
+            How::Alternates => resolve.alternates(holder, value),
+            How::ImageSMask => resolve.image_smask(holder, key, value),
+            How::Group(page) => resolve.group(holder, key, value, page),
+        }
+    }
+    if let Some(catalog) = catalog {
+        resolve.embedded(catalog);
+    }
+    let (mut candidates, not_name) = (resolve.candidates, resolve.not_name);
+    candidates.extend(std::mem::take(&mut pass.candidates));
+    // П3б: держатели по местам (бриф П3б, п. 1–3, 5).
+    let mut gs = Gs::new(&pass, all);
+    for spot in &pass.spots {
+        // Brief П3в–П6, A6 (a): an indirect value of `/Sort` is not an action.
+        let sort = matches!(spot.role, Role::Action)
+            && spot.key.is_empty()
+            && pass
+                .nums
+                .get(spot.holder)
+                .is_some_and(|num| pass.sorts.contains(num));
+        if !sort {
+            gs.spot(spot);
+        }
+    }
+    for &(page, _) in &leaves {
+        gs.page(page, String::new(), pass.lite(page));
+    }
+    if let Some(catalog) = catalog {
+        gs.javascript(catalog);
+    }
+    let unknown = gs.tones(!pass.unread.is_empty(), &space);
+    candidates.extend(gs.candidates);
+    let held = std::mem::take(&mut pass.held);
+    let jpx = std::mem::take(&mut pass.jpx);
+    let keep = |holder: usize| {
+        if pass.service.get(holder).copied().unwrap_or(false) {
+            true
+        } else if reached {
+            at(&p, holder)
+        } else {
+            classes.get(holder).copied() != Some(Class::NonPrint)
+        }
+    };
+    // 6.2, абз. 1: действия и JavaScript не освобождены; каталог и страницы — не виды.
+    let unsifted = |rule: &str| [ACTION, PRESENTATIONS].contains(&rule);
+    let halftone_unknown = match (&space, unknown.iter().any(|holder| keep(*holder))) {
+        (Err(reason), true) => Some(format!("no GTS_PDFX intent: {reason}")),
+        _ => None,
+    };
+    // Brief П3в–П6, A6 (b): a direct value under a leaf's own `/Resources` is printing (T2),
+    // the leaf counts as P for that path.
+    let own_resources = |candidate: &Candidate| {
+        at(&leaf_mask, candidate.holder)
+            && (candidate.key == "Resources" || candidate.key.starts_with("Resources/"))
+    };
+    let id = |index: usize| {
+        ObjId::new(
+            pass.nums.get(index).copied().unwrap_or(0),
+            pass.gens.get(index).copied().unwrap_or(0),
+        )
+    };
+    // T2: the old parts (`all`) exempt only colour; the rules of the walk apply to all
+    // objects, non-printing appearances too.
+    let mut found: Vec<Found> = candidates
+        .into_iter()
+        .filter(|candidate| {
+            all || unsifted(candidate.rule) || keep(candidate.holder) || own_resources(candidate)
+        })
+        .map(|candidate| Found {
+            rule: candidate.rule,
+            object: id(candidate.holder),
+            key: (!candidate.key.is_empty()).then_some(candidate.key),
+            text: candidate.text,
+        })
+        .collect();
+    found.sort_by(|a, b| (a.object.num, a.rule, &a.key).cmp(&(b.object.num, b.rule, &b.key)));
+    let mut names: Vec<HeldName> = held
+        .into_iter()
+        .filter(|(holder, ..)| keep(*holder))
+        .map(|(holder, key, name)| HeldName {
+            object: id(holder),
+            key: (!key.is_empty()).then_some(key),
+            name,
+        })
+        .collect();
+    names.sort_by(|a, b| (a.object.num, &a.key, &a.name).cmp(&(b.object.num, &b.key, &b.name)));
+    names.dedup_by(|a, b| (a.object, &a.key, &a.name) == (b.object, &b.key, &b.name));
+    let jpx: Vec<ObjId> = jpx
+        .into_iter()
+        .filter(|holder| keep(*holder))
+        .map(id)
+        .collect();
+    let numbers = |list: &[usize]| {
+        list.iter()
+            .take(FIRST)
+            .map(|index| {
+                let id = id(*index);
+                format!("{} {}", id.num, id.r#gen)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let unread = (!pass.unread.is_empty()).then(|| {
+        let mut reason = Vec::new();
+        if let Some(code) = pass.first_error {
+            reason.push(format!("first error {code}"));
+        }
+        if pass.ceiling {
+            reason.push("over the walk cap".to_string());
+        }
+        format!(
+            "objects not read: {} (first: {}); {}",
+            pass.unread.len(),
+            numbers(&pass.unread),
+            reason.join("; ")
+        )
+    });
+    let names_over = (pass.held_over > 0).then(|| {
+        format!(
+            "names with a byte outside 33–126 past {} MiB of held names: {} not checked",
+            HELD_BYTES >> 20,
+            pass.held_over
+        )
+    });
+    let not_name = (!not_name.is_empty()).then(|| {
+        format!(
+            "/Filter is not a name: {} streams (first: {})",
+            not_name.len(),
+            numbers(&not_name)
+        )
+    });
+    Objects {
+        found,
+        pages,
+        unread,
+        not_name,
+        halftone_unknown,
+        names,
+        names_over,
+        held_whole: std::mem::take(&mut pass.held_whole),
+        jpx,
+        classes,
+        nums: pass.nums,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Разборы слепка п. 3 брифа П3б по номеру (проверка 5).
+    static PARSED: std::cell::RefCell<BTreeMap<u32, usize>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// Разбор слепка объекта для П3б: в тестах — счёт по номеру (проверка 5).
+fn counted(num: u32) {
+    #[cfg(test)]
+    PARSED.with(|parsed| *parsed.borrow_mut().entry(num).or_default() += 1);
+    #[cfg(not(test))]
+    let _ = num;
+}
+
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// A value in the text of a T39 finding.
+fn english(lite: &Lite) -> String {
+    match lite {
+        Lite::Name(name) => format!("/{}", named(name)),
+        Lite::Int(value) => value.to_string(),
+        Lite::Real(value) => value.to_string(),
+        Lite::Bool(value) => value.to_string(),
+        Lite::Str => "string".to_string(),
+        Lite::Array { .. } => "array".to_string(),
+        Lite::Dict { stream: true, .. } => "stream".to_string(),
+        Lite::Dict { .. } => "dictionary".to_string(),
+        _ => "value".to_string(),
+    }
+}
+
+/// Значение в тексте находки.
+fn shown(lite: &Lite) -> String {
+    match lite {
+        Lite::Name(name) => format!("/{}", named(name)),
+        Lite::Int(value) => value.to_string(),
+        Lite::Bool(value) => value.to_string(),
+        Lite::Str => "string".to_string(),
+        Lite::Array { .. } => "array".to_string(),
+        Lite::Dict { stream: true, .. } => "stream".to_string(),
+        Lite::Dict { .. } => "dictionary".to_string(),
+        _ => "not a name".to_string(),
+    }
+}
+
+/// Что проверить у значения (бриф П3б, п. 2–3).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Want {
+    Blend,
+    Intent,
+    Tr2,
+    ToneType,
+}
+
+/// Значение ключа: нет (§3.2.8: `null` и ссылка на отсутствующий объект), допустимо, плохое.
+#[derive(Clone)]
+enum Seen {
+    Absent,
+    Fine,
+    Bad(String),
+}
+
+/// Место полутона (Т12): `/HT` ExtGState или компонент типа 5 под краской.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Pos {
+    Top,
+    Component(Vec<u8>),
+}
+
+struct Tone<'a> {
+    lite: &'a Lite,
+    /// Множество, не список: общий компонент под S красками — S мест (ревью диффа П3б, ДД2).
+    places: BTreeSet<Pos>,
+}
+
+/// Вердикт `/TransferFunction` по месту.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tf {
+    Fine,
+    Unknown,
+    Bad,
+}
+
+/// П3б после прохода: держатели по местам, косвенные значения по слепку — общий объект
+/// разбирается раз (бриф П3б, п. 1–3).
+struct Gs<'a> {
+    pass: &'a Pass,
+    /// An old part: `/TR2` is forbidden with any value, `/Default` too (T20).
+    old: bool,
+    /// Разобранные объекты-словари мест: (вид, номер) — ресурсы, `/ExtGState`, `/AA`.
+    maps: BTreeSet<(u8, usize)>,
+    ext: BTreeSet<(usize, String)>,
+    tones: BTreeMap<(usize, String), Tone<'a>>,
+    actions: BTreeSet<(usize, String)>,
+    pages: BTreeSet<(usize, String)>,
+    colorants: BTreeSet<Vec<u8>>,
+    values: BTreeMap<(Want, usize), Seen>,
+    candidates: Vec<Candidate>,
+}
+
+impl<'a> Gs<'a> {
+    fn new(pass: &'a Pass, old: bool) -> Gs<'a> {
+        Gs {
+            pass,
+            old,
+            maps: BTreeSet::new(),
+            ext: BTreeSet::new(),
+            tones: BTreeMap::new(),
+            actions: BTreeSet::new(),
+            pages: BTreeSet::new(),
+            colorants: BTreeSet::new(),
+            values: BTreeMap::new(),
+            candidates: Vec::new(),
+        }
+    }
+
+    fn candidate(&mut self, rule: &'static str, holder: usize, key: &str, text: String) {
+        self.candidates.push(Candidate {
+            rule,
+            holder,
+            key: key.to_string(),
+            text,
+        });
+    }
+
+    /// Значение без ссылки: ссылка — слепок объекта; `null` и нет номера — `None`.
+    fn resolve(&self, value: &'a Lite) -> Option<&'a Lite> {
+        let found = match value {
+            Lite::Ref(num) => self.pass.lite(self.pass.index(*num)?),
+            other => other,
+        };
+        (!matches!(found, Lite::Null)).then_some(found)
+    }
+
+    /// Место: ссылка — объект (держатель, путь пуст), иначе как есть; `null` — `None`.
+    fn at(&self, holder: usize, key: &str, value: &'a Lite) -> Option<(usize, String, &'a Lite)> {
+        let found = self.pass.deref(holder, key, value)?;
+        (!matches!(found.2, Lite::Null)).then_some(found)
+    }
+
+    /// Словарь места `kind`; косвенный — раз на номер.
+    fn open(
+        &mut self,
+        kind: u8,
+        holder: usize,
+        key: &str,
+        value: &'a Lite,
+    ) -> Option<(usize, String, &'a Lite)> {
+        if let Lite::Ref(num) = value {
+            let index = self.pass.index(*num)?;
+            if !self.maps.insert((kind, index)) {
+                return None;
+            }
+            counted(*num);
+        }
+        self.at(holder, key, value)
+    }
+
+    /// Ключ наличия: есть и не `null` (косвенный — по слепку).
+    fn present(&self, value: Option<&'a Lite>) -> bool {
+        value.and_then(|value| self.resolve(value)).is_some()
+    }
+
+    /// Значение ключа против `want`; косвенное — раз на номер.
+    fn seen(&mut self, value: Option<&'a Lite>, want: Want) -> Seen {
+        let Some(value) = value else {
+            return Seen::Absent;
+        };
+        if let Lite::Ref(num) = value
+            && let Some(index) = self.pass.index(*num)
+        {
+            if let Some(seen) = self.values.get(&(want, index)) {
+                return seen.clone();
+            }
+            counted(*num);
+            let seen = self.judge(value, want);
+            self.values.insert((want, index), seen.clone());
+            return seen;
+        }
+        self.judge(value, want)
+    }
+
+    fn judge(&self, value: &'a Lite, want: Want) -> Seen {
+        let Some(found) = self.resolve(value) else {
+            return Seen::Absent;
+        };
+        let names: &[&[u8]] = match want {
+            Want::Blend => &BLEND_MODES,
+            Want::Intent => &INTENTS,
+            Want::Tr2 => &[b"Default"],
+            Want::ToneType => {
+                return match found {
+                    Lite::Int(1 | 5) => Seen::Fine,
+                    // Вещественное и прочее без слепка — не «не имя» (ревью диффа П3б, ДД5).
+                    Lite::Other | Lite::Real(_) => Seen::Bad("not the integer 1 or 5".to_string()),
+                    other => Seen::Bad(shown(other)),
+                };
+            }
+        };
+        let fine =
+            |lite: &Lite| matches!(lite, Lite::Name(name) if names.contains(&name.as_slice()));
+        match found {
+            // Один проход (ревью диффа П3б, ДД1): `items` — по возрастанию индекса, пропуск
+            // индекса — элемент без слепка (не имя).
+            Lite::Array { len, items } if want == Want::Blend => {
+                let mut next = 0;
+                for (at, item) in items {
+                    if *at != next {
+                        return Seen::Bad(format!("item {next} is not a name"));
+                    }
+                    match self.resolve(item) {
+                        Some(item) if fine(item) => {}
+                        Some(item) => return Seen::Bad(shown(item)),
+                        None => return Seen::Bad(format!("item {at} is not a name")),
+                    }
+                    next = at + 1;
+                }
+                if next < *len {
+                    return Seen::Bad(format!("item {next} is not a name"));
+                }
+                Seen::Fine
+            }
+            other if fine(other) => Seen::Fine,
+            other => Seen::Bad(shown(other)),
+        }
+    }
+
+    fn spot(&mut self, spot: &'a Spot) {
+        let (holder, key, value) = (spot.holder, spot.key.as_str(), &spot.value);
+        match spot.role {
+            Role::Resources => self.resources(holder, key, value),
+            Role::ExtGState => self.ext(holder, key, value),
+            Role::Halftone => self.tone(holder, key, value, None),
+            Role::Intent => {
+                if let Seen::Bad(text) = self.seen(Some(value), Want::Intent) {
+                    self.candidate(INTENT, holder, key, format!("/Intent {text}"));
+                }
+            }
+            Role::Action => self.action(holder, key, value),
+            Role::ActionMap => {
+                if let Some((holder, key, Lite::Dict { entries, .. })) =
+                    self.open(2, holder, key, value)
+                {
+                    for (name, value) in entries {
+                        self.action(holder, &append(&key, &lossy(name)), value);
+                    }
+                }
+            }
+            Role::Page => {
+                if let Some((holder, key, page)) = self.at(holder, key, value) {
+                    self.page(holder, key, page);
+                }
+            }
+            Role::Separation => {
+                if let Some(Lite::Name(name)) = self.resolve(value) {
+                    self.colorant(name);
+                }
+            }
+            Role::DeviceN => {
+                if let Some(Lite::Array { items, .. }) = self.resolve(value) {
+                    for (_, item) in items {
+                        if let Some(Lite::Name(name)) = self.resolve(item) {
+                            self.colorant(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn colorant(&mut self, name: &[u8]) {
+        if name != b"All" && name != b"None" {
+            self.colorants.insert(name.to_vec());
+        }
+    }
+
+    /// Словарь ресурсов: значения его `/ExtGState` — ExtGState (все три уровня — прямые или
+    /// ссылкой).
+    fn resources(&mut self, holder: usize, key: &str, value: &'a Lite) {
+        let Some((holder, key, dict)) = self.open(0, holder, key, value) else {
+            return;
+        };
+        let Some(map) = dict.get(b"ExtGState") else {
+            return;
+        };
+        if let Some((
+            holder,
+            key,
+            Lite::Dict {
+                stream: false,
+                entries,
+            },
+        )) = self.open(1, holder, &append(&key, "ExtGState"), map)
+        {
+            for (name, value) in entries {
+                self.ext(holder, &append(&key, &lossy(name)), value);
+            }
+        }
+    }
+
+    /// ExtGState: `/TR`, `/HTP`, `/TR2` (6.13), `/BM` (6.20), `/RI` (6.23), `/HT` — полутон.
+    fn ext(&mut self, holder: usize, key: &str, value: &'a Lite) {
+        let (holder, key, dict) = match value {
+            Lite::Ref(num) => {
+                let Some(index) = self.pass.index(*num) else {
+                    return;
+                };
+                if !self.ext.insert((index, String::new())) {
+                    return;
+                }
+                counted(*num);
+                (index, String::new(), self.pass.lite(index))
+            }
+            Lite::Dict { stream: false, .. } => {
+                if !self.ext.insert((holder, key.to_string())) {
+                    return;
+                }
+                (holder, key.to_string(), value)
+            }
+            _ => return,
+        };
+        if !dict.dict() {
+            return;
+        }
+        let mut transfer = Vec::new();
+        for name in ["TR", "HTP"] {
+            if self.present(dict.get(name.as_bytes())) {
+                transfer.push(format!("/{name}"));
+            }
+        }
+        if self.old {
+            if self.present(dict.get(b"TR2")) {
+                transfer.push("/TR2".to_string());
+            }
+        } else if let Seen::Bad(text) = self.seen(dict.get(b"TR2"), Want::Tr2) {
+            transfer.push(format!("/TR2 {text}"));
+        }
+        if !transfer.is_empty() {
+            self.candidate(TRANSFER, holder, &key, transfer.join(", "));
+        }
+        if let Seen::Bad(text) = self.seen(dict.get(b"BM"), Want::Blend) {
+            self.candidate(BLEND, holder, &key, format!("/BM {text}"));
+        }
+        if self.old {
+            self.transparency(holder, &key, dict);
+        }
+        if let Seen::Bad(text) = self.seen(dict.get(b"RI"), Want::Intent) {
+            self.candidate(INTENT, holder, &key, format!("/RI {text}"));
+        }
+        if self.old && self.present(dict.get(b"RI")) {
+            self.candidate(
+                INTENT_FORBIDDEN,
+                holder,
+                &key,
+                "/RI in ExtGState".to_string(),
+            );
+        }
+        if let Some(ht) = dict.get(b"HT")
+            && !matches!(self.resolve(ht), None | Some(Lite::Name(_)))
+        {
+            self.tone(holder, &append(&key, "HT"), ht, Some(Pos::Top));
+        }
+    }
+
+    /// Transparency of an ExtGState in the old parts (T39): `/SMask` other than `/None`, `/BM`
+    /// other than `Normal` and `Compatible`, `/CA` and `/ca` other than 1.0.
+    fn transparency(&mut self, holder: usize, key: &str, dict: &'a Lite) {
+        let name = |lite: &Lite, names: &[&[u8]]| matches!(lite, Lite::Name(name) if names.contains(&name.as_slice()));
+        if let Some(mask) = dict.get(b"SMask").and_then(|value| self.resolve(value))
+            && !name(mask, &[b"None"])
+        {
+            self.candidate(
+                T_SMASK,
+                holder,
+                key,
+                format!("/SMask {} in an ExtGState", english(mask)),
+            );
+        }
+        if let Some(mode) = dict.get(b"BM").and_then(|value| self.resolve(value)) {
+            const NORMAL: [&[u8]; 2] = [b"Normal", b"Compatible"];
+            let fine = match mode {
+                // Numbers drop out of an array snapshot: a gap is an element that is no name.
+                Lite::Array { len, items } => {
+                    items.len() == *len
+                        && items.iter().all(|(_, item)| {
+                            self.resolve(item).is_some_and(|item| name(item, &NORMAL))
+                        })
+                }
+                other => name(other, &NORMAL),
+            };
+            if !fine {
+                self.candidate(
+                    T_BLEND,
+                    holder,
+                    key,
+                    format!("/BM {} (only Normal or Compatible)", english(mode)),
+                );
+            }
+        }
+        for alpha in ["CA", "ca"] {
+            let Some(value) = dict
+                .get(alpha.as_bytes())
+                .and_then(|value| self.resolve(value))
+            else {
+                continue;
+            };
+            let text = match value {
+                Lite::Int(1) => continue,
+                Lite::Real(real) if *real == 1.0 => continue,
+                Lite::Int(int) => int.to_string(),
+                Lite::Real(real) => real.to_string(),
+                other => english(other),
+            };
+            self.candidate(T_ALPHA, holder, key, format!("/{alpha} {text} (only 1.0)"));
+        }
+    }
+
+    /// Полутон и его места; у типа 5 — компоненты под красками (без рекурсии: очередь).
+    fn tone(&mut self, holder: usize, key: &str, value: &'a Lite, pos: Option<Pos>) {
+        let mut work = vec![(holder, key.to_string(), value, pos)];
+        while let Some((holder, key, value, pos)) = work.pop() {
+            let (holder, key, lite) = match value {
+                Lite::Ref(num) => match self.pass.index(*num) {
+                    Some(index) => (index, String::new(), self.pass.lite(index)),
+                    None => continue,
+                },
+                other => (holder, key, other),
+            };
+            if !matches!(lite, Lite::Dict { .. }) {
+                continue;
+            }
+            let id = (holder, key.clone());
+            let fresh = !self.tones.contains_key(&id);
+            let tone = self.tones.entry(id).or_insert(Tone {
+                lite,
+                places: BTreeSet::new(),
+            });
+            if let Some(pos) = pos {
+                tone.places.insert(pos);
+            }
+            if !fresh {
+                continue;
+            }
+            if let Lite::Ref(num) = value {
+                counted(*num);
+            }
+            let five = lite
+                .get(b"HalftoneType")
+                .and_then(|kind| self.resolve(kind))
+                .is_some_and(|kind| matches!(kind, Lite::Int(5)));
+            let Lite::Dict { entries, .. } = lite else {
+                continue;
+            };
+            if !five {
+                continue;
+            }
+            for (name, component) in entries.iter().rev() {
+                if TONE_OWN.contains(&name.as_slice())
+                    || !matches!(self.resolve(component), Some(Lite::Dict { .. }))
+                {
+                    continue;
+                }
+                if name != b"Default" {
+                    self.colorant(name);
+                }
+                work.push((
+                    holder,
+                    append(&key, &lossy(name)),
+                    component,
+                    Some(Pos::Component(name.clone())),
+                ));
+            }
+        }
+    }
+
+    /// Находки полутонов (6.13, Т12) — после всех мест и красок файла. `broken` — есть битый
+    /// или сверх потолка номер: набор красок неполон, `/Default` без найденной неосновной
+    /// краски — без находки (бриф П3б, п. 5). Итог — держатели с ключом без пространства.
+    fn tones(&mut self, broken: bool, space: &Result<[u8; 4], String>) -> Vec<usize> {
+        let primary: Option<&[&[u8]]> = space.as_ref().ok().and_then(|space| {
+            PRIMARY
+                .iter()
+                .find(|(code, _)| *code == space)
+                .map(|(_, names)| *names)
+        });
+        let eight: Vec<&[u8]> = PRIMARY
+            .iter()
+            .flat_map(|(_, names)| names.iter().copied())
+            .collect();
+        let nonprimary = self
+            .colorants
+            .iter()
+            .any(|colorant| !primary.unwrap_or(&eight).contains(&colorant.as_slice()));
+        let mut unknown = Vec::new();
+        let ids: Vec<(usize, String)> = self.tones.keys().cloned().collect();
+        for id in ids {
+            let Some(tone) = self.tones.get(&id) else {
+                continue;
+            };
+            let (lite, places) = (tone.lite, tone.places.clone());
+            let mut keys = Vec::new();
+            match self.seen(lite.get(b"HalftoneType"), Want::ToneType) {
+                Seen::Absent => keys.push("no /HalftoneType".to_string()),
+                Seen::Bad(text) => keys.push(format!("/HalftoneType {text}")),
+                Seen::Fine => {}
+            }
+            if self.present(lite.get(b"HalftoneName")) {
+                keys.push("/HalftoneName".to_string());
+            }
+            if self.present(lite.get(b"TransferFunction")) {
+                let verdict = places
+                    .iter()
+                    .map(|pos| match pos {
+                        Pos::Top => Tf::Bad,
+                        Pos::Component(name) if name == b"Default" => {
+                            if nonprimary || broken {
+                                Tf::Fine
+                            } else if primary.is_some() {
+                                Tf::Bad
+                            } else {
+                                Tf::Unknown
+                            }
+                        }
+                        Pos::Component(name) => match primary {
+                            Some(list) if list.contains(&name.as_slice()) => Tf::Bad,
+                            Some(_) => Tf::Fine,
+                            None if eight.contains(&name.as_slice()) => Tf::Unknown,
+                            None => Tf::Fine,
+                        },
+                    })
+                    .max()
+                    .unwrap_or(Tf::Bad);
+                match verdict {
+                    Tf::Bad => keys.push("/TransferFunction".to_string()),
+                    Tf::Unknown => unknown.push(id.0),
+                    Tf::Fine => {}
+                }
+            }
+            if !keys.is_empty() {
+                self.candidate(HALFTONE, id.0, &id.1, keys.join(", "));
+            }
+        }
+        unknown
+    }
+
+    /// Действие и цепочка `/Next` (словарь или массив; без рекурсии: очередь).
+    fn action(&mut self, holder: usize, key: &str, value: &'a Lite) {
+        let mut work = vec![(holder, key.to_string(), value)];
+        while let Some((holder, key, value)) = work.pop() {
+            let Some((holder, key, lite)) = self.at(holder, &key, value) else {
+                continue;
+            };
+            if !lite.dict() || !self.actions.insert((holder, key.clone())) {
+                continue;
+            }
+            if let Lite::Ref(num) = value {
+                counted(*num);
+            }
+            let text = match lite.get(b"S") {
+                Some(Lite::Name(kind)) => format!("action /S /{}", named(kind)),
+                _ => "action dictionary".to_string(),
+            };
+            self.candidate(ACTION, holder, &key, text);
+            let Some(next) = lite.get(b"Next") else {
+                continue;
+            };
+            let next_key = append(&key, "Next");
+            match self.at(holder, &next_key, next) {
+                Some((list_holder, list_key, Lite::Array { items, .. })) => {
+                    for (index, item) in items.iter().rev() {
+                        work.push((list_holder, append(&list_key, &index.to_string()), item));
+                    }
+                }
+                Some(_) => work.push((holder, next_key, next)),
+                None => {}
+            }
+        }
+    }
+
+    /// Страница: `/PresSteps` (6.22).
+    fn page(&mut self, holder: usize, key: String, page: &'a Lite) {
+        if !page.dict() || !self.pages.insert((holder, key.clone())) {
+            return;
+        }
+        if self.present(page.get(b"PresSteps")) {
+            self.candidate(
+                PRESENTATIONS,
+                holder,
+                &key,
+                "/PresSteps of a page".to_string(),
+            );
+        }
+    }
+
+    /// Дерево `/JavaScript` в `/Names` каталога с непустым `/Names` или `/Kids` (6.18, Т15).
+    fn javascript(&mut self, catalog: usize) {
+        let Some(names) = self.pass.lite(catalog).get(b"Names") else {
+            return;
+        };
+        let Some((holder, key, names)) = self.at(catalog, "Names", names) else {
+            return;
+        };
+        let Some(tree) = names.get(b"JavaScript") else {
+            return;
+        };
+        let Some((holder, key, root)) = self.at(holder, &append(&key, "JavaScript"), tree) else {
+            return;
+        };
+        let full = [b"Names".as_slice(), b"Kids"].iter().any(|list| {
+            matches!(
+                root.get(list).and_then(|list| self.resolve(list)),
+                Some(Lite::Array { len, .. }) if *len > 0
+            )
+        });
+        if full {
+            self.candidate(
+                ACTION,
+                holder,
+                &key,
+                "non-empty /JavaScript tree in /Names".to_string(),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pdfe_conform::{Options, Report};
+    use pdfe_model::Bytes;
+
+    use super::PARSED;
+
+    /// PDF из тел объектов 1… по порядку номеров.
+    fn pdf(bodies: &[String]) -> Vec<u8> {
+        let mut out = b"%PDF-1.6\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, body) in bodies.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", bodies.len() + 1).as_bytes(),
+        );
+        for offset in offsets {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                bodies.len() + 1
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    fn check(bytes: Vec<u8>) -> Report {
+        crate::check_bytes(
+            Bytes::from(bytes),
+            &Options {
+                part: Some(&crate::X4),
+                limits: Default::default(),
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn shared_objects_parse_once() {
+        // Проверка 5 брифа П3б (откат 15): общий `/ExtGState` 7 у трёх форм, `/BM` 11 у трёх
+        // ExtGState, компонент 15 у трёх полутонов типа 5 под разными красками — слепок
+        // каждого разбирается один раз, находка одна на объект.
+        let tone = "/HalftoneType 1 /Frequency 60 /Angle 0 /SpotFunction /Round";
+        let form = |_| {
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /ExtGState 7 0 R >> \
+             /Length 0 >>\nstream\n\nendstream"
+                .to_string()
+        };
+        let mut bodies = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] \
+             /Resources << /XObject << /F0 4 0 R /F1 5 0 R /F2 6 0 R >> >> >>"
+                .to_string(),
+        ];
+        bodies.extend((0..3).map(form));
+        bodies.push("<< /G0 8 0 R /G1 9 0 R /G2 10 0 R >>".to_string());
+        for index in 0..3 {
+            bodies.push(format!(
+                "<< /Type /ExtGState /BM 11 0 R /HT {} 0 R >>",
+                12 + index
+            ));
+        }
+        bodies.push("/Foo".to_string());
+        for colorant in ["Cyan", "Spot1", "Spot2"] {
+            bodies.push(format!(
+                "<< /HalftoneType 5 /Default << {tone} >> /{colorant} 15 0 R >>"
+            ));
+        }
+        bodies.push(format!("<< {tone} /HalftoneName (x) >>"));
+        PARSED.with(|parsed| parsed.borrow_mut().clear());
+        let report = check(pdf(&bodies));
+        let parsed = PARSED.with(|parsed| parsed.borrow().clone());
+        for num in [7, 11, 15] {
+            assert_eq!(parsed.get(&num), Some(&1), "{num}: {parsed:?}");
+        }
+        let on = |rule: &str| -> Vec<u32> {
+            report
+                .findings
+                .iter()
+                .filter(|f| f.rule == rule)
+                .filter_map(|f| f.place.object.map(|id| id.num))
+                .collect()
+        };
+        assert_eq!(on(super::BLEND), vec![8, 9, 10], "{:#?}", report.findings);
+        assert_eq!(on(super::HALFTONE), vec![15], "{:#?}", report.findings);
+    }
+}

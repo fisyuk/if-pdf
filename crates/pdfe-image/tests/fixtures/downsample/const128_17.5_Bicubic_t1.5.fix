@@ -1,0 +1,7 @@
+# gs 10.08.0
+# ĞºĞ¾Ğ¼Ğ°Ğ½Ğ´Ğ°: gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompressPages=false -dWriteObjStms=false -dWriteXRefStm=false -dOmitInfoDate -dOmitID -dOmitXMP -dMaxInlineImageSize=0 -dAutoFilterGrayImages=false -dGrayImageFilter=/FlateEncode -dDownsampleGrayImages=true -dGrayImageResolution=72 -dGrayImageDownsampleType=/Bicubic -dGrayImageDownsampleThreshold=1.5 -o out.pdf in.pdf
+# ÑĞ»ÑƒÑ‡Ğ°Ğ¹: const128 17.5 Bicubic 1.5
+# Ğ²Ñ…Ğ¾Ğ´ sha256: fbc62521974bea6f9bde3b298c25fb84e63904a9f425d998b2126f0c050691a5
+# Ğ²Ñ‹Ñ…Ğ¾Ğ´: 17 17 1 8 FlateDecode
+
+

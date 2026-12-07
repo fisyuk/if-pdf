@@ -1,0 +1,187 @@
+//! Маска `/SMask` (бриф S1-56, П1, шаг 4): отсчёты, размеры и числа `/Decode` маски,
+//! открытой `open_smask`, — те же, что у того же потока, нарисованного отдельным
+//! изображением DeviceGray; словарь не по ISO 32000-2 табл. 143 — отказ.
+
+mod common;
+
+use common::{Got, images, open, pdf, rows_of, stream};
+use pdfe_content::{Flow, Image, Src};
+use pdfe_image::encode::{self, Encode, Shape};
+use pdfe_image::smask::{open_smask, soft_mask};
+use pdfe_image::{Error, Limits};
+use pdfe_model::filter::Work;
+use pdfe_model::{Document, Object};
+
+/// Итог открытия: строки, числа `/Decode` (текстом `Debug`), `/Matte`.
+struct Opened {
+    got: Got,
+    decode: String,
+    matte: Option<Vec<f64>>,
+}
+
+/// Строки маски по `open_smask`.
+fn mask_rows(doc: &Document, parent: &Image) -> Result<Opened, Error> {
+    let Src::Value(value) = &parent.dict else {
+        panic!("родитель — XObject");
+    };
+    let Some(Object::Ref(id)) = value.dict().and_then(|d| d.get(b"SMask")) else {
+        panic!("/SMask ссылкой");
+    };
+    let mask = doc.value(*id).unwrap().expect("поток маски");
+    let mask = soft_mask(doc, parent, &Src::Value(mask))?;
+    let mut work = Work::new(usize::MAX);
+    let mut opened = open_smask(doc, &mask, &Limits::default(), &mut work)?;
+    let layout = opened.layout();
+    let decode = format!("{:?}", opened.decode());
+    let mut rows = Vec::new();
+    let notes = opened.rows(&mut work, |_, row| {
+        rows.push(row.to_vec());
+        Flow::Continue
+    })?;
+    Ok(Opened {
+        got: Got {
+            layout,
+            rows,
+            notes,
+        },
+        decode,
+        matte: mask.matte.clone(),
+    })
+}
+
+/// Числа `/Decode` изображения события, открытого `pdfe_image::open`.
+fn decode_of(doc: &Document, image: &Image) -> String {
+    let mut work = Work::new(usize::MAX);
+    let opened = pdfe_image::open(doc, image, None, &Limits::default(), &mut work).unwrap();
+    format!("{:?}", opened.decode())
+}
+
+/// Файл: родитель RGB 4×3 (объект 11) с `/SMask 12 0 R`; на странице — родитель и сам
+/// поток маски отдельным изображением.
+fn file(mask_dict: &str, mask_data: &[u8]) -> Vec<u8> {
+    let parent: Vec<u8> = (0..36u8).map(|v| v * 7).collect();
+    pdf(
+        b"q 10 0 0 10 0 0 cm /Im1 Do Q q 10 0 0 10 20 20 cm /Im2 Do Q",
+        b"<</XObject <</Im1 11 0 R /Im2 12 0 R>>>>",
+        &[
+            (
+                11,
+                stream(
+                    b"/Type /XObject /Subtype /Image /Width 4 /Height 3 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 12 0 R",
+                    &parent,
+                ),
+            ),
+            (
+                12,
+                stream(
+                    format!("/Type /XObject /Subtype /Image {mask_dict}").as_bytes(),
+                    mask_data,
+                ),
+            ),
+        ],
+    )
+}
+
+/// Отсчёты маски `width × height` `bits` бит, байты по номеру.
+fn samples(width: u32, height: u32, bits: u8) -> (Shape, Vec<u8>) {
+    let shape = Shape {
+        width,
+        height,
+        components: 1,
+        bits,
+        rgb: false,
+    };
+    let data = (0..shape.row_bytes() * height as usize)
+        .map(|i| (i * 53 + 17) as u8)
+        .collect();
+    (shape, data)
+}
+
+/// Маска со своими размерами, битами, фильтром, `/Decode` и `/Matte` открывается, как тот
+/// же поток отдельным изображением DeviceGray.
+#[test]
+fn mask_is_the_same_stream_as_gray_image() {
+    let limits = Limits::default();
+    for bits in [1u8, 2, 4, 8, 16] {
+        for (width, height) in [(7u32, 5u32), (4, 3), (1, 9)] {
+            for (extra, flate) in [
+                ("", false),
+                (" /Decode [1 0]", false),
+                (" /Interpolate true", true),
+            ] {
+                let (shape, raw) = samples(width, height, bits);
+                let (filter, data) = if flate {
+                    let encoded = encode::encode(&Encode::Flate, &shape, &raw, &limits).unwrap();
+                    let parms = encoded.parms.as_ref().unwrap();
+                    let text: Vec<String> = parms
+                        .iter()
+                        .map(|(k, v)| {
+                            format!(
+                                "/{} {}",
+                                String::from_utf8_lossy(k.as_bytes()),
+                                v.as_int().unwrap()
+                            )
+                        })
+                        .collect();
+                    (
+                        format!(
+                            " /Filter /FlateDecode /DecodeParms << {} >>",
+                            text.join(" ")
+                        ),
+                        encoded.data,
+                    )
+                } else {
+                    (String::new(), raw.clone())
+                };
+                let matte = if (width, height) == (4, 3) {
+                    " /Matte [0.5 0.25 1]"
+                } else {
+                    ""
+                };
+                let dict = format!(
+                    "/Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent {bits}{filter}{extra}{matte}"
+                );
+                let what = dict.clone();
+                let bytes = file(&dict, &data);
+                let doc = open(&bytes);
+                let found = images(&doc);
+                assert_eq!(found.len(), 2, "{what}");
+                let mask = mask_rows(&doc, &found[0]).expect(&what);
+                let alone = rows_of(&doc, &found[1], &limits).expect(&what);
+                assert_eq!(mask.got.layout, alone.layout, "{what}");
+                assert_eq!(
+                    (mask.got.layout.width, mask.got.layout.height),
+                    (width, height)
+                );
+                assert_eq!(mask.got.rows, alone.rows, "{what}");
+                assert_eq!(mask.got.notes, alone.notes, "{what}");
+                assert_eq!(mask.got.rows.concat(), raw, "{what}");
+                assert_eq!(mask.decode, decode_of(&doc, &found[1]), "{what}");
+                let expected_matte = (!matte.is_empty()).then(|| vec![0.5, 0.25, 1.0]);
+                assert_eq!(mask.matte, expected_matte, "{what}");
+            }
+        }
+    }
+}
+
+/// Словарь маски не по табл. 143 (пространство не DeviceGray, `/Mask`, `/SMask`,
+/// `/ImageMask true`, нет `/BitsPerComponent`) — отказ `NotReady`.
+#[test]
+fn mask_dict_outside_table_143_is_refused() {
+    for dict in [
+        "/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8",
+        "/Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Mask [0 10]",
+        "/Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /SMask 11 0 R",
+        "/Width 2 /Height 2 /ImageMask true /BitsPerComponent 1",
+        "/Width 2 /Height 2 /ColorSpace /DeviceGray",
+    ] {
+        let bytes = file(dict, &[0u8; 12]);
+        let doc = open(&bytes);
+        let found = images(&doc);
+        let parent = found.first().expect("родитель");
+        assert!(
+            matches!(mask_rows(&doc, parent), Err(Error::NotReady(_))),
+            "{dict}"
+        );
+    }
+}

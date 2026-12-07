@@ -1,0 +1,129 @@
+//! Общее тестов `pdfe-draw`: новый документ, запись и открытие, чтение объектов.
+#![allow(dead_code)]
+
+pub mod required;
+pub mod scenes;
+pub mod sfnt;
+
+use pdfe_cos::{Body, Dict, ObjId, Object};
+use pdfe_draw::{Draw, DrawLimits, NewPage, Rect};
+use pdfe_model::{Bytes, Document, Limits, SaveOptions, Version};
+
+pub const V14: Version = Version { major: 1, minor: 4 };
+
+pub fn new_doc() -> Document {
+    Document::new(V14, &Limits::default()).unwrap()
+}
+
+pub fn draw() -> Draw {
+    Draw::new(DrawLimits::default())
+}
+
+/// Страница 200 × 100.
+pub fn page() -> NewPage {
+    NewPage::new(Rect::new(0.0, 0.0, 200.0, 100.0))
+}
+
+/// Записать и открыть заново; предупреждений открытия нет.
+pub fn reopen(doc: &Document) -> (Vec<u8>, Document) {
+    let saved = doc.save(&SaveOptions::default()).unwrap();
+    let bytes = saved.bytes.to_vec();
+    let back = Document::open(Bytes::from(bytes.clone()), &Limits::default()).unwrap();
+    assert!(back.warnings().is_empty(), "{:?}", back.warnings());
+    (bytes, back)
+}
+
+/// Значение объекта.
+pub fn object(doc: &Document, id: ObjId) -> Object {
+    match &doc.get(id).unwrap().unwrap().body {
+        Body::Object(object) => object.clone(),
+        Body::Stream(stream) => Object::Dict(stream.dict.clone()),
+    }
+}
+
+/// Словарь объекта (или словарь потока).
+pub fn dict(doc: &Document, id: ObjId) -> Dict {
+    match object(doc, id) {
+        Object::Dict(dict) => dict,
+        other => panic!("не словарь: {other:?}"),
+    }
+}
+
+/// Распакованные данные потока.
+pub fn data(doc: &Document, id: ObjId) -> Vec<u8> {
+    let parsed = doc.get(id).unwrap().unwrap();
+    let Body::Stream(stream) = &parsed.body else {
+        panic!("не поток");
+    };
+    let mut out = Vec::new();
+    let mut work = pdfe_model::filter::Work::new(usize::MAX);
+    doc.decode(stream, usize::MAX, &mut work, |chunk| {
+        out.extend_from_slice(chunk)
+    })
+    .unwrap();
+    out
+}
+
+/// Ссылка по ключу словаря.
+pub fn reference(dict: &Dict, key: &[u8]) -> ObjId {
+    dict.get(key)
+        .and_then(Object::as_ref_id)
+        .unwrap_or_else(|| panic!("нет ссылки /{}", String::from_utf8_lossy(key)))
+}
+
+/// Числа массива.
+pub fn numbers(object: &Object) -> Vec<f64> {
+    match object {
+        Object::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                Object::Int(value) => *value as f64,
+                Object::Real(real) => real.value(),
+                other => panic!("не число: {other:?}"),
+            })
+            .collect(),
+        other => panic!("не массив: {other:?}"),
+    }
+}
+
+/// Все живые объекты документа по номерам.
+pub fn live(doc: &Document) -> Vec<(ObjId, Object)> {
+    let mut out = Vec::new();
+    let mut number = 1;
+    let mut misses = 0;
+    while misses < 64 {
+        let id = ObjId::new(number, 0);
+        match doc.get(id).unwrap() {
+            Some(parsed) => {
+                misses = 0;
+                let object = match &parsed.body {
+                    Body::Object(object) => object.clone(),
+                    Body::Stream(stream) => Object::Dict(stream.dict.clone()),
+                };
+                out.push((id, object));
+            }
+            None => misses += 1,
+        }
+        number += 1;
+    }
+    out
+}
+
+/// Число живых объектов, чей словарь (или массив) удовлетворяет `test`.
+pub fn count(doc: &Document, test: impl Fn(&Object) -> bool) -> usize {
+    live(doc).iter().filter(|(_, object)| test(object)).count()
+}
+
+/// Объект — массив, первый элемент — имя `head`.
+pub fn array_head(object: &Object, head: &[u8]) -> bool {
+    matches!(object, Object::Array(items) if items.first().and_then(Object::as_name) == Some(head))
+}
+
+/// Объект — словарь с `/key /value`.
+pub fn has_name(object: &Object, key: &[u8], value: &[u8]) -> bool {
+    object
+        .as_dict()
+        .and_then(|dict| dict.get(key))
+        .and_then(Object::as_name)
+        == Some(value)
+}

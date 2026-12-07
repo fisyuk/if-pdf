@@ -1,0 +1,674 @@
+//! Сохранение соответствия (бриф S1-53, Р5, П2а): сторож заявок при правке ([`Guard`]),
+//! запись с повторной проверкой выхода ([`write_checked`]), вид правки (Т31) и потоки
+//! метаданных без фильтра (Т32).
+//!
+//! Механизм не знает стандарта: даты ведёт [`RuleSet::maintain`], заявку снимает
+//! [`RuleSet::drop_claim`]; здесь — порядок шагов, сравнение «до» и «после» (Т34) и
+//! транзакции.
+use std::collections::BTreeSet;
+
+use pdfe_model::{
+    Batch, Body, Bytes, Dict, Document, ErrorKind, ObjId, Object, Put, Repair, SaveOptions, Saved,
+    Store, StreamData,
+};
+
+use crate::report::{carry, check_scopes, strength};
+use crate::{
+    Claim, Date, Edit, Error, Level, Limits, Note, Options, PART_RULE, Part, Report, Rule, RuleSet,
+    Scope, Strength, Verdict, check, date,
+};
+
+/// A guard call error: `begin` on an edited document or without a source, `save` on another
+/// document.
+pub const GUARD: &str = "conform.guard";
+/// The edit or the write breaks a claim (T34); the list is [`Error::broken`].
+pub const BROKEN: &str = "conform.broken";
+/// Warning: the claim was dropped (`OnBreak::Drop`).
+pub const DROPPED: &str = "conform.dropped";
+/// Our error: the output does not open, the claim is lost or not dropped, the output does not
+/// conform to the part `Expect::Conforms`. No bytes are returned.
+pub const WRITER: &str = "conform.writer";
+
+/// Обходы повторной проверки выхода при [`Expect::NoNew`] (Т34): запись не меняет
+/// распакованное содержимое потоков, но меняет устройство файла и байты объектов.
+/// Результаты прочих обходов отчёт выхода берёт из проверки документа в памяти.
+const WRITTEN: [Scope; 3] = [Scope::Document, Scope::Objects, Scope::Bytes];
+
+/// How to keep conformance: the maintained date (with a zone) and the policy on a break. There are
+/// no defaults.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Preserve {
+    pub date: Date,
+    pub on_break: OnBreak,
+}
+
+/// A claim break: `Refuse` is a `conform.broken` refusal without writing; `Drop` drops the claims
+/// broken by the edit and writes. A break by the write (the repeated check of the output) is always
+/// `conform.broken`, also with `Drop`: the output is not returned.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum OnBreak {
+    Refuse,
+    Drop,
+}
+
+/// The result of [`Guard::save`]: the written output, the output reports for the remaining claims
+/// (as in [`Written`]), the dropped claims and the warnings (`conform.dropped`).
+#[derive(Clone, Debug)]
+pub struct Preserved {
+    pub saved: Saved,
+    pub reports: Vec<Report>,
+    pub dropped: Vec<Claim>,
+    pub warnings: Vec<Note>,
+}
+
+/// What to expect from the output of [`write_checked`]: `NoNew` is no new violations against the
+/// reports (T34: the rules of `Document`, `Objects`, `Bytes` by the re-read output, the rest by the
+/// document in memory); `Conforms` is every part `Conforms` by all rules.
+#[derive(Clone, Copy, Debug)]
+pub enum Expect<'a> {
+    NoNew(&'a [Report]),
+    Conforms(&'a [&'static Part]),
+}
+
+/// The result of [`write_checked`]: the written output and the output reports in the order of the
+/// expectations. With `NoNew` the rules of `Document`, `Objects`, `Bytes` are checked on the
+/// re-read output, the rest are carried over from the check of the document in memory, the verdict
+/// is by all (R3); the notes are those of the output check.
+#[derive(Clone, Debug)]
+pub struct Written {
+    pub saved: Saved,
+    pub reports: Vec<Report>,
+}
+
+/// Сторожимая заявка: набор, заявка и полный отчёт «до».
+#[derive(Clone)]
+struct Watched {
+    set: &'static dyn RuleSet,
+    claim: Claim,
+    before: Report,
+}
+
+/// The guard of the file claims during an edit (R5): [`Guard::begin`] before the edits,
+/// [`Guard::save`] after them.
+pub struct Guard {
+    sets: Vec<&'static dyn RuleSet>,
+    watched: Vec<Watched>,
+    instance: u64,
+    limits: Limits,
+    /// Source bytes, open limits and repair set of the document of [`Guard::begin`]:
+    /// [`Guard::reuse`] binds only a document with the same ones.
+    source: Bytes,
+    open: pdfe_model::Limits,
+    repair: Repair,
+}
+
+impl Guard {
+    /// The 'before' reports: the claims of each set ([`RuleSet::identify`]), each checked in full
+    /// as its own part. The document is unedited and has a source, otherwise [`GUARD`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use pdfe_conform::{Date, Guard, Limits, OnBreak, Preserve, RuleSet};
+    /// use pdfe_model::{Bytes, Document, SaveOptions};
+    ///
+    /// /// `sets`: the rule sets whose claims are kept, e.g. `[&pdfe_pdfx::SET, &pdfe_pdfa::SET]`.
+    /// fn edit(sets: &[&'static dyn RuleSet]) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let bytes = std::fs::read("input.pdf")?;
+    ///     let mut doc = Document::open(Bytes::from(bytes), &pdfe_model::Limits::default())?;
+    ///     // Before the first edit: `begin` refuses an edited document.
+    ///     let guard = Guard::begin(&doc, sets, &Limits::default())?;
+    ///     // ... edit `doc` here ...
+    ///     let preserve = Preserve {
+    ///         date: Date::new(2026, 12, 7, 12, 0, 0, Some(0))?,
+    ///         on_break: OnBreak::Refuse,
+    ///     };
+    ///     let preserved = guard.save(&mut doc, &preserve, &SaveOptions::default())?;
+    ///     std::fs::write("output.pdf", &*preserved.saved.bytes)?;
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn begin(
+        doc: &Document,
+        sets: &[&'static dyn RuleSet],
+        limits: &Limits,
+    ) -> Result<Guard, Error> {
+        let source = unedited(doc)?;
+        let mut watched = Vec::new();
+        for &set in sets {
+            for claim in set.identify(doc, limits)?.claims {
+                let options = Options {
+                    part: Some(claim.part),
+                    limits: *limits,
+                };
+                let before = check(doc, set, &options)?;
+                watched.push(Watched { set, claim, before });
+            }
+        }
+        Ok(Guard {
+            sets: sets.to_vec(),
+            watched,
+            instance: doc.instance(),
+            limits: *limits,
+            source,
+            open: *doc.store().limits(),
+            repair: doc.repair(),
+        })
+    }
+
+    /// The same guard for `doc`, another unedited document opened from the same source bytes
+    /// with the same limits, without the full "before" check again (S1-53 diff review DD7:
+    /// `pdfwrite` with `%d` opens the input once per page). The reports of [`Guard::begin`]
+    /// depend only on the document read from the source, so [`Guard::save`] gives the same
+    /// outcome as with a new `begin`. A document without a source, edited, or of other
+    /// bytes, limits or repair set gives [`GUARD`].
+    pub fn reuse(&self, doc: &Document) -> Result<Guard, Error> {
+        let source = unedited(doc)?;
+        if source != self.source
+            || *doc.store().limits() != self.open
+            || doc.repair() != self.repair
+        {
+            return Err(Error::new(
+                GUARD,
+                "reuse on a document of another source than begin",
+            ));
+        }
+        Ok(Guard {
+            sets: self.sets.clone(),
+            watched: self.watched.clone(),
+            instance: doc.instance(),
+            limits: self.limits,
+            source,
+            open: self.open,
+            repair: self.repair,
+        })
+    }
+
+    /// Maintenance, the in-memory check, dropping by policy and the write with a repeated check
+    /// (R5, steps 1–5). A refusal (`conform.broken`, `conform.writer`) does not roll the
+    /// maintenance back: the document is edited and not written; a repeat uses the same guard.
+    /// `OnBreak::Drop` drops the claims broken by the edit; a break by the write is
+    /// `conform.broken` under any policy.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use pdfe_conform::{Date, Guard, Limits, OnBreak, Preserve, RuleSet};
+    /// use pdfe_model::{Bytes, Document, SaveOptions};
+    ///
+    /// /// `sets`: the rule sets whose claims are kept, e.g. `[&pdfe_pdfx::SET, &pdfe_pdfa::SET]`.
+    /// fn edit(sets: &[&'static dyn RuleSet]) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let bytes = std::fs::read("input.pdf")?;
+    ///     let mut doc = Document::open(Bytes::from(bytes), &pdfe_model::Limits::default())?;
+    ///     // Before the first edit: `begin` refuses an edited document.
+    ///     let guard = Guard::begin(&doc, sets, &Limits::default())?;
+    ///     // ... edit `doc` here ...
+    ///     let preserve = Preserve {
+    ///         date: Date::new(2026, 12, 7, 12, 0, 0, Some(0))?,
+    ///         on_break: OnBreak::Drop,
+    ///     };
+    ///     let preserved = guard.save(&mut doc, &preserve, &SaveOptions::default())?;
+    ///     println!("{} claims dropped by the edit", preserved.dropped.len());
+    ///     std::fs::write("output.pdf", &*preserved.saved.bytes)?;
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn save(
+        &self,
+        doc: &mut Document,
+        preserve: &Preserve,
+        options: &SaveOptions,
+    ) -> Result<Preserved, Error> {
+        if doc.instance() != self.instance {
+            return Err(Error::new(GUARD, "save is on another document than begin"));
+        }
+        if preserve.date.zone.is_none() {
+            return Err(Error::new(
+                date::CODE,
+                "maintained date without a time zone",
+            ));
+        }
+        preserve.date.pdf()?;
+        preserve.date.xmp()?;
+        if self.watched.is_empty() {
+            return self.write(doc, &[], &[], Vec::new(), Vec::new(), options);
+        }
+        // Шаг 1: правок нет — даты не трогаются; документ в памяти — как «до».
+        let Some(edit) = edit_kind(doc.store())? else {
+            let all = self.all();
+            return self.write(doc, &all, &all, Vec::new(), Vec::new(), options);
+        };
+        // Шаг 2: ведение одним batch.
+        batch(doc, |batch| {
+            for watched in &self.watched {
+                watched
+                    .set
+                    .maintain(batch, &watched.claim, edit, &preserve.date)?;
+            }
+            Ok(())
+        })?;
+        // Шаг 3: проверка в памяти и сравнение с «до».
+        let mut broken: Vec<(&Watched, Vec<&'static str>)> = Vec::new();
+        let mut afters = Vec::new();
+        for watched in &self.watched {
+            let options = Options {
+                part: Some(watched.claim.part),
+                limits: self.limits,
+            };
+            let after = check(doc, watched.set, &options)?;
+            let rules = broken_rules(&watched.before, &after, &watched.set.rules());
+            if !rules.is_empty() {
+                broken.push((watched, rules));
+            }
+            afters.push(after);
+        }
+        if broken.is_empty() {
+            return self.write(doc, &self.all(), &afters, Vec::new(), Vec::new(), options);
+        }
+        // Шаг 4: поломка.
+        let pairs: Vec<(&'static str, &'static str)> = broken
+            .iter()
+            .flat_map(|(watched, rules)| rules.iter().map(|rule| (watched.claim.part.name, *rule)))
+            .collect();
+        if preserve.on_break == OnBreak::Refuse {
+            return Err(broken_error(pairs, "by the edit"));
+        }
+        batch(doc, |batch| {
+            for (watched, _) in &broken {
+                watched.set.drop_claim(batch, &watched.claim)?;
+            }
+            Ok(())
+        })?;
+        let mut dropped = Vec::new();
+        let mut warnings = Vec::new();
+        for (watched, rules) in &broken {
+            let left = watched.set.identify(doc, &self.limits)?.claims;
+            if left.iter().any(|claim| same_claim(claim, &watched.claim)) {
+                return Err(Error::new(
+                    WRITER,
+                    format!(
+                        "claim {} is not dropped: {} remained after drop_claim",
+                        watched.claim.part.name, watched.claim.value
+                    ),
+                ));
+            }
+            warnings.push(Note {
+                code: DROPPED,
+                text: format!(
+                    "claim {} is dropped: the edit breaks {}",
+                    watched.claim.part.name,
+                    rules.join(", ")
+                ),
+            });
+            dropped.push(watched.claim.clone());
+        }
+        // Шаг 5: запись; отчёты «до» и шага 3 — только оставшихся заявок. Снятие трогает
+        // только объекты метаданных (Т31), отчёт шага 3 обходов вне `WRITTEN` верен.
+        let mut left = Vec::new();
+        let mut memory = Vec::new();
+        for (watched, after) in self.watched.iter().zip(afters) {
+            if !broken.iter().any(|(gone, _)| std::ptr::eq(*gone, watched)) {
+                left.push(watched.before.clone());
+                memory.push(after);
+            }
+        }
+        self.write(doc, &left, &memory, dropped, warnings, options)
+    }
+
+    /// The 'before' reports of all claims.
+    fn all(&self) -> Vec<Report> {
+        self.watched
+            .iter()
+            .map(|watched| watched.before.clone())
+            .collect()
+    }
+
+    /// Step 5: [`write_checked`] with `NoNew(before)`; `memory` is the in-memory document reports
+    /// of the same claims, the walks outside `WRITTEN` are taken from them.
+    fn write(
+        &self,
+        doc: &Document,
+        before: &[Report],
+        memory: &[Report],
+        dropped: Vec<Claim>,
+        warnings: Vec<Note>,
+        options: &SaveOptions,
+    ) -> Result<Preserved, Error> {
+        let sets: Vec<&dyn RuleSet> = self.sets.iter().map(|&set| set as &dyn RuleSet).collect();
+        let expect = Expect::NoNew(before);
+        let written = write_expected(doc, &sets, &expect, Some(memory), options, &self.limits)?;
+        Ok(Preserved {
+            saved: written.saved,
+            reports: written.reports,
+            dropped,
+            warnings,
+        })
+    }
+}
+
+/// Writes the document and checks the re-read output (R5): `Document::open` of its own bytes with
+/// the limits of the source, then the check with `limits` by the expectation. `NoNew`: a new
+/// violation by T34 gives [`BROKEN`] 'by the write', a lost claim gives [`WRITER`]; `Conforms`: a
+/// verdict other than `Conforms` gives [`WRITER`]. The set of a report or part is found among
+/// `sets` by name, otherwise [`PART_RULE`]. With `NoNew` the walks outside `Document`, `Objects`,
+/// `Bytes` go by `doc` (T34: the write does not change the decompressed content).
+pub fn write_checked(
+    doc: &Document,
+    sets: &[&dyn RuleSet],
+    expect: &Expect<'_>,
+    options: &SaveOptions,
+    limits: &Limits,
+) -> Result<Written, Error> {
+    write_expected(doc, sets, expect, None, options, limits)
+}
+
+/// [`write_checked`]; `memory` — готовые отчёты `doc` по заявкам `NoNew` в том же порядке,
+/// иначе обходы вне `WRITTEN` проверяются по `doc` заново.
+fn write_expected(
+    doc: &Document,
+    sets: &[&dyn RuleSet],
+    expect: &Expect<'_>,
+    memory: Option<&[Report]>,
+    options: &SaveOptions,
+    limits: &Limits,
+) -> Result<Written, Error> {
+    let saved = doc.save(options)?;
+    let out = Document::open(saved.bytes.clone(), doc.store().limits())
+        .map_err(|error| Error::new(WRITER, format!("output does not open: {error}")))?;
+    let mut reports = Vec::new();
+    match *expect {
+        Expect::NoNew(before) => {
+            let mut broken = Vec::new();
+            let rest: Vec<Scope> = Scope::ALL
+                .into_iter()
+                .filter(|scope| !WRITTEN.contains(scope))
+                .collect();
+            for (index, report) in before.iter().enumerate() {
+                let set = find_set(sets, report.set)?;
+                let mut after = check_scopes(&out, set, report.part, &WRITTEN, limits)?;
+                for claim in report
+                    .claims
+                    .iter()
+                    .filter(|claim| Some(claim.part) == report.part)
+                {
+                    if !after.claims.iter().any(|left| same_claim(left, claim)) {
+                        return Err(Error::new(
+                            WRITER,
+                            format!(
+                                "claim {} was lost in the output: {}",
+                                claim.part.name, claim.value
+                            ),
+                        ));
+                    }
+                }
+                match memory.and_then(|memory| memory.get(index)) {
+                    Some(memory) => carry(&mut after, memory, set, &WRITTEN),
+                    None => {
+                        let memory = check_scopes(doc, set, report.part, &rest, limits)?;
+                        carry(&mut after, &memory, set, &WRITTEN);
+                    }
+                }
+                let name = report.part.map_or(report.set, |part| part.name);
+                broken.extend(
+                    broken_rules(report, &after, &set.rules())
+                        .into_iter()
+                        .map(|rule| (name, rule)),
+                );
+                reports.push(after);
+            }
+            if !broken.is_empty() {
+                return Err(broken_error(broken, "by the write"));
+            }
+        }
+        Expect::Conforms(parts) => {
+            for &part in parts {
+                let set = find_set(sets, part.set)?;
+                let options = Options {
+                    part: Some(part),
+                    limits: *limits,
+                };
+                let after = check(&out, set, &options)?;
+                if after.verdict != Verdict::Conforms {
+                    return Err(Error::new(
+                        WRITER,
+                        format!(
+                            "output does not conform to {}: verdict {:?}",
+                            part.name, after.verdict
+                        ),
+                    ));
+                }
+                reports.push(after);
+            }
+        }
+    }
+    Ok(Written { saved, reports })
+}
+
+/// Набор по имени среди `sets`.
+fn find_set<'a>(sets: &[&'a dyn RuleSet], name: &str) -> Result<&'a dyn RuleSet, Error> {
+    sets.iter()
+        .copied()
+        .find(|set| set.set() == name)
+        .ok_or_else(|| Error::new(PART_RULE, format!("set {name} was not passed")))
+}
+
+/// Та же заявка: часть и носитель.
+fn same_claim(a: &Claim, b: &Claim) -> bool {
+    a.part == b.part && a.carrier == b.carrier
+}
+
+/// Сломано по Т34: правила с `error` после, которых не было до, и правила `unchecked`
+/// силы `Shall` после, которые до были проверены без ошибки (`unchecked` по `Should`
+/// вердикт не меняет, Р3). Сравнение — по правилам, по id; сила — из `rules`.
+fn broken_rules(before: &Report, after: &Report, rules: &[&'static Rule]) -> Vec<&'static str> {
+    let errors = |report: &Report| -> BTreeSet<&'static str> {
+        report
+            .findings
+            .iter()
+            .filter(|finding| finding.level == Level::Error)
+            .map(|finding| finding.rule)
+            .collect()
+    };
+    let failed = errors(before);
+    let unchecked: BTreeSet<&'static str> = before.unchecked.iter().map(|u| u.rule).collect();
+    let mut broken: BTreeSet<&'static str> = errors(after).difference(&failed).copied().collect();
+    for rule in after.unchecked.iter().map(|u| u.rule) {
+        let shall = strength(rules, rule) == Strength::Shall;
+        if shall && !unchecked.contains(rule) && !failed.contains(rule) {
+            broken.insert(rule);
+        }
+    }
+    broken.into_iter().collect()
+}
+
+/// Source bytes of the unedited document `doc`; no source or an edit gives [`GUARD`].
+fn unedited(doc: &Document) -> Result<Bytes, Error> {
+    let store = doc.store();
+    let Some(file) = store.file() else {
+        return Err(Error::new(
+            GUARD,
+            "document without a source: nothing to guard",
+        ));
+    };
+    if edit_kind(store)?.is_some() {
+        return Err(Error::new(
+            GUARD,
+            "document is already edited: begin comes before edits",
+        ));
+    }
+    Ok(file.bytes().clone())
+}
+
+/// [`BROKEN`] с перечнем: «часть: правила» по заявкам.
+fn broken_error(pairs: Vec<(&'static str, &'static str)>, how: &str) -> Error {
+    let mut text = String::new();
+    for (index, (part, rule)) in pairs.iter().enumerate() {
+        let first = index == 0 || pairs.get(index - 1).is_none_or(|(prev, _)| prev != part);
+        if first {
+            if index > 0 {
+                text.push_str("; ");
+            }
+            text.push_str(part);
+            text.push_str(": ");
+        } else {
+            text.push_str(", ");
+        }
+        text.push_str(rule);
+    }
+    Error::new(BROKEN, format!("new violations {how}: {text}")).with_broken(pairs)
+}
+
+/// Транзакция механизма: `f`, затем Т32 последним шагом. Ошибка `f` откатывает
+/// транзакцию и выносится как есть.
+fn batch(
+    doc: &mut Document,
+    f: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut failure = None;
+    let result = doc.batch(|batch| {
+        if let Err(error) = f(batch) {
+            failure = Some(error);
+            return Err(pdfe_model::Error::new(ErrorKind::Argument, "set refusal"));
+        }
+        plain_metadata(batch)
+    });
+    match (result, failure) {
+        (Ok(()), _) => Ok(()),
+        (Err(_), Some(error)) => Err(error),
+        (Err(error), None) => Err(error.into()),
+    }
+}
+
+/// `/Type /Metadata` в словаре.
+fn is_metadata(dict: &Dict) -> bool {
+    matches!(dict.get(b"Type"), Some(Object::Name(name)) if name.as_bytes() == b"Metadata")
+}
+
+/// Т32: каждый правленый поток `/Type /Metadata` со `StreamData::Plain` — в
+/// `StreamData::Encoded` с теми же байтами, без `/Filter` и `/DecodeParms`: запись
+/// кладёт его как есть, без сжатия. `Encoded` не трогается.
+fn plain_metadata(batch: &mut Batch<'_>) -> Result<(), pdfe_model::Error> {
+    let ids: Vec<ObjId> = batch.store().changed().collect();
+    for id in ids {
+        let metadata = matches!(
+            batch.get(id)?.as_deref().map(|parsed| &parsed.body),
+            Some(Body::Stream(stream)) if is_metadata(&stream.dict)
+        );
+        if !metadata {
+            continue;
+        }
+        batch.edit(id, |put| {
+            if let Put::Stream { dict, data } = put
+                && let StreamData::Plain(bytes) = data
+            {
+                let encoded = StreamData::Encoded(bytes.slice(0..bytes.len()));
+                *data = encoded;
+                dict.remove(b"Filter");
+                dict.remove(b"DecodeParms");
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// Номер ссылки `/Info` трейлера.
+fn info_number(trailer: &Dict) -> Option<u32> {
+    trailer
+        .get(b"Info")
+        .and_then(Object::as_ref_id)
+        .map(|id| id.num)
+}
+
+/// Номер ссылки `/Metadata` словаря каталога `catalog`.
+fn metadata_number(catalog: Option<&pdfe_model::Parsed>) -> Option<u32> {
+    match catalog.map(|parsed| &parsed.body) {
+        Some(Body::Object(Object::Dict(catalog))) => catalog
+            .get(b"Metadata")
+            .and_then(Object::as_ref_id)
+            .map(|id| id.num),
+        _ => None,
+    }
+}
+
+/// Словари равны без ключа `key`.
+fn same_except(a: &Dict, b: &Dict, key: &[u8]) -> bool {
+    let rest = |dict: &Dict| {
+        dict.iter()
+            .filter(|(name, _)| name.as_bytes() != key)
+            .count()
+    };
+    rest(a) == rest(b)
+        && a.iter()
+            .filter(|(name, _)| name.as_bytes() != key)
+            .all(|(name, value)| b.get(name.as_bytes()) == Some(value))
+}
+
+/// Вид правки (Т31) по `changed()` и трейлеру: `None` — правок нет; `MetadataOnly` —
+/// трейлер отличается от трейлера файла только `/Info`, и каждый правленый объект —
+/// `/Info` трейлера (выхода или файла), поток `/Type /Metadata` или поток `/Metadata`
+/// каталога выхода или файла (у освобождённого — в файле) или каталог, отличный от
+/// каталога файла только `/Metadata`; иначе `Content`.
+/// Документ без исходника — `Content`.
+pub(crate) fn edit_kind(store: &Store) -> Result<Option<Edit>, Error> {
+    let Some(file) = store.file() else {
+        return Ok(Some(Edit::Content));
+    };
+    let trailer = store.trailer();
+    let source = file.trailer();
+    if store.changed().next().is_none() && trailer == source {
+        return Ok(None);
+    }
+    if !same_except(trailer, source, b"Info") {
+        return Ok(Some(Edit::Content));
+    }
+    let infos = [info_number(trailer), info_number(source)];
+    let root = store.root();
+    // Потоки `/Metadata` каталога (выхода и файла) — метаданные и без `/Type` (Т31).
+    let catalog_metadata = [
+        root.and_then(|root| store.get(root).ok().flatten()),
+        file.get(file.root()).ok().flatten(),
+    ]
+    .map(|catalog| metadata_number(catalog.as_deref()));
+    for id in store.changed() {
+        if infos.contains(&Some(id.num)) {
+            continue;
+        }
+        let now = store.get(id)?;
+        // Тело исходника не читается — считаем, что его нет: решает новое значение.
+        let was = file.get(id).ok().flatten();
+        let metadata = |parsed: &Option<std::sync::Arc<pdfe_model::Parsed>>| {
+            matches!(
+                parsed.as_deref().map(|parsed| &parsed.body),
+                Some(Body::Stream(stream)) if is_metadata(&stream.dict)
+            )
+        };
+        let of_catalog = |parsed: &Option<std::sync::Arc<pdfe_model::Parsed>>| {
+            catalog_metadata.contains(&Some(id.num))
+                && matches!(
+                    parsed.as_deref().map(|parsed| &parsed.body),
+                    Some(Body::Stream(_))
+                )
+        };
+        let stream = match &now {
+            Some(_) => metadata(&now) || of_catalog(&now),
+            None => metadata(&was) || of_catalog(&was),
+        };
+        if stream {
+            continue;
+        }
+        let catalog = root.is_some_and(|root| root.num == id.num)
+            && matches!(
+                (
+                    now.as_deref().map(|parsed| &parsed.body),
+                    was.as_deref().map(|parsed| &parsed.body),
+                ),
+                (Some(Body::Object(Object::Dict(now))), Some(Body::Object(Object::Dict(was))))
+                    if same_except(now, was, b"Metadata")
+            );
+        if !catalog {
+            return Ok(Some(Edit::Content));
+        }
+    }
+    Ok(Some(Edit::MetadataOnly))
+}

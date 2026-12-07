@@ -1,0 +1,1185 @@
+//! Правка дерева страниц и атрибутов листа (бриф S1-26, Р3, Р5–Р8, Р16, Р17).
+//!
+//! Каждый метод — один [`Document::batch`]: одна полная пересборка вида открытия на
+//! вызов, ошибка — откат всего вызова. Меняются только затронутые объекты: `/Kids` и
+//! `/Count` узлов на пути, `/Parent` и наследуемые атрибуты перенесённых страниц, ключи
+//! правленых страниц. Объекты не освобождаются (решения 2026-11-27, 2026-11-30).
+use std::collections::{BTreeMap, BTreeSet};
+
+use pdfe_cos::{Body, Dict, Error, ErrorKind, Name, ObjId, Object, Put, Real, Version, Warning};
+
+use super::Batch;
+use crate::document::Document;
+use crate::page::{BoxKind, Page, Rect};
+use crate::read::number;
+use crate::tree::{ATTRIBUTES, CROP, MEDIA, RESOURCES, ROTATE, Raw, Tree};
+use crate::value::{Target, navigate};
+
+/// A new empty page (R5): boxes, rotation. The engine does not set `/UserUnit` (S1-63: as in gs,
+/// setting it is a product step), it only removes it ([`Document::remove_user_units`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageSpec {
+    pub media: Rect,
+    pub crop: Option<Rect>,
+    pub bleed: Option<Rect>,
+    pub trim: Option<Rect>,
+    pub art: Option<Rect>,
+    /// A multiple of 90; written as `rem_euclid(360)`, 0 — without the key.
+    pub rotate: i64,
+}
+
+impl PageSpec {
+    /// A page with a single MediaBox.
+    pub fn new(media: Rect) -> PageSpec {
+        PageSpec {
+            media,
+            crop: None,
+            bleed: None,
+            trim: None,
+            art: None,
+            rotate: 0,
+        }
+    }
+}
+
+/// The result of removing pages or an annotation: `edit.*` warnings (R6, R13).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Removed {
+    pub warnings: Vec<Warning>,
+}
+
+/// The result of an edit: `edit.*` warnings (R16).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edited {
+    pub warnings: Vec<Warning>,
+}
+
+/// Content edit parameters (R15).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EditOptions {
+    /// The edit date by §7.9.4 (`D:YYYYMMDDHHmmSSOHH'mm`) from the operation ticket.
+    pub modified: Option<Vec<u8>>,
+}
+
+/// Ошибка вызова правки (Р16).
+pub(crate) fn argument(message: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Argument, message)
+}
+
+fn unsupported(object: Option<ObjId>, message: impl Into<String>) -> Error {
+    Error {
+        kind: ErrorKind::Unsupported,
+        message: message.into(),
+        object,
+        offset: None,
+    }
+}
+
+fn malformed(object: Option<ObjId>, message: impl Into<String>) -> Error {
+    Error {
+        kind: ErrorKind::Malformed,
+        message: message.into(),
+        object,
+        offset: None,
+    }
+}
+
+pub(crate) fn edit_warning(code: &'static str, object: Option<ObjId>, text: String) -> Warning {
+    Warning {
+        code,
+        text,
+        object,
+        offset: None,
+    }
+}
+
+/// Число бокса или `/UserUnit` (Р17): целое в `i32` — `Int`, иначе кратчайшее `Real`.
+pub(crate) fn number_object(value: f64) -> Result<Object, Error> {
+    if value.fract() == 0.0 && value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX) {
+        Ok(Object::Int(value as i64))
+    } else {
+        Real::new(value).map(Object::Real)
+    }
+}
+
+/// Прямоугольник `[left bottom right top]`, нормализованный.
+pub(crate) fn rect_object(rect: &Rect) -> Result<Object, Error> {
+    let rect = normalized(rect);
+    Ok(Object::Array(vec![
+        number_object(rect.left)?,
+        number_object(rect.bottom)?,
+        number_object(rect.right)?,
+        number_object(rect.top)?,
+    ]))
+}
+
+fn normalized(rect: &Rect) -> Rect {
+    Rect {
+        left: rect.left.min(rect.right),
+        bottom: rect.bottom.min(rect.top),
+        right: rect.left.max(rect.right),
+        top: rect.bottom.max(rect.top),
+    }
+}
+
+fn finite(rect: &Rect) -> bool {
+    [rect.left, rect.bottom, rect.right, rect.top]
+        .iter()
+        .all(|value| value.is_finite())
+}
+
+fn empty_area(rect: &Rect) -> bool {
+    rect.left == rect.right || rect.bottom == rect.top
+}
+
+/// Бокс выходит за MediaBox (§14.11.2.1).
+fn outside(rect: &Rect, media: &Rect) -> bool {
+    let rect = normalized(rect);
+    rect.left < media.left
+        || rect.bottom < media.bottom
+        || rect.right > media.right
+        || rect.top > media.top
+}
+
+const V13: Version = Version { major: 1, minor: 3 };
+
+/// Форма дерева для правки: родители, повторы, листья узлов.
+pub(crate) struct Shape<'t> {
+    tree: &'t Tree,
+    /// Первый узел, в чьих `/Kids` стоит запись.
+    parent: Vec<Option<usize>>,
+    /// Место записи в `/Kids` первого узла (ревью диффа посадки 1, п. 3: поиск места на
+    /// каждую страницу был квадратичен).
+    place: Vec<Option<usize>>,
+    /// Сколько раз страница стоит среди страниц документа.
+    occurrences: Vec<u32>,
+    /// Листьев с повторами под записью (страница — 1).
+    leaves: Vec<usize>,
+}
+
+impl<'t> Shape<'t> {
+    pub(crate) fn new(tree: &'t Tree) -> Shape<'t> {
+        let n = tree.records.len();
+        let mut parent = vec![None; n];
+        let mut place = vec![None; n];
+        for (node, kids) in tree.kids.iter().enumerate() {
+            for (index, &kid) in kids.iter().flatten().enumerate() {
+                if let Some(slot) = parent.get_mut(kid)
+                    && slot.is_none()
+                {
+                    *slot = Some(node);
+                    if let Some(at) = place.get_mut(kid) {
+                        *at = Some(index);
+                    }
+                }
+            }
+        }
+        let mut occurrences = vec![0u32; n];
+        for page in &tree.pages {
+            if let Some(slot) = occurrences.get_mut(page.record) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+        // Листья: обход в глубину без рекурсии, узел закрывается после детей. Циклов
+        // нет — открытие их не пропускает.
+        let mut leaves = vec![0usize; n];
+        let mut done = vec![false; n];
+        let mut stack = vec![(0usize, false)];
+        while let Some((record, closing)) = stack.pop() {
+            if done.get(record).copied().unwrap_or(true) {
+                continue;
+            }
+            match tree.kids.get(record) {
+                Some(Some(kids)) if !closing => {
+                    stack.push((record, true));
+                    stack.extend(
+                        kids.iter()
+                            .filter(|kid| !done.get(**kid).copied().unwrap_or(true))
+                            .map(|kid| (*kid, false)),
+                    );
+                }
+                Some(Some(kids)) => {
+                    let sum = kids
+                        .iter()
+                        .map(|kid| leaves.get(*kid).copied().unwrap_or(0))
+                        .fold(0usize, usize::saturating_add);
+                    if let Some(slot) = leaves.get_mut(record) {
+                        *slot = sum;
+                    }
+                    if let Some(slot) = done.get_mut(record) {
+                        *slot = true;
+                    }
+                }
+                _ => {
+                    if let Some(slot) = leaves.get_mut(record) {
+                        *slot = 1;
+                    }
+                    if let Some(slot) = done.get_mut(record) {
+                        *slot = true;
+                    }
+                }
+            }
+        }
+        Shape {
+            tree,
+            parent,
+            place,
+            occurrences,
+            leaves,
+        }
+    }
+
+    /// Запись страницы `number` и номер её объекта: страница, стоящая в дереве не один
+    /// раз, и словарь страницы прямо в `/Kids` — `Unsupported` (Р5).
+    pub(crate) fn page(&self, number: usize) -> Result<(usize, ObjId), Error> {
+        let entry = number
+            .checked_sub(1)
+            .and_then(|index| self.tree.pages.get(index))
+            .ok_or_else(|| {
+                argument(format!(
+                    "page number {number} is outside 1..={}",
+                    self.tree.pages.len()
+                ))
+            })?;
+        let record = self
+            .tree
+            .records
+            .get(entry.record)
+            .ok_or_else(|| malformed(None, "no page entry"))?;
+        let Some(id) = record.id() else {
+            return Err(unsupported(
+                Some(record.holder),
+                format!(
+                    "dictionary of page {number} is direct in /Kids: the edit is not supported"
+                ),
+            ));
+        };
+        if self.occurrences.get(entry.record).copied().unwrap_or(0) > 1 {
+            return Err(unsupported(
+                Some(id),
+                format!(
+                    "page {number} stands in the tree more than once: the edit is not supported"
+                ),
+            ));
+        }
+        Ok((entry.record, id))
+    }
+
+    /// Узел страницы.
+    pub(crate) fn parent_of(&self, record: usize) -> Result<usize, Error> {
+        self.parent
+            .get(record)
+            .copied()
+            .flatten()
+            .ok_or_else(|| malformed(None, "the page has no node in the tree"))
+    }
+
+    /// Место записи в `/Kids` её узла ([`Shape::parent_of`]).
+    fn place_of(&self, record: usize) -> Result<usize, Error> {
+        self.place
+            .get(record)
+            .copied()
+            .flatten()
+            .ok_or_else(|| malformed(None, "no entry in /Kids of its node"))
+    }
+
+    /// Номер объекта узла: узел — прямой словарь (корень в каталоге или словарь в
+    /// `/Kids`) — `Unsupported`.
+    fn node_id(&self, node: usize) -> Result<ObjId, Error> {
+        let record = self
+            .tree
+            .records
+            .get(node)
+            .ok_or_else(|| malformed(None, "no node entry"))?;
+        record.id().ok_or_else(|| {
+            unsupported(
+                Some(record.holder),
+                "page tree node is a direct dictionary: editing the tree is not supported",
+            )
+        })
+    }
+
+    /// Узел и его предки до корня.
+    fn chain(&self, node: usize) -> Vec<usize> {
+        let mut chain = vec![node];
+        let mut current = node;
+        while let Some(parent) = self.parent.get(current).copied().flatten() {
+            if chain.len() > self.tree.records.len() {
+                break;
+            }
+            chain.push(parent);
+            current = parent;
+        }
+        chain
+    }
+
+    /// Ближайшая запись цепочки `node` с ключом `key` (табл. 30, §7.7.3.4).
+    pub(crate) fn source(&self, node: usize, key: usize) -> Option<usize> {
+        self.chain(node)
+            .into_iter()
+            .find(|record| !matches!(self.raw(*record, key), None | Some(Raw::Absent)))
+    }
+
+    /// Даёт ли цепочка `node` атрибут: у какой-то записи цепочки он не `null`.
+    pub(crate) fn gives(&self, node: usize, key: usize) -> bool {
+        self.chain(node).into_iter().any(|record| {
+            !matches!(
+                self.raw(record, key),
+                None | Some(Raw::Absent) | Some(Raw::Value(Object::Null))
+            )
+        })
+    }
+
+    fn raw(&self, record: usize, key: usize) -> Option<&Raw> {
+        self.tree.records.get(record)?.attrs.get(key)
+    }
+
+    fn leaves(&self, record: usize) -> usize {
+        self.leaves.get(record).copied().unwrap_or(0)
+    }
+
+    fn kids(&self, node: usize) -> &[usize] {
+        self.tree
+            .kids
+            .get(node)
+            .and_then(Option::as_deref)
+            .unwrap_or(&[])
+    }
+}
+
+/// Словарь объекта `id`.
+fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
+    match doc.store.get(id)?.as_deref().map(|parsed| &parsed.body) {
+        Some(Body::Object(Object::Dict(dict))) => Ok(dict.clone()),
+        _ => Err(malformed(
+            Some(id),
+            format!("object {} is not a dictionary", number(id)),
+        )),
+    }
+}
+
+/// Элементы `/Kids` узла (прямой массив или по ссылке).
+fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error> {
+    match dict.get(b"Kids") {
+        Some(Object::Array(items)) => Ok(items.clone()),
+        Some(Object::Ref(target)) => match doc.store.get(*target)?.as_deref().map(|p| &p.body) {
+            Some(Body::Object(Object::Array(items))) => Ok(items.clone()),
+            _ => Err(malformed(Some(id), "/Kids of the node is not an array")),
+        },
+        None => Ok(Vec::new()),
+        Some(_) => Err(malformed(Some(id), "/Kids of the node is not an array")),
+    }
+}
+
+/// Значение ключа записи дерева, как оно лежит в файле (ссылка — ссылкой).
+pub(crate) fn record_value(
+    doc: &Document,
+    record: usize,
+    key: &[u8],
+) -> Result<Option<Object>, Error> {
+    let Some(record) = doc.tree.records.get(record) else {
+        return Ok(None);
+    };
+    let Some(parsed) = doc.store.get(record.holder)? else {
+        return Ok(None);
+    };
+    let dict = match navigate(&parsed, &record.path) {
+        Some(Target::Object(Object::Dict(dict))) => dict,
+        _ => return Ok(None),
+    };
+    Ok(dict.get(key).cloned())
+}
+
+fn page_of(doc: &Document, number: usize) -> Result<Page<'_>, Error> {
+    doc.page(number).ok_or_else(|| {
+        argument(format!(
+            "page number {number} is outside 1..={}",
+            doc.page_count()
+        ))
+    })?
+}
+
+fn check_range(number: usize, count: usize) -> Result<(), Error> {
+    if number == 0 || number > count {
+        return Err(argument(format!(
+            "page number {number} is outside 1..={count}"
+        )));
+    }
+    Ok(())
+}
+
+/// Номера без повторов и в диапазоне.
+fn distinct(numbers: &[usize], count: usize) -> Result<(), Error> {
+    let mut seen = BTreeSet::new();
+    for &number in numbers {
+        check_range(number, count)?;
+        if !seen.insert(number) {
+            return Err(argument(format!("page {number} is in the list twice")));
+        }
+    }
+    Ok(())
+}
+
+/// Прежнее действующее значение атрибута `key` страницы, если по цепочке `node` оно
+/// другое (Р5): ключ и значение для словаря страницы.
+fn keep_attribute(
+    doc: &Document,
+    shape: &Shape<'_>,
+    page: &Page<'_>,
+    record: usize,
+    node: usize,
+    key: usize,
+) -> Result<Option<(Name, Object)>, Error> {
+    if !matches!(shape.raw(record, key), None | Some(Raw::Absent)) {
+        return Ok(None);
+    }
+    let old_node = shape.parent_of(record)?;
+    let old = shape.source(old_node, key);
+    let new = shape.source(node, key);
+    if old == new {
+        return Ok(None);
+    }
+    let none = |source: Option<usize>| {
+        source.is_none_or(|record| matches!(shape.raw(record, key), Some(Raw::Value(Object::Null))))
+    };
+    if let (Some(a), Some(b)) = (old, new)
+        && let (Some(Raw::Value(x)), Some(Raw::Value(y))) = (shape.raw(a, key), shape.raw(b, key))
+        && x == y
+    {
+        return Ok(None);
+    }
+    if (key == CROP || key == ROTATE) && none(old) && none(new) {
+        return Ok(None);
+    }
+    let name = ATTRIBUTES.get(key).copied().unwrap_or_default();
+    let value = match key {
+        ROTATE => Object::Int(i64::from(page.rotate())),
+        CROP if none(old) => rect_object(&page.media_box())?,
+        RESOURCES if old.is_none() => Object::Dict(Dict::default()),
+        _ => {
+            let source = old.ok_or_else(|| malformed(page.id(), format!("no /{name}")))?;
+            record_value(doc, source, name.as_bytes())?
+                .ok_or_else(|| malformed(page.id(), format!("no /{name} in the source")))?
+        }
+    };
+    Ok(Some((Name::new(name), value)))
+}
+
+/// Правка словарей страниц одним `batch`: (страница, новый словарь); равный прежнему не
+/// пишется.
+fn put_dicts(
+    doc: &mut Document,
+    dicts: Vec<(ObjId, Dict)>,
+    versions: &[Version],
+) -> Result<(), Error> {
+    doc.batch(|batch| {
+        for version in versions {
+            batch.require_version(*version);
+        }
+        for (id, dict) in dicts {
+            batch.put(id, Put::Object(Object::Dict(dict)))?;
+        }
+        Ok(())
+    })
+}
+
+impl Document {
+    /// Page boxes in one call (R7): `Some` — an array into the page dictionary, `None` — the key is
+    /// removed (for CropBox with an ancestor's CropBox the effective MediaBox is written; for
+    /// MediaBox — `edit.argument`). A (page, box) pair twice, a non-finite number, a MediaBox of
+    /// zero area — `edit.argument`; a box outside the MediaBox or of zero area —
+    /// `edit.box_outside_media`. One view rebuild per call.
+    pub fn set_boxes(&mut self, edits: &[(usize, BoxKind, Option<Rect>)]) -> Result<Edited, Error> {
+        let count = self.page_count();
+        let mut seen = BTreeSet::new();
+        let mut grouped: BTreeMap<usize, Vec<(BoxKind, Option<Rect>)>> = BTreeMap::new();
+        for (page, kind, value) in edits {
+            check_range(*page, count)?;
+            if !seen.insert((*page, *kind)) {
+                return Err(argument(format!(
+                    "/{} of page {page} is in the list twice",
+                    kind.key()
+                )));
+            }
+            match value {
+                Some(rect) if !finite(rect) => {
+                    return Err(argument(format!(
+                        "/{} of page {page}: the number is not finite",
+                        kind.key()
+                    )));
+                }
+                Some(rect) if *kind == BoxKind::Media && empty_area(rect) => {
+                    return Err(argument(format!("/MediaBox of page {page} has zero area")));
+                }
+                None if *kind == BoxKind::Media => {
+                    return Err(argument(format!(
+                        "/MediaBox of page {page} is required: it cannot be removed"
+                    )));
+                }
+                _ => {}
+            }
+            grouped.entry(*page).or_default().push((*kind, *value));
+        }
+        let shape = Shape::new(&self.tree);
+        let mut dicts = Vec::new();
+        let mut warnings = Vec::new();
+        let mut versions = Vec::new();
+        for (number, list) in grouped {
+            let (record, id) = shape.page(number)?;
+            let page = page_of(self, number)?;
+            let media = list
+                .iter()
+                .find_map(|(kind, value)| (*kind == BoxKind::Media).then_some(*value).flatten())
+                .map_or_else(|| page.media_box(), |rect| normalized(&rect));
+            let before = dict_of(self, id)?;
+            let mut dict = before.clone();
+            let mut version = None;
+            for (kind, value) in list {
+                let key = kind.key();
+                match value {
+                    Some(rect) => {
+                        dict.insert(Name::new(key), rect_object(&rect)?);
+                        if matches!(kind, BoxKind::Bleed | BoxKind::Trim | BoxKind::Art) {
+                            version = Some(V13);
+                        }
+                        if kind != BoxKind::Media && (outside(&rect, &media) || empty_area(&rect)) {
+                            warnings.push(edit_warning(
+                                "edit.box_outside_media",
+                                Some(id),
+                                format!(
+                                    "/{key} of page {number} goes beyond MediaBox or has zero area: the intersection with MediaBox applies (ISO 32000-1 §14.11.2.1)"
+                                ),
+                            ));
+                        }
+                    }
+                    // CropBox при CropBox предка — замена на месте (Р17), иначе ключ
+                    // убирается (ревью диффа посадки 1, п. 5).
+                    None if kind == BoxKind::Crop
+                        && shape.gives(shape.parent_of(record)?, CROP) =>
+                    {
+                        dict.insert(Name::new(key), rect_object(&media)?);
+                    }
+                    None => {
+                        dict.remove(key.as_bytes());
+                    }
+                }
+            }
+            // Версия растёт только вместе с правкой словаря (ревью диффа посадки 1,
+            // п. 6).
+            if dict != before {
+                versions.extend(version);
+                dicts.push((id, dict));
+            }
+        }
+        put_dicts(self, dicts, &versions)?;
+        Ok(Edited { warnings })
+    }
+
+    /// One box with one value on a list of pages ([`Document::set_boxes`]).
+    pub fn set_box(
+        &mut self,
+        pages: &[usize],
+        kind: BoxKind,
+        value: Option<Rect>,
+    ) -> Result<Edited, Error> {
+        let edits: Vec<_> = pages.iter().map(|page| (*page, kind, value)).collect();
+        self.set_boxes(&edits)
+    }
+
+    /// Remove `/UserUnit` from pages (R7; `-dNoUserUnit` of gs): a page without the key — no edit;
+    /// a repeated page — `edit.argument`. Setting `/UserUnit` is not the engine's (S1-63).
+    pub fn remove_user_units(&mut self, pages: &[usize]) -> Result<Edited, Error> {
+        let count = self.page_count();
+        distinct(pages, count)?;
+        let shape = Shape::new(&self.tree);
+        let mut dicts = Vec::new();
+        for number in pages {
+            let (_, id) = shape.page(*number)?;
+            let mut dict = dict_of(self, id)?;
+            if dict.remove(b"UserUnit").is_some() {
+                dicts.push((id, dict));
+            }
+        }
+        put_dicts(self, dicts, &[])?;
+        Ok(Edited::default())
+    }
+
+    /// The `/Rotate` of pages (R8): a multiple of 90, written as `rem_euclid(360)`; 0 with no
+    /// `/Rotate` in the ancestors — the key is removed, with an ancestor's `/Rotate` — 0 is
+    /// written. Only the flag is turned: content, boxes and annotations are not touched.
+    pub fn set_rotations(&mut self, edits: &[(usize, i64)]) -> Result<Edited, Error> {
+        let count = self.page_count();
+        let numbers: Vec<usize> = edits.iter().map(|(page, _)| *page).collect();
+        distinct(&numbers, count)?;
+        for (page, degrees) in edits {
+            if degrees % 90 != 0 {
+                return Err(argument(format!(
+                    "/Rotate of page {page}: {degrees} is not a multiple of 90"
+                )));
+            }
+        }
+        let shape = Shape::new(&self.tree);
+        let mut dicts = Vec::new();
+        for (number, degrees) in edits {
+            let (record, id) = shape.page(*number)?;
+            let degrees = degrees.rem_euclid(360);
+            let before = dict_of(self, id)?;
+            let mut dict = before.clone();
+            if degrees == 0 && !shape.gives(shape.parent_of(record)?, ROTATE) {
+                dict.remove(b"Rotate");
+            } else {
+                dict.insert(Name::new("Rotate"), Object::Int(degrees));
+            }
+            if dict != before {
+                dicts.push((id, dict));
+            }
+        }
+        put_dicts(self, dicts, &[])?;
+        Ok(Edited::default())
+    }
+
+    /// One angle on a list of pages ([`Document::set_rotations`]).
+    pub fn set_rotate(&mut self, pages: &[usize], degrees: i64) -> Result<Edited, Error> {
+        let edits: Vec<_> = pages.iter().map(|page| (*page, degrees)).collect();
+        self.set_rotations(&edits)
+    }
+
+    /// Turn pages clockwise by `quarter_turns` quarters from the effective rotation
+    /// ([`Page::rotate`], the gs rule): the new `/Rotate` is the previous one plus 90° per quarter,
+    /// modulo 360 (R8; the basis is the product log).
+    pub fn rotate(&mut self, pages: &[usize], quarter_turns: i32) -> Result<Edited, Error> {
+        distinct(pages, self.page_count())?;
+        let mut edits = Vec::with_capacity(pages.len());
+        for &number in pages {
+            let current = page_of(self, number)?.rotate();
+            let degrees = (i64::from(current) + 90 * i64::from(quarter_turns)).rem_euclid(360);
+            edits.push((number, degrees));
+        }
+        self.set_rotations(&edits)
+    }
+
+    /// Insert empty pages with numbers `at…at+n−1` (R5): before page `at` into its node, with `at =
+    /// page_count()+1` — after the last one into its node. The numbers of the new objects are the
+    /// page dictionaries in the order of `specs`.
+    pub fn insert_pages(&mut self, at: usize, specs: &[PageSpec]) -> Result<Vec<ObjId>, Error> {
+        let count = self.page_count();
+        if at == 0 || at > count + 1 {
+            return Err(argument(format!(
+                "insertion place {at} is outside 1..={}",
+                count + 1
+            )));
+        }
+        let mut versions = Vec::new();
+        for (index, spec) in specs.iter().enumerate() {
+            let boxes = [Some(spec.media), spec.crop, spec.bleed, spec.trim, spec.art];
+            if boxes.iter().flatten().any(|rect| !finite(rect)) {
+                return Err(argument(format!(
+                    "new page {}: box number is not finite",
+                    index + 1
+                )));
+            }
+            if empty_area(&spec.media) {
+                return Err(argument(format!(
+                    "new page {}: MediaBox has zero area",
+                    index + 1
+                )));
+            }
+            if spec.rotate % 90 != 0 {
+                return Err(argument(format!(
+                    "new page {}: /Rotate {} is not a multiple of 90",
+                    index + 1,
+                    spec.rotate
+                )));
+            }
+            if spec.bleed.is_some() || spec.trim.is_some() || spec.art.is_some() {
+                versions.push(V13);
+            }
+        }
+        if specs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let plan = plan_insert(self, at)?;
+        let mut pages = Vec::with_capacity(specs.len());
+        for spec in specs {
+            pages.push(new_page(spec, plan.node, plan.crop, plan.rotate)?);
+        }
+        self.batch(|batch| {
+            for version in &versions {
+                batch.require_version(*version);
+            }
+            let mut ids = Vec::with_capacity(pages.len());
+            for page in pages {
+                ids.push(batch.add(Put::Object(Object::Dict(page)))?);
+            }
+            write_nodes(batch, plan, &ids)?;
+            Ok(ids)
+        })
+    }
+
+    /// Delete pages (R5, R6): the page leaves the `/Kids` of its node, an emptied node leaves the
+    /// `/Kids` of its own node (the root stays); objects are not freed. Delete all — `Unsupported`;
+    /// a repeated number — `edit.argument`. The warnings: references to deleted pages, widgets,
+    /// `/PageLabels`.
+    pub fn remove_pages(&mut self, numbers: &[usize]) -> Result<Removed, Error> {
+        let count = self.page_count();
+        distinct(numbers, count)?;
+        if numbers.is_empty() {
+            return Ok(Removed::default());
+        }
+        if numbers.len() >= count {
+            return Err(unsupported(
+                None,
+                "all pages cannot be removed: a document without pages is not written",
+            ));
+        }
+        let shape = Shape::new(&self.tree);
+        // Страница → её номер до удаления; узел → номера детей, которые уходят.
+        let mut removed: BTreeMap<ObjId, usize> = BTreeMap::new();
+        let mut lost: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        let mut delta: BTreeMap<usize, usize> = BTreeMap::new();
+        for &number in numbers {
+            let (record, id) = shape.page(number)?;
+            removed.insert(id, number);
+            let node = shape.parent_of(record)?;
+            let index = shape.place_of(record)?;
+            lost.entry(node).or_default().insert(index);
+            for ancestor in shape.chain(node) {
+                *delta.entry(ancestor).or_default() += 1;
+            }
+        }
+        // Опустевшие узлы уходят из своих узлов, пока не дойдём до корня.
+        let mut gone: BTreeSet<usize> = BTreeSet::new();
+        let mut queue: Vec<usize> = lost.keys().copied().collect();
+        while let Some(node) = queue.pop() {
+            if node == 0 || gone.contains(&node) {
+                continue;
+            }
+            let kids = shape.kids(node).len();
+            if lost.get(&node).map_or(0, BTreeSet::len) < kids {
+                continue;
+            }
+            gone.insert(node);
+            let parent = shape.parent_of(node)?;
+            let index = shape.place_of(node)?;
+            lost.entry(parent).or_default().insert(index);
+            queue.push(parent);
+        }
+        let mut puts = Vec::new();
+        // Прежние косвенные массивы `/Kids` переписанных и ушедших узлов остаются живыми
+        // объектами со ссылками на удалённые страницы: проход Р6 их не считает (ревью
+        // диффа посадки 1, п. 1).
+        let mut old_kids: BTreeSet<u32> = BTreeSet::new();
+        for node in &gone {
+            let id = shape.node_id(*node)?;
+            if let Some(Object::Ref(kids)) = dict_of(self, id)?.get(b"Kids") {
+                old_kids.insert(kids.num);
+            }
+        }
+        for (node, removed_leaves) in &delta {
+            if gone.contains(node) {
+                continue;
+            }
+            let id = shape.node_id(*node)?;
+            let mut dict = dict_of(self, id)?;
+            if let Some(indices) = lost.get(node) {
+                if let Some(Object::Ref(kids)) = dict.get(b"Kids") {
+                    old_kids.insert(kids.num);
+                }
+                let items = kids_of(self, id, &dict)?
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, _)| !indices.contains(index))
+                    .map(|(_, item)| item)
+                    .collect();
+                dict.insert(Name::new("Kids"), Object::Array(items));
+            }
+            let total = i64::try_from(shape.leaves(*node).saturating_sub(*removed_leaves))
+                .map_err(|_| argument("too many pages"))?;
+            dict.insert(Name::new("Count"), Object::Int(total));
+            puts.push((id, dict));
+        }
+        // Узлы, которые ушли целиком, — свой подграф удалённых страниц.
+        let mut skip: BTreeSet<u32> = gone
+            .iter()
+            .filter_map(|node| shape.node_id(*node).ok().map(|id| id.num))
+            .collect();
+        skip.extend(old_kids);
+        let mut widgets = BTreeSet::new();
+        for (&id, &number) in &removed {
+            skip.insert(id.num);
+            let page = page_of(self, number)?;
+            for annot in own_annotations(self, page.dict(), &mut skip)? {
+                if is_widget(self, annot) {
+                    widgets.insert(number);
+                }
+            }
+        }
+        put_dicts(self, puts, &[])?;
+        let mut warnings = references(self, &removed, &skip);
+        for number in widgets {
+            warnings.push(edit_warning(
+                "edit.page_widgets",
+                None,
+                format!("widgets of removed page {number} stay /AcroForm fields"),
+            ));
+        }
+        warnings.extend(page_labels(self));
+        Ok(Removed { warnings })
+    }
+
+    /// Reorder pages (R5): page `order[i]` becomes the `i+1`-th. The shape of the tree does not
+    /// change — the pages stand in the new order into the same slots in traversal order; a page
+    /// that changed node keeps its effective inheritable attributes.
+    pub fn reorder_pages(&mut self, order: &[usize]) -> Result<Edited, Error> {
+        let count = self.page_count();
+        if order.len() != count {
+            return Err(argument(format!(
+                "permutation of {} numbers, but {count} pages",
+                order.len()
+            )));
+        }
+        distinct(order, count)?;
+        if order
+            .iter()
+            .enumerate()
+            .all(|(index, page)| *page == index + 1)
+        {
+            return Ok(Edited::default());
+        }
+        let shape = Shape::new(&self.tree);
+        // Гнёзда: (узел, место в его `/Kids`) страниц по порядку обхода.
+        let mut slots: Vec<(usize, usize)> = Vec::with_capacity(count);
+        let mut stack = vec![(0usize, 0usize)];
+        while let Some((node, next)) = stack.pop() {
+            let kids = shape.kids(node);
+            let Some(kid) = kids.get(next).copied() else {
+                continue;
+            };
+            stack.push((node, next + 1));
+            match self.tree.kids.get(kid) {
+                Some(Some(_)) => stack.push((kid, 0)),
+                _ => slots.push((node, next)),
+            }
+        }
+        if slots.len() != count {
+            return Err(malformed(None, "page slots are not as many as pages"));
+        }
+        let mut kids_edits: BTreeMap<usize, Vec<(usize, ObjId)>> = BTreeMap::new();
+        let mut page_edits: Vec<(ObjId, Dict)> = Vec::new();
+        for (slot, &number) in order.iter().enumerate() {
+            if number == slot + 1 {
+                continue;
+            }
+            let Some(&(node, index)) = slots.get(slot) else {
+                continue;
+            };
+            shape.page(slot + 1)?;
+            let (record, id) = shape.page(number)?;
+            kids_edits.entry(node).or_default().push((index, id));
+            let old_node = shape.parent_of(record)?;
+            if old_node == node {
+                continue;
+            }
+            let node_id = shape.node_id(node)?;
+            let page = page_of(self, number)?;
+            let before = dict_of(self, id)?;
+            let mut dict = before.clone();
+            dict.insert(Name::new("Parent"), Object::Ref(node_id));
+            for key in [RESOURCES, MEDIA, CROP, ROTATE] {
+                if let Some((name, value)) = keep_attribute(self, &shape, &page, record, node, key)?
+                {
+                    dict.insert(name, value);
+                }
+            }
+            if dict != before {
+                page_edits.push((id, dict));
+            }
+        }
+        for (node, edits) in kids_edits {
+            let id = shape.node_id(node)?;
+            let mut dict = dict_of(self, id)?;
+            let mut items = kids_of(self, id, &dict)?;
+            for (index, page) in edits {
+                if let Some(slot) = items.get_mut(index) {
+                    *slot = Object::Ref(page);
+                }
+            }
+            dict.insert(Name::new("Kids"), Object::Array(items));
+            page_edits.push((id, dict));
+        }
+        put_dicts(self, page_edits, &[])?;
+        Ok(Edited {
+            warnings: page_labels(self).into_iter().collect(),
+        })
+    }
+
+    /// Move page `from` to the place `to` ([`Document::reorder_pages`]).
+    pub fn move_page(&mut self, from: usize, to: usize) -> Result<Edited, Error> {
+        let count = self.page_count();
+        check_range(from, count)?;
+        check_range(to, count)?;
+        let mut order: Vec<usize> = (1..=count).collect();
+        let page = order.remove(from - 1);
+        order.insert(to - 1, page);
+        self.reorder_pages(&order)
+    }
+}
+
+/// План места вставки (бриф S1-35, Р2): узел, позиция в его `/Kids`, цепочка узлов с
+/// числом листьев, даёт ли цепочка `/CropBox` и `/Rotate`. Читается до транзакции.
+pub(crate) struct InsertPlan {
+    node: ObjId,
+    position: usize,
+    nodes: Vec<(ObjId, Dict, usize)>,
+    kids: Vec<Object>,
+    crop: bool,
+    rotate: bool,
+}
+
+impl InsertPlan {
+    /// Узел, в чьи `/Kids` встают новые страницы.
+    pub(crate) fn node(&self) -> ObjId {
+        self.node
+    }
+
+    /// Даёт ли цепочка узла `/CropBox` и `/Rotate`.
+    pub(crate) fn gives(&self) -> (bool, bool) {
+        (self.crop, self.rotate)
+    }
+}
+
+/// План места вставки перед страницей `at` (`at` в `1..=page_count()+1` проверяет
+/// вызывающий): шаг 1 `insert_pages`.
+pub(crate) fn plan_insert(doc: &Document, at: usize) -> Result<InsertPlan, Error> {
+    let count = doc.page_count();
+    let shape = Shape::new(&doc.tree);
+    let (node, position) = if count == 0 {
+        (0, shape.kids(0).len())
+    } else {
+        let anchor = at.min(count);
+        let (record, _) = shape.page(anchor)?;
+        let node = shape.parent_of(record)?;
+        let index = shape.place_of(record)?;
+        (node, if at > count { index + 1 } else { index })
+    };
+    let chain = shape.chain(node);
+    let mut nodes = Vec::with_capacity(chain.len());
+    for record in &chain {
+        let id = shape.node_id(*record)?;
+        nodes.push((id, dict_of(doc, id)?, shape.leaves(*record)));
+    }
+    let node_id = shape.node_id(node)?;
+    let kids = match nodes.first() {
+        Some((id, dict, _)) => kids_of(doc, *id, dict)?,
+        None => Vec::new(),
+    };
+    Ok(InsertPlan {
+        node: node_id,
+        position,
+        nodes,
+        kids,
+        crop: shape.gives(node, CROP),
+        rotate: shape.gives(node, ROTATE),
+    })
+}
+
+/// Запись узлов (шаг 2 `insert_pages`): `/Kids` с новыми страницами `ids` на месте,
+/// `/Count` по цепочке.
+pub(crate) fn write_nodes(
+    batch: &mut Batch<'_>,
+    plan: InsertPlan,
+    ids: &[ObjId],
+) -> Result<(), Error> {
+    let added = ids.len();
+    for (index, (id, mut dict, leaves)) in plan.nodes.into_iter().enumerate() {
+        if index == 0 {
+            let mut items = plan.kids.clone();
+            let at = plan.position.min(items.len());
+            items.splice(at..at, ids.iter().map(|id| Object::Ref(*id)));
+            dict.insert(Name::new("Kids"), Object::Array(items));
+        }
+        let total =
+            i64::try_from(leaves.saturating_add(added)).map_err(|_| argument("too many pages"))?;
+        dict.insert(Name::new("Count"), Object::Int(total));
+        batch.put(id, Put::Object(Object::Dict(dict)))?;
+    }
+    Ok(())
+}
+
+/// Словарь новой страницы (Р5).
+fn new_page(spec: &PageSpec, parent: ObjId, crop: bool, rotate: bool) -> Result<Dict, Error> {
+    let mut dict = Dict::default();
+    dict.insert(Name::new("Type"), Object::Name(Name::new("Page")));
+    dict.insert(Name::new("Parent"), Object::Ref(parent));
+    dict.insert(Name::new("MediaBox"), rect_object(&spec.media)?);
+    dict.insert(Name::new("Resources"), Object::Dict(Dict::default()));
+    match spec.crop {
+        Some(rect) => {
+            dict.insert(Name::new("CropBox"), rect_object(&rect)?);
+        }
+        None if crop => {
+            dict.insert(Name::new("CropBox"), rect_object(&spec.media)?);
+        }
+        None => {}
+    }
+    for (key, value) in [
+        ("BleedBox", spec.bleed),
+        ("TrimBox", spec.trim),
+        ("ArtBox", spec.art),
+    ] {
+        if let Some(rect) = value {
+            dict.insert(Name::new(key), rect_object(&rect)?);
+        }
+    }
+    let degrees = spec.rotate.rem_euclid(360);
+    if degrees != 0 || rotate {
+        dict.insert(Name::new("Rotate"), Object::Int(degrees));
+    }
+    Ok(dict)
+}
+
+/// Аннотации страницы по ссылкам `/Annots`; номера массива и аннотаций — в `skip`.
+fn own_annotations(
+    doc: &Document,
+    page: &Dict,
+    skip: &mut BTreeSet<u32>,
+) -> Result<Vec<ObjId>, Error> {
+    let items = match page.get(b"Annots") {
+        Some(Object::Array(items)) => items.clone(),
+        Some(Object::Ref(id)) => {
+            skip.insert(id.num);
+            match doc
+                .store
+                .get(*id)
+                .ok()
+                .flatten()
+                .as_deref()
+                .map(|p| &p.body)
+            {
+                Some(Body::Object(Object::Array(items))) => items.clone(),
+                _ => Vec::new(),
+            }
+        }
+        _ => Vec::new(),
+    };
+    let annots: Vec<ObjId> = items.iter().filter_map(Object::as_ref_id).collect();
+    skip.extend(annots.iter().map(|id| id.num));
+    Ok(annots)
+}
+
+fn is_widget(doc: &Document, id: ObjId) -> bool {
+    matches!(
+        doc.store.get(id).ok().flatten().as_deref().map(|p| &p.body),
+        Some(Body::Object(Object::Dict(dict)))
+            if dict.get(b"Subtype").and_then(Object::as_name) == Some(b"Widget")
+    )
+}
+
+/// `edit.page_labels`, если в каталоге есть `/PageLabels` (Р6).
+fn page_labels(doc: &Document) -> Option<Warning> {
+    doc.catalog().contains_key(b"PageLabels").then(|| {
+        edit_warning(
+            "edit.page_labels",
+            None,
+            "/PageLabels sets labels by page numbers — after removal or reordering the labels shifted"
+                .to_string(),
+        )
+    })
+}
+
+/// Сколько номеров ссылающихся объектов называть в тексте.
+const NAMED: usize = 10;
+
+/// Ссылки на удалённые страницы из живых объектов вне их подграфа `skip` (Р6): по
+/// предупреждению `edit.page_referenced` на страницу; объект, который не читается, —
+/// пропуск и счёт.
+fn references(
+    doc: &Document,
+    removed: &BTreeMap<ObjId, usize>,
+    skip: &BTreeSet<u32>,
+) -> Vec<Warning> {
+    let store = &doc.store;
+    let mut ids: BTreeMap<u32, ObjId> = BTreeMap::new();
+    if let Some(file) = store.file() {
+        for (&num, entry) in &file.index().entries {
+            match entry {
+                pdfe_cos::Entry::Direct { r#gen, .. } => {
+                    ids.insert(num, ObjId::new(num, *r#gen));
+                }
+                pdfe_cos::Entry::Packed { .. } => {
+                    ids.insert(num, ObjId::new(num, 0));
+                }
+                _ => {}
+            }
+        }
+    }
+    for id in store.changed() {
+        ids.insert(id.num, id);
+    }
+    let mut referrers: BTreeMap<ObjId, Vec<u32>> = BTreeMap::new();
+    let mut unread = 0usize;
+    for (num, id) in ids {
+        if skip.contains(&num) {
+            continue;
+        }
+        let parsed = match store.get(id) {
+            Ok(Some(parsed)) => parsed,
+            Ok(None) => continue,
+            Err(_) => {
+                unread += 1;
+                continue;
+            }
+        };
+        let mut found: BTreeSet<ObjId> = BTreeSet::new();
+        let mut stack: Vec<&Object> = Vec::new();
+        match &parsed.body {
+            Body::Object(object) => stack.push(object),
+            Body::Stream(stream) => stack.extend(stream.dict.iter().map(|(_, value)| value)),
+        }
+        while let Some(object) = stack.pop() {
+            match object {
+                Object::Ref(target) if removed.contains_key(target) => {
+                    found.insert(*target);
+                }
+                Object::Array(items) => stack.extend(items.iter()),
+                Object::Dict(dict) => stack.extend(dict.iter().map(|(_, value)| value)),
+                _ => {}
+            }
+        }
+        for target in found {
+            referrers.entry(target).or_default().push(num);
+        }
+    }
+    let unread_text = if unread > 0 {
+        format!("; objects not read: {unread}")
+    } else {
+        String::new()
+    };
+    let mut warnings = Vec::new();
+    for (id, number) in removed {
+        let Some(list) = referrers.get(id) else {
+            continue;
+        };
+        let named: Vec<String> = list.iter().take(NAMED).map(|num| num.to_string()).collect();
+        let more = if list.len() > NAMED { ", …" } else { "" };
+        warnings.push(edit_warning(
+            "edit.page_referenced",
+            Some(*id),
+            format!(
+                "objects refer to removed page {number}: {}{more} (total {}); the page content stays in the file even after strip_unreachable{unread_text}",
+                named.join(", "),
+                list.len()
+            ),
+        ));
+    }
+    if warnings.is_empty() && unread > 0 {
+        warnings.push(edit_warning(
+            "edit.page_referenced",
+            None,
+            format!(
+                "references to removed pages are not checked in objects that are not read: objects not read: {unread}"
+            ),
+        ));
+    }
+    warnings
+}

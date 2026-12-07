@@ -1,0 +1,88 @@
+# S1-70, решение координатора 3: серый в маске у тонов Separation и DeviceN, где путь C и путь K запасного CMYK по модели без поправок узлов расходятся на 8 битах.
+# Источник — gs 10.08.0, плитки `docs/tasks/S1-20/method/m_z1.py` (`build`), 85 случаев, отбор и генератор — `docs/tasks/S1-70/measurements.md`, «Откат AlternateC»; команда: gs -dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=tiffsep -dTIFFDateTime=false -dPrintSpotCMYK=true -dMaxSpots=60 -dMaxBitmap=1000000000000000 -sCompression=none -sDefaultGrayProfile=sGrey-v4.icc -sDefaultRGBProfile=sRGB.icc -sDefaultCMYKProfile=ISOcoated_v2_bas.ICC -sOutputICCProfile=ISOcoated_v2_bas.ICC -sOutputFile=out.tif in.pdf
+# вид	намерение	компоненты	K в центре плитки
+sepC	RelativeColorimetric	0.237650	237
+sepC	RelativeColorimetric	0.250150	236
+sepC	RelativeColorimetric	0.262650	235
+sepC	RelativeColorimetric	0.275150	234
+sepC	RelativeColorimetric	0.287650	233
+sepC	RelativeColorimetric	0.300200	232
+sepC	RelativeColorimetric	0.312700	231
+sepC	RelativeColorimetric	0.337750	229
+sepC	RelativeColorimetric	0.350250	228
+sepC	RelativeColorimetric	0.362750	227
+sepC	RelativeColorimetric	0.375250	226
+sepC	RelativeColorimetric	0.387750	225
+sepC	RelativeColorimetric	0.400150	224
+sepC	RelativeColorimetric	0.412700	223
+sepC	RelativeColorimetric	0.425250	222
+sepC	RelativeColorimetric	0.675550	202
+sepC	RelativeColorimetric	0.688100	201
+sepC	RelativeColorimetric	0.700600	200
+sepC	RelativeColorimetric	0.713150	199
+sepC	RelativeColorimetric	0.725650	198
+sepC	RelativeColorimetric	0.738150	197
+sepC	RelativeColorimetric	0.750650	196
+sepC	RelativeColorimetric	0.763150	195
+sepC	RelativeColorimetric	0.775650	194
+sepC	RelativeColorimetric	0.788200	193
+sepC	RelativeColorimetric	0.800600	192
+sepC	RelativeColorimetric	0.813200	191
+sepC	RelativeColorimetric	0.825700	190
+sepC	RelativeColorimetric	0.838250	189
+sepC	RelativeColorimetric	0.850750	187
+sepK	RelativeColorimetric	0.089500	233
+sepK	RelativeColorimetric	0.093400	232
+sepK	RelativeColorimetric	0.108950	228
+sepK	RelativeColorimetric	0.112850	227
+sepK	RelativeColorimetric	0.128400	222
+sepK	RelativeColorimetric	0.132300	221
+sepK	RelativeColorimetric	0.202400	204
+sepK	RelativeColorimetric	0.206300	203
+sepK	RelativeColorimetric	0.210200	202
+sepK	RelativeColorimetric	0.237450	195
+sepK	RelativeColorimetric	0.241350	194
+sepK	RelativeColorimetric	0.338650	169
+sepK	RelativeColorimetric	0.358100	164
+sepK	RelativeColorimetric	0.362000	163
+sepK	RelativeColorimetric	0.369800	161
+sepK	RelativeColorimetric	0.373650	160
+sepK	RelativeColorimetric	0.381450	157
+sepK	RelativeColorimetric	0.389250	155
+sepK	RelativeColorimetric	0.467100	136
+sepK	RelativeColorimetric	0.471000	135
+sepK	RelativeColorimetric	0.474900	134
+sepK	RelativeColorimetric	0.521600	121
+sepK	RelativeColorimetric	0.525500	120
+sepK	RelativeColorimetric	0.529400	119
+sepK	RelativeColorimetric	0.599500	101
+sepK	RelativeColorimetric	0.603400	100
+sepK	RelativeColorimetric	0.638400	91
+sepK	RelativeColorimetric	0.731850	68
+sepK	RelativeColorimetric	0.747400	63
+sepK	RelativeColorimetric	0.751300	62
+sepK	RelativeColorimetric	0.778550	55
+sepK	RelativeColorimetric	0.786350	53
+sepK	RelativeColorimetric	0.899250	24
+sepK	RelativeColorimetric	0.903150	23
+sepK	RelativeColorimetric	0.918700	19
+sepK	RelativeColorimetric	0.922600	18
+devn	RelativeColorimetric	0.070000 0.550000	162
+devn	RelativeColorimetric	0.100000 0.280000	203
+devn	RelativeColorimetric	0.120000 0.550000	158
+devn	RelativeColorimetric	0.230000 0.290000	190
+devn	RelativeColorimetric	0.310000 0.020000	228
+devn	RelativeColorimetric	0.360000 0.860000	88
+devn	RelativeColorimetric	0.390000 0.590000	130
+devn	RelativeColorimetric	0.440000 0.590000	125
+devn	RelativeColorimetric	0.470000 0.320000	167
+devn	RelativeColorimetric	0.500000 0.330000	163
+devn	RelativeColorimetric	0.580000 0.060000	200
+devn	RelativeColorimetric	0.630000 0.060000	196
+devn	RelativeColorimetric	0.680000 0.900000	56
+devn	RelativeColorimetric	0.710000 0.630000	98
+devn	RelativeColorimetric	0.710000 0.910000	52
+devn	RelativeColorimetric	0.760000 0.630000	93
+devn	RelativeColorimetric	0.840000 0.640000	85
+devn	RelativeColorimetric	0.870000 0.370000	126
+devn	RelativeColorimetric	0.970000 0.930000	28

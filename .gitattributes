@@ -1,0 +1,16 @@
+# Vendored sources, data and fixtures are kept byte for byte: no end-of-line conversion.
+crates/pdfe-icc/vendor/** -text
+crates/pdfe-jpeg/vendor/** -text
+crates/pdfe-icc/tests/fixtures/** -text
+crates/pdfe-color/profiles/** -text
+crates/pdfe-color/tests/fixtures/** -text
+crates/pdfe-jpx/vendor/** -text
+crates/pdfe-image/tests/fixtures/** -text
+crates/pdfe-jpx/tests/fixtures/** -text
+crates/pdfe-image/data/image_mask_upscale.txt -text
+crates/pdfe-freetype/vendor/** -text
+crates/pdfe-font/fonts/** -text
+crates/pdfe-font/tests/fixtures/** -text
+crates/pdfe-render/data/** -text
+docs/guide/cli-help.txt -text
+docs/guide/info-schema.json -text

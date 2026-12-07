@@ -1,0 +1,17 @@
+[package]
+name = "pdfe-color"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Colour down to the plate by the Ghostscript rules: quantisation, functions, ICC, Separation, DeviceN, overprint"
+
+[dependencies]
+pdfe-model = { path = "../pdfe-model" }
+pdfe-content = { path = "../pdfe-content" }
+pdfe-icc = { path = "../pdfe-icc" }
+libm = "0.2"
+
+[dev-dependencies]
+sha2 = "0.11"

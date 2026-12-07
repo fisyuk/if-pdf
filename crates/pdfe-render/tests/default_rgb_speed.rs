@@ -1,0 +1,98 @@
+//! A8 S1-34 (бриф): скорость `/DefaultRGB`. `#[ignore]`, release, по одному:
+//!
+//! ```sh
+//! cargo test --release -p pdfe-render --test default_rgb_speed -- --ignored --nocapture --test-threads=1
+//! ```
+//!
+//! Время — лучшее из пяти чередующихся прогонов (открытие, интерпретатор и рендер
+//! страницы).
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+use pdfe_render::{Options, render};
+
+/// Лучшее время двух работ из пяти прогонов; прогоны чередуются, чтобы нагрузка машины
+/// доставалась обеим поровну.
+fn best_pair(mut a: impl FnMut(), mut b: impl FnMut()) -> (Duration, Duration) {
+    let mut out = (Duration::MAX, Duration::MAX);
+    for _ in 0..5 {
+        let t = Instant::now();
+        a();
+        out.0 = out.0.min(t.elapsed());
+        let t = Instant::now();
+        b();
+        out.1 = out.1.min(t.elapsed());
+    }
+    out
+}
+
+/// Страница A4: 10 000 заливок 2 × 2 pt разными цветами — `rg` при `/DefaultRGB`
+/// ICCBased (sRGB), у двойника — `/X cs … scn` с тем же ICCBased.
+fn page(twin: bool) -> Vec<u8> {
+    let mut content = String::new();
+    for k in 0..10_000usize {
+        let (r, g, b) = (
+            (k % 101) as f64 / 100.0,
+            ((k / 101) % 99) as f64 / 98.0,
+            (k % 7) as f64 / 6.0,
+        );
+        let (x, y) = (20 + 5 * (k % 100), 20 + 5 * ((k / 100) % 150));
+        if twin {
+            content.push_str(&format!(
+                "/X cs {r:.4} {g:.4} {b:.4} scn {x} {y} 2 2 re f\n"
+            ));
+        } else {
+            content.push_str(&format!("{r:.4} {g:.4} {b:.4} rg {x} {y} 2 2 re f\n"));
+        }
+    }
+    let mut pdf = Pdf::new("0 0 595 842", &content);
+    let key = if twin { "X" } else { "DefaultRGB" };
+    pdf.resources = format!("/ColorSpace << /{key} [/ICCBased 5 0 R] >>");
+    pdf.objects = vec![stream("/N 3", SRGB)];
+    pdf.bytes()
+}
+
+/// Хеш пластин рендера.
+fn draw(bytes: &[u8], dpi: u32) -> String {
+    let doc = open(bytes);
+    let page = doc.page(1).unwrap().unwrap();
+    let r = render(&doc, &page, &Options::new(dpi)).unwrap();
+    plates_hash(&to_gsref(&r.plates))
+}
+
+/// A8: 10 000 `rg` при `/DefaultRGB` ICCBased — не медленнее той же страницы с явным
+/// `/X cs … scn` больше чем в 1,1 раза; рендер тот же (72 и 300 dpi).
+#[test]
+#[ignore]
+fn default_rgb_no_slower_than_explicit() {
+    let with_default = page(false);
+    let twin = page(true);
+    let mut slow = Vec::new();
+    for dpi in [72, 300] {
+        assert_eq!(draw(&with_default, dpi), draw(&twin, dpi), "{dpi} dpi");
+        let (t_twin, t_default) = best_pair(
+            || {
+                draw(&twin, dpi);
+            },
+            || {
+                draw(&with_default, dpi);
+            },
+        );
+        let ratio = t_default.as_secs_f64() / t_twin.as_secs_f64();
+        eprintln!(
+            "{dpi} dpi: /DefaultRGB {:.3} с, /X cs … scn {:.3} с, отношение {ratio:.3}",
+            t_default.as_secs_f64(),
+            t_twin.as_secs_f64()
+        );
+        if ratio > 1.1 {
+            slow.push(format!("{dpi} dpi: {ratio:.3}"));
+        }
+    }
+    assert!(
+        slow.is_empty(),
+        "медленнее двойника больше 1,1 раза: {slow:?}"
+    );
+}

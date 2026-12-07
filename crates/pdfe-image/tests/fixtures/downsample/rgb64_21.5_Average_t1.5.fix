@@ -1,0 +1,13 @@
+# gs 10.08.0
+# ĞºĞ¾Ğ¼Ğ°Ğ½Ğ´Ğ°: gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompressPages=false -dWriteObjStms=false -dWriteXRefStm=false -dOmitInfoDate -dOmitID -dOmitXMP -dMaxInlineImageSize=0 -dAutoFilterColorImages=false -dColorImageFilter=/FlateEncode -dDownsampleColorImages=true -dColorImageResolution=72 -dColorImageDownsampleType=/Average -dColorImageDownsampleThreshold=1.5 -o out.pdf in.pdf
+# ÑĞ»ÑƒÑ‡Ğ°Ğ¹: rgb64 21.5 Average 1.5
+# Ğ²Ñ…Ğ¾Ğ´ sha256: daea563941293f2dbc5d8e2b4a70a39fdee2485bdb84cebbb19cc5415790152c
+# Ğ²Ñ‹Ñ…Ğ¾Ğ´: 21 21 3 8 FlateDecode
+
+	%
+5@I
+Yhm!w"‚%’ £	&«+¼-Ã5Î;Õ4å8ò<#)4	AFXdp"ˆ*•'¤.±%º/Ä5Ô4Ú>ê9ïA+8?MT!ig%}$ƒ)•)¢1¨ 3±3Å 3Ğ7Ô6æ;ïF)
+#"%
+%*1-?,F'X(c%#j!!{*!Š&+™$/¢",©)@¼%9¾#;É$<Ü$Bè&Hğ*F235"144=1L2[0'c7)p--..‚5+”5/49«2;¶.7È57Í6Bà.Gæ<Cò3N=C;';1@><M5"S=$_?,m?-y:,ŠA+”=678¥<8®C:Â==Ç;IÕ:Eæ:Nğ;LKLI%M1H!>F#HF*VM+aM*nF*{K3‡K3J<›L8§G@µNEÃGAÒQLİMIáGCòKR	TZR'Z8W!<W%MY)bU*f_+qV6|\/‰R8‘^< Z>¨X7·W?ÅRHĞUF×TKê[QóVXab^&a$3a$@f$Jb+Ub.d_1lf4za6b?XF`8©bB¶`AÉ_KÓcJäcSâYQènWnj"o*l%0t(>g(Mj5Xj+dl6tq6r6‰n;‘wF™kG°iC²mCÉkOÏqNØsSÜsTéoi|!	ƒ#y#($2t,Ay3Gy0Uu;bv2o}:r~=‰€@‘z=š€B¨€IºxGÄwQÇtNÚzYàxZíz]‡$&‰& ‹0.„+:„0NŒ4X†7b‰5l@zŠ:„…<’ƒF£…J«ˆEº‡KÄ„TÍ‰TÜŒWå‡Yò‹]
+“˜%)*•/7“-<‹0O‘:R–:Y—8g—;wŒJ‰—F‘AO¥‘Oµ‘RÄ’UÍUÚ]ã”`ğ`©'¢/¢,.£5.Ÿ2@¦=Kš:Yš<^¥Eg£>~¤DŠŸF“¡G¨¥I³ŸX´ OÂ¡WÏ£ZÚ dî¥_ó¦d­&ª3§.(®13§6A¤<M¤@\®>bªGo­Dw«Gƒ©L«R£©Mª¥W¯®[Å­ZÍ«_Ú£aâ¥fë¬a¼)°/±2'¹>8±8=¶@L¯@U±Bc¸Ch´D´M¹O‘±Q›´R¯¸[±¶^È±[Å¸dÛ¶eã³lö¹n¾/É2Á9'É82À@CÊ;FÀJXÄGaÉKlÆItÄM‚ÇN“ÅU¢ÃY°¹`¶Å]Â¿[ÒÃhİ¼`í½jñÃo	Ò0	È.Ñ3Î<4ĞA>ÎAFĞH[ÔH^ÓQkĞR}ÒN‡ÌY’Ë\ŸÍZ¦ÑY´Éj¿ĞcĞÏdàÌeçØmïÎnâ:Ş8ÜC&Ñ=/İA<ÒNMĞKOØIdÙMmÚOzÙU†âX’ÜaŸàW§Úc¸Ü[¿×dÊÛh×Õnãßríßo
+ã;ë?ä;'äI)ãB<íHKæK[áObíXsêPzæTƒïWë]™æe°èfÀébÉägĞåeÕãuéäróâ{õ@ğ:÷B,òD<òI6îEKùUXïTbíXrìZ‚ñW†ï[‹ïX›ñ^¬ùl¶ìgÂòhÊônÚïoáñròñx

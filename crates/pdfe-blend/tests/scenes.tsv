@@ -1,0 +1,238 @@
+# S1-20 шаг 0: случаи §15 research/27 в нотации Р15; m_scenes.py.
+# id	сцена	ожидание §15 (C M Y K [A B])	gs 10.08.0, рецепт gsref tiffsep 72 dpi
+S1	f(C); f(M, ca 0)	255 0 0 0	255 0 0 0
+S2	f(C); g[f(M); I ca 0]	255 0 0 0	255 0 0 0
+S3	f(C); f(M, ca 0.0039216)	254 1 0 0	254 1 0 0
+S4	f(C); g[f(M); I ca 0.0039216]	254 1 0 0	254 1 0 0
+S5	f(C); f(M, ca 0.001)	255 0 0 0	255 0 0 0
+S6	f(C); g[f(M); I ca 0.001]	255 0 0 0	255 0 0 0
+S7	f(C); f(M, ca 0.002)	254 1 0 0	254 1 0 0
+S8	f(C); g[f(M); I ca 0.002]	255 0 0 0	255 0 0 0
+S9	f(C); f(M, ca 0.1)	229 26 0 0	229 26 0 0
+S10	f(C); g[f(M); I ca 0.1]	230 25 0 0	230 25 0 0
+S11	f(C); f(M, ca 0.3)	178 77 0 0	178 77 0 0
+S12	f(C); g[f(M); I ca 0.3]	179 76 0 0	179 76 0 0
+S13	f(C); f(M, ca 0.5)	127 128 0 0	127 128 0 0
+S14	f(C); g[f(M); I ca 0.5]	127 128 0 0	127 128 0 0
+S15	f(C); f(M, ca 0.7)	76 179 0 0	76 179 0 0
+S16	f(C); g[f(M); I ca 0.7]	76 179 0 0	76 179 0 0
+S17	f(C); f(M, ca 0.998)	1 254 0 0	1 254 0 0
+S18	f(C); g[f(M); I ca 0.998]	0 255 0 0	0 255 0 0
+S19	f(C); f(M, ca 0.999)	0 255 0 0	0 255 0 0
+S20	f(C); g[f(M); I ca 0.999]	0 255 0 0	0 255 0 0
+S21	f(C); f(M)	0 255 0 0	0 255 0 0
+S22	f(C); g[f(M); I]	0 255 0 0	0 255 0 0
+S23	f(X); f(Z)	179 76 204 63	179 76 204 63
+S24	f(X); f(Z, ca 0.5)	115 89 179 44	115 89 179 44
+S25	f(C); f(M)	0 255 0 0	0 255 0 0
+S26	f(K½); f(X)	51 102 153 25	51 102 153 25
+S27	f(X); f(Z, Multiply)	194 148 235 82	194 148 235 82
+S28	f(X); f(Z, ca 0.5, Multiply)	123 125 194 54	123 125 194 54
+S29	f(C); f(M, Multiply)	255 255 0 0	255 255 0 0
+S30	f(K½); f(X, Multiply)	51 102 153 140	51 102 153 140
+S31	f(X); f(Z, Screen)	36 30 122 6	36 30 122 6
+S32	f(X); f(Z, ca 0.5, Screen)	43 66 137 15	43 66 137 15
+S33	f(C); f(M, Screen)	0 0 0 0	0 0 0 0
+S34	f(K½); f(X, Screen)	0 0 0 12	0 0 0 12
+S35	f(X); f(Z, Overlay)	72 61 214 12	72 61 214 12
+S36	f(X); f(Z, ca 0.5, Overlay)	62 81 184 18	62 81 184 18
+S37	f(C); f(M, Overlay)	255 0 0 0	255 0 0 0
+S38	f(K½); f(X, Overlay)	0 0 0 25	0 0 0 25
+S39	f(X); f(Z, Darken)	179 102 204 63	179 102 204 63
+S40	f(X); f(Z, ca 0.5, Darken)	115 102 179 44	115 102 179 44
+S41	f(C); f(M, Darken)	255 255 0 0	255 255 0 0
+S42	f(K½); f(X, Darken)	51 102 153 127	51 102 153 127
+S43	f(X); f(Z, Lighten)	51 76 153 25	51 76 153 25
+S44	f(X); f(Z, ca 0.5, Lighten)	51 89 153 25	51 89 153 25
+S45	f(C); f(M, Lighten)	0 0 0 0	0 0 0 0
+S46	f(K½); f(X, Lighten)	0 0 0 25	0 0 0 25
+S47	f(X); f(Z, ColorDodge)	0 0 127 0	0 0 127 0
+S48	f(X); f(Z, ca 0.5, ColorDodge)	25 51 140 12	25 51 140 12
+S49	f(C); f(M, ColorDodge)	255 0 0 0	255 0 0 0
+S50	f(K½); f(X, ColorDodge)	0 0 0 0	0 0 0 0
+S51	f(X); f(Z, ColorBurn)	171 145 255 33	171 145 255 33
+S52	f(X); f(Z, ca 0.5, ColorBurn)	111 124 204 29	111 124 204 29
+S53	f(C); f(M, ColorBurn)	255 0 0 0	255 0 0 0
+S54	f(K½); f(X, ColorBurn)	0 0 0 141	0 0 0 141
+S55	f(X); f(Z, HardLight)	133 61 214 12	133 61 214 12
+S56	f(X); f(Z, ca 0.5, HardLight)	92 81 184 18	92 81 184 18
+S57	f(C); f(M, HardLight)	0 255 0 0	0 255 0 0
+S58	f(K½); f(X, HardLight)	0 0 51 25	0 0 51 25
+S59	f(X); f(Z, SoftLight)	67 84 190 19	67 84 190 19
+S60	f(X); f(Z, ca 0.5, SoftLight)	59 93 172 22	59 93 172 22
+S61	f(C); f(M, SoftLight)	255 0 0 0	255 0 0 0
+S62	f(K½); f(X, SoftLight)	0 0 0 84	0 0 0 84
+S63	f(X); f(Z, Difference)	127 229 204 217	127 229 204 217
+S64	f(X); f(Z, ca 0.5, Difference)	89 166 179 121	89 166 179 121
+S65	f(C); f(M, Difference)	0 0 255 255	0 0 255 255
+S66	f(K½); f(X, Difference)	204 153 102 153	204 153 102 153
+S67	f(X); f(Z, Exclusion)	97 138 143 179	97 138 143 179
+S68	f(X); f(Z, ca 0.5, Exclusion)	74 120 148 102	74 120 148 102
+S69	f(C); f(M, Exclusion)	0 0 255 255	0 0 255 255
+S70	f(K½); f(X, Exclusion)	204 153 102 128	204 153 102 128
+S71	f(X); f(Z, Hue)	138 56 158 25	138 56 158 25
+S72	f(X); f(Z, ca 0.5, Hue)	95 79 156 25	95 79 156 25
+S73	f(C); f(M, Hue)	0 131 0 0	0 131 0 0
+S74	f(K½); f(X, Hue)	0 0 0 127	0 0 0 127
+S75	f(X); f(Z, Saturation)	40 104 168 25	40 104 168 25
+S76	f(X); f(Z, ca 0.5, Saturation)	45 103 161 25	45 103 161 25
+S77	f(C); f(M, Saturation)	255 0 0 0	255 0 0 0
+S78	f(K½); f(X, Saturation)	0 0 0 127	0 0 0 127
+S79	f(X); f(Z, Color)	150 47 175 25	150 47 175 25
+S80	f(X); f(Z, ca 0.5, Color)	101 74 164 25	101 74 164 25
+S81	f(C); f(M, Color)	0 130 0 0	0 130 0 0
+S82	f(K½); f(X, Color)	0 0 0 127	0 0 0 127
+S83	f(X); f(Z, Luminosity)	80 131 182 63	80 131 182 63
+S84	f(X); f(Z, ca 0.5, Luminosity)	66 117 168 44	66 117 168 44
+S85	f(C); f(M, Luminosity)	255 105 105 0	255 105 105 0
+S86	f(K½); f(X, Luminosity)	92 92 92 25	92 92 92 25
+S87	f(A½); f(A½)	0 0 0 0 127 0	0 0 0 0 127 0
+S88	f(X+A.3); f(A, ca 0.5)	25 51 76 12 166 0	25 51 76 12 166 0
+S89	f(A½); f(A½, Multiply)	0 0 0 0 191 0	0 0 0 0 191 0
+S90	f(X+A.3); f(A, ca 0.5, Multiply)	51 102 153 25 166 0	51 102 153 25 166 0
+S91	f(A½); f(A½, Screen)	0 0 0 0 63 0	0 0 0 0 63 0
+S92	f(X+A.3); f(A, ca 0.5, Screen)	25 51 76 12 76 0	25 51 76 12 76 0
+S93	f(A½); f(A½, Overlay)	0 0 0 0 127 0	0 0 0 0 127 0
+S94	f(X+A.3); f(A, ca 0.5, Overlay)	25 51 102 12 114 0	25 51 102 12 114 0
+S95	f(A½); f(A½, Darken)	0 0 0 0 127 0	0 0 0 0 127 0
+S96	f(X+A.3); f(A, ca 0.5, Darken)	51 102 153 25 166 0	51 102 153 25 166 0
+S97	f(A½); f(A½, Lighten)	0 0 0 0 127 0	0 0 0 0 127 0
+S98	f(X+A.3); f(A, ca 0.5, Lighten)	25 51 76 12 76 0	25 51 76 12 76 0
+S99	f(A½); f(A½, ColorDodge)	0 0 0 0 0 0	0 0 0 0 0 0
+S100	f(X+A.3); f(A, ca 0.5, ColorDodge)	25 51 76 12 76 0	25 51 76 12 76 0
+S101	f(A½); f(A½, ColorBurn)	0 0 0 0 253 0	0 0 0 0 253 0
+S102	f(X+A.3); f(A, ca 0.5, ColorBurn)	51 102 153 25 166 0	51 102 153 25 166 0
+S103	f(A½); f(A½, HardLight)	0 0 0 0 127 0	0 0 0 0 127 0
+S104	f(X+A.3); f(A, ca 0.5, HardLight)	25 51 76 12 166 0	25 51 76 12 166 0
+S105	f(A½); f(A½, SoftLight)	0 0 0 0 127 0	0 0 0 0 127 0
+S106	f(X+A.3); f(A, ca 0.5, SoftLight)	39 79 123 19 103 0	39 79 123 19 103 0
+S107	f(A½); f(A½, Difference)	255 255 255 255 127 0	255 255 255 255 127 0
+S108	f(X+A.3); f(A, ca 0.5, Difference)	128 128 127 128 166 0	128 128 127 128 166 0
+S109	f(A½); f(A½, Exclusion)	255 255 255 255 127 0	255 255 255 255 127 0
+S110	f(X+A.3); f(A, ca 0.5, Exclusion)	128 128 127 128 166 0	128 128 127 128 166 0
+S111	f(A½); f(A½, Hue)	0 0 0 0 127 0	0 0 0 0 127 0
+S112	f(X+A.3); f(A, ca 0.5, Hue)	72 97 122 25 166 0	72 97 122 25 166 0
+S113	f(A½); f(A½, Saturation)	0 0 0 0 127 0	0 0 0 0 127 0
+S114	f(X+A.3); f(A, ca 0.5, Saturation)	72 97 122 25 166 0	72 97 122 25 166 0
+S115	f(A½); f(A½, Color)	0 0 0 0 127 0	0 0 0 0 127 0
+S116	f(X+A.3); f(A, ca 0.5, Color)	72 97 122 25 166 0	72 97 122 25 166 0
+S117	f(A½); f(A½, Luminosity)	0 0 0 0 127 0	0 0 0 0 127 0
+S118	f(X+A.3); f(A, ca 0.5, Luminosity)	25 51 76 12 166 0	25 51 76 12 166 0
+S119	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); ¬I]	128 171 184 48	128 171 184 48
+S120	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); ¬I Multiply]	145 192 215 64	145 192 215 64
+S121	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); ¬I Luminosity]	118 169 220 48	118 169 220 48
+S122	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); ¬I ca 0.5]	89 136 169 37	89 136 169 37
+S123	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); ¬I ca 0.5 Multiply]	98 147 184 45	98 147 184 45
+S124	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); ¬I ca 0.5 Luminosity]	85 136 187 37	85 136 187 37
+S125	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); I]	117 171 153 43	117 171 153 43
+S126	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); I Multiply]	137 192 202 59	137 192 202 59
+S127	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); I Luminosity]	112 163 214 43	112 163 214 43
+S128	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); I ca 0.5]	84 136 153 34	84 136 153 34
+S129	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); I ca 0.5 Multiply]	94 147 177 42	94 147 177 42
+S130	f(X); g[f(Z, ca 0.6); f(M, ca 0.5, Multiply); I ca 0.5 Luminosity]	81 132 183 34	81 132 183 34
+S131	f(C); g[f(M, ca 0.5); g[f(Y, ca 0.5, Multiply); ¬I ca 0.5]; ¬I ca 0.7]	165 90 45 0	165 90 45 0
+S132	f(C); g[f(M, ca 0.5); g[f(Y, ca 0.5, Multiply); ¬I ca 0.5]; I ca 0.7]	143 90 45 0	143 90 45 0
+S133	f(C); g[f(M, ca 0.5); g[f(Y, ca 0.5, Multiply); I ca 0.5]; ¬I ca 0.7]	143 67 45 0	143 67 45 0
+S134	f(X); g[f(Z, ca 0.5); g[f(K½, ca 0.8, Screen); I ca 0.5 Overlay]; I ca 0.7 Multiply]	93 112 179 61	93 112 179 61
+S135	f(X); g[f(Z, ca 0.6); f(M); ¬I K]	0 255 0 0	0 255 0 0
+S136	f(X); g[f(Z, ca 0.6); f(M, ca 0.5); ¬I K]	25 179 76 12	25 179 76 12
+S137	f(X); g[f(Z, ca 0.6); f(M, ca 0); ¬I K]	51 102 153 25	51 102 153 25
+S138	f(X); g[f(Z, ca 0.6, Multiply); f(M, Multiply); ¬I K]	51 255 153 25	51 255 153 25
+S139	f(X); g[f(Z, ca 0.6, Multiply); f(M, ca 0.5, Multiply); ¬I K]	51 179 153 25	51 179 153 25
+S140	f(X); g[f(Z, ca 0.6, Multiply); f(M, ca 0, Multiply); ¬I K]	51 102 153 25	51 102 153 25
+S141	f(X); g[f(Z, ca 0.6); f(M); I K]	0 255 0 0	0 255 0 0
+S142	f(X); g[f(Z, ca 0.6); f(M, ca 0.5); I K]	25 179 76 12	25 179 76 12
+S143	f(X); g[f(Z, ca 0.6); f(M, ca 0); I K]	51 102 153 25	51 102 153 25
+S144	f(X); g[f(Z, ca 0.6, Multiply); f(M, Multiply); I K]	0 255 0 0	0 255 0 0
+S145	f(X); g[f(Z, ca 0.6, Multiply); f(M, ca 0.5, Multiply); I K]	25 179 76 12	25 179 76 12
+S146	f(X); g[f(Z, ca 0.6, Multiply); f(M, ca 0, Multiply); I K]	51 102 153 25	51 102 153 25
+S147	f(X); g[f(Z, ca 0.6); f(M, ca 0.5); ¬I K ca 0.5]	38 140 115 19	38 140 115 19
+S148	f(X); g[f(Z, ca 0.6); g[f(M, ca 0.5); f(Y, ca 0.5); ¬I]; ¬I K]	12 89 166 6	12 89 166 6
+S149	f(X); g[f(Z, ca 0.6); g[f(M, ca 0.5); f(Y, ca 0.5); I]; ¬I K]	13 89 166 6	13 89 166 6
+S150	f(X); g[f(Z, ca 0.6); g[f(M, ca 0.5); f(Y, ca 0.5); ¬I ca 0.5 Multiply]; I K]	32 96 157 16	32 96 157 16
+S151	f(X); g[f(M, ca 0); ¬I ca 0.5]	51 102 153 25	51 102 153 25
+S152	page[K]; f(C); f(M, ca 0.5)	0 128 0 0	0 128 0 0
+S153	page[K]; f(X); f(Z, ca 0.6, Multiply)	107 46 122 38	107 46 122 38
+S154	page[K]; f(X); g[f(Z, ca 0.6); ¬I ca 0.5]	77 18 72 27	77 18 72 27
+S155	page[K]; f(X); g[f(Z, ca 0.6); I ca 0.5]	54 23 62 19	54 23 62 19
+O1	f(C); f(M, op, OPM 1)	255 255 0 0	255 255 0 0
+O2	f(C); f(M, op, OPM 1, ca 0.5)	255 128 0 0	255 128 0 0
+O3	f(C); f(M, op, OPM 0, ca 0.5)	127 128 0 0	127 128 0 0
+O4	f(C); f(M, ca 0.5)	127 128 0 0	127 128 0 0
+O5	f(C); f(M, op, OPM 1, ca 0.5, Multiply)	255 128 0 0	255 128 0 0
+O6	f(C½); f(M, op, OPM 1, Multiply)	191 255 0 0	191 255 0 0
+O7	f(C); f(A, op, ca 0.5)	255 0 0 0 128 0	255 0 0 0 128 0
+O8	f(C); f(A, op)	255 0 0 0 255 0	255 0 0 0 255 0
+O9	f(C); f(G[128], op, ca 0.5)	-	127 0 0 64
+O10	f(C); f(G[128], op)	-	0 0 0 127
+O12	f(A); f(M, op, OPM 1, ca 0.5)	0 128 0 0 255 0	0 128 0 0 255 0
+O13	f(A); f(M, op, OPM 0, ca 0.5)	0 128 0 0 255 0	0 128 0 0 255 0
+O14	f(A); f(M, op, OPM 0)	0 255 0 0 255 0	0 255 0 0 255 0
+O15	f(C, ca 0.5); f(M, op, OPM 1, ca 0.5)	127 128 0 0	127 128 0 0
+O16	f(K); f(cmyk[127 127 0 0], op, OPM 1, ca 0.5)	64 64 0 255	64 64 0 255
+O17	f(C); f(M, op, OPM 1, ca 0)	255 0 0 0	255 0 0 0
+O18	f(C); f(W, op, OPM 1, ca 0.5)	255 0 0 0	255 0 0 0
+MK1	s[f(G[100]); Alpha]; f(K)	0 0 0 255	0 0 0 255
+MK2	s[f(G[127], ca 0.5); Alpha]; f(K)	0 0 0 128	0 0 0 128
+MK3a	s[f(G[255]); BC 0.5]; f(K)	0 0 0 255	0 0 0 255
+MK3b	s[f(G[255], out); BC 0.5]; f(K)	0 0 0 127	0 0 0 127
+MK4	s[f(G[255], out); BC 0.2 0.4 0.6 0.1]; f(K)	0 0 0 137	0 0 0 137
+MK5	s[f(G[255], out); BC 0.2 0.4 0.6]; f(K)	0 0 0 92	0 0 0 92
+MK6a	s[f(G[0]); TR x2]; f(K)	0 0 0 0	0 0 0 0
+MK6b	s[f(G[64]); TR x2]; f(K)	0 0 0 16	0 0 0 16
+MK6c	s[f(G[127]); TR x2]; f(K)	0 0 0 63	0 0 0 63
+MK6d	s[f(G[128]); TR x2]; f(K)	0 0 0 64	0 0 0 64
+MK6e	s[f(G[200]); TR x2]; f(K)	0 0 0 157	0 0 0 157
+MK6f	s[f(G[255]); TR x2]; f(K)	0 0 0 255	0 0 0 255
+MK7	s[f(G[100]); TR id]; f(K)	0 0 0 100	0 0 0 100
+MK8	s[f(G[100]); TR inv]; f(K)	0 0 0 155	0 0 0 155
+MK9	s[f(G[255]); BC 0.5 out]; f(K)	0 0 0 128	0 0 0 128
+MK10a	s[f(G[255])]; f(K)	0 0 0 255	0 0 0 255
+MK10b	s[f(G[255]); out]; f(K)	0 0 0 0	0 0 0 0
+MK11a	s[f(G[64])]; f(K, ca 0.3)	0 0 0 19	0 0 0 19
+MK11b	s[f(G[127])]; f(K, ca 0.3)	0 0 0 38	0 0 0 38
+MK11c	s[f(G[200])]; f(K, ca 0.3)	0 0 0 60	0 0 0 60
+MK11d	s[f(G[255])]; f(K, ca 0.3)	0 0 0 76	0 0 0 76
+MK12	s[f(G[255])]; f(K, ca 0.3)	0 0 0 76	0 0 0 76
+MK13	s[f(G[255])]; f(K, ca 0.5, Multiply)	0 0 0 128	0 0 0 128
+MK14	s[f(G[127], ca 0.5)]; f(K)	0 0 0 64	0 0 0 64
+MK15	s[f(G[255], ca 0.5); BC 0.5]; f(K)	0 0 0 191	0 0 0 191
+MK16a	s[f(G[64]); BC 0.3 TR x2]; f(K)	0 0 0 16	0 0 0 16
+MK16b	s[f(G[127]); BC 0.3 TR x2]; f(K)	0 0 0 63	0 0 0 63
+MK16c	s[f(G[64]); BC 0.3 TR x2 out]; f(K)	0 0 0 23	0 0 0 23
+F1a	f(cmyk[0 0 0 127], ca 0.455); g[f(cmyk[0 0 0 76]); I ca 0.3125]	0 0 0 64	0 0 0 64
+F1b	page[]; f(cmyk[0 0 0 127], ca 0.455); g[f(cmyk[0 0 0 76]); I ca 0.3125]	0 0 0 63	0 0 0 63
+Q1a	s[f(G[255], out); BC 0.5 CS /DeviceGray]; f(K)	0 0 0 127	0 0 0 127
+Q5a	f(C); g[f(M, AIS, ca 0.5); ¬I K]	127 128 0 0	127 128 0 0
+Q5b	f(C); g[f(M, AIS, ca 0.5); I K]	127 128 0 0	127 128 0 0
+KS	f(A½); g[f(A½, Difference); ¬I K]	255 255 255 255 255 255	255 255 255 255 255 255
+KS2	f(A½); g[f(A½, Difference); ¬I]	255 255 255 255 127 0	255 255 255 255 127 0
+KS3	f(A½); g[f(A½, Difference); I K]	0 0 0 0 127 0	0 0 0 0 127 0
+SP3	f(A); f(B, ca 0.5)	0 0 0 0 127 128	0 0 0 0 127 128
+H6	f(C); f(K, AIS, ca 0.5)	127 0 0 128	127 0 0 128
+KN1	f(cmyk[2 1 3 0], ca 0.4); g[f(cmyk[0 51 153 255], ca 0.6); ¬I K]	1 31 93 153	1 31 93 153
+KN2	f(cmyk[1 2 0 3], ca 0.4); g[f(cmyk[51 0 179 255], ca 0.6); ¬I K]	31 1 107 154	31 1 107 154
+KN3	f(cmyk[17 90 200 5], ca 0.3); g[f(cmyk[76 204 0 102], ca 0.7); ¬I K]	55 151 18 72	55 151 18 72
+KN4	f(cmyk[120 33 250 9], ca 0.25); g[f(cmyk[255 0 102 51], ca 0.5); ¬I K]	143 4 83 27	143 4 83 27
+KN5	f(cmyk[3 3 3 3], ca 0.5); g[f(cmyk[179 179 76 0], ca 0.3); ¬I K]	55 55 23 1	55 55 23 1
+KN6	f(cmyk[200 100 50 25], ca 0.6); g[f(cmyk[0 102 204 153], ca 0.4); ¬I K]	72 77 100 71	72 77 100 71
+Z6a	f(C); g[f(M, ca 0.5, AIS); ¬I K]	127 128 0 0	127 128 0 0
+Z6b	f(C); g[f(M, ca 0.5, AIS); f(Y, ca 0.5, AIS); ¬I K]	127 0 128 0	127 0 128 0
+Z6c	f(C); g[f(M, ca 0.5, AIS); I K]	127 128 0 0	127 128 0 0
+Z6d	f(C); g[f(M, ca 0.5, AIS); f(Y, ca 0.3); I K]	178 0 77 0	178 0 77 0
+Z6e	f(C); g[f(M, ca 0.5, AIS); f(Y, ca 0.3, AIS); ¬I K]	178 0 77 0	178 0 77 0
+Z6f	f(C); f(M, ca 0.5, AIS)	127 128 0 0	127 128 0 0
+Z6g	f(C); g[f(M, ca 0.5); f(Y); ¬I K AIS ca 0.5]	127 0 128 0	127 0 128 0
+Z6h	f(C); g[f(M, ca 0.5); f(Y); I AIS ca 0.5]	127 0 128 0	127 0 128 0
+Z6i	f(C); g[f(M, ca 0.5, AIS); f(Y, ca 0.5, AIS); ¬I]	63 64 128 0	63 64 128 0
+Z6j	f(A½); g[f(A½, ca 0.5, AIS, Multiply); ¬I K]	0 0 0 0 159 0	0 0 0 0 159 0
+Z4a	f(C); s[s[f(G[128]); Luminosity]; f(G[255]); Luminosity]; f(K)	127 0 0 128	127 0 0 128
+Z4b	f(C); s[s[f(G[64]); Luminosity]; f(G[200]); Alpha]; f(K)	191 0 0 64	191 0 0 64
+Z4c	f(C); s[f(G[128]); Luminosity]; g[f(K); f(M, ca 0.5); I]	127 64 0 64	127 64 0 64
+Z4d	f(C); s[f(G[128]); Luminosity]; g[f(K); f(M, Multiply); ¬I K]	255 128 0 0	255 128 0 0
+Q3a	f(C); f(M, ca 0.5, CompatibleOverprint)	255 0 0 0	255 0 0 0
+Q3b	f(C); f(M, CompatibleOverprint)	255 0 0 0	255 0 0 0
+Q4a	f(C); f(M, CompatibleOverprint, op, OPM 1, ca 0.5)	255 128 0 0	255 128 0 0
+Q4b	f(C); f(M, CompatibleOverprint, op, OPM 0)	0 255 0 0	0 255 0 0
+Q3c	f(cmyk[0 0 255 0], op); f(C); f(M, ca 0.5, CompatibleOverprint)	127 128 0 0	127 128 0 0
+Q3d	f(C, op, OPM 1); f(M, ca 0.5, CompatibleOverprint)	127 128 0 0	127 128 0 0

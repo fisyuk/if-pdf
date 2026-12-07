@@ -1,0 +1,249 @@
+//! DCT (`research/24` §6.1; бриф S1-17, Р10; замер М3): цвет решают только маркеры,
+//! разжатие — `pdfe-jpeg` (libjpeg-turbo 3.2.1, как у gs).
+
+use pdfe_jpeg::{ErrorKind, JpegColor};
+
+use pdfe_model::filter::Work;
+
+use crate::{Error, Limits, Notes, limit, not_ready, repair};
+
+/// Colour (ISO 32000-1, Table 13): the transform from Adobe APP14; without the marker, the
+/// dictionary's `/ColorTransform` (`dict`); without both, 1 for three components and 0 for the
+/// others. gs does not read `/ColorTransform` (`research/24` §6.1): a known discrepancy (decision
+/// 2026-11-29). JFIF and the component numbers are not taken into account.
+pub fn color_of(
+    components: u8,
+    adobe_transform: Option<u8>,
+    dict: Option<u8>,
+) -> Option<JpegColor> {
+    let transform = adobe_transform
+        .or(dict)
+        .unwrap_or(u8::from(components == 3));
+    match (components, transform) {
+        (1, _) => Some(JpegColor::Gray),
+        (3, 0) => Some(JpegColor::Rgb),
+        (3, _) => Some(JpegColor::YCbCr),
+        (4, 0) => Some(JpegColor::Cmyk),
+        (4, _) => Some(JpegColor::Ycck),
+        _ => None,
+    }
+}
+
+fn limits_of(limits: &Limits) -> pdfe_jpeg::Limits {
+    pdfe_jpeg::Limits {
+        max_output_bytes: limits.image_bytes,
+        coefficient_memory: limits.codec_memory,
+        max_scans: MAX_SCANS,
+    }
+}
+
+/// Число сканов фасада (Р13: «DCT — пределы фасада, `max_scans` 500»).
+const MAX_SCANS: u32 = 500;
+
+/// Сведения обхода маркеров до разжатия (ревью диффа шагов 4–5, пп. 2 и 8).
+#[derive(Debug, Default, PartialEq)]
+struct Markers {
+    /// Маркеров SOS до EOI.
+    scans: u64,
+    /// Первый SOF.
+    frame: Option<Frame>,
+}
+
+/// Ширина, высота и множители выборки (H, V) компонент из SOF.
+#[derive(Debug, Default, PartialEq)]
+struct Frame {
+    width: u32,
+    height: u32,
+    sampling: Vec<(u8, u8)>,
+}
+
+/// Обход маркеров JPEG (ITU-T T.81, B.1): сегменты с длиной; после SOS — энтропийные
+/// данные до ближайшего 0xFF, за которым не 0x00, не RST и не 0xFF. Счёт сканов — до
+/// EOI или конца данных. Линейно по входу.
+fn markers(data: &[u8]) -> Markers {
+    let mut out = Markers::default();
+    let byte = |i: usize| data.get(i).copied();
+    let mut pos = 0usize;
+    while let Some(start) = data
+        .get(pos..)
+        .and_then(|t| t.iter().position(|&b| b == 0xFF))
+    {
+        pos += start + 1;
+        // Заполнители 0xFF перед маркером.
+        while byte(pos) == Some(0xFF) {
+            pos += 1;
+        }
+        let Some(marker) = byte(pos) else { break };
+        pos += 1;
+        match marker {
+            0xD9 => break,
+            0x00 | 0x01 | 0xD0..=0xD8 => continue,
+            _ => {}
+        }
+        let (Some(hi), Some(lo)) = (byte(pos), byte(pos + 1)) else {
+            break;
+        };
+        let length = usize::from(u16::from_be_bytes([hi, lo]));
+        let segment = data.get(pos + 2..pos + length.max(2)).unwrap_or(&[]);
+        if matches!(marker, 0xC0..=0xCF)
+            && !matches!(marker, 0xC4 | 0xC8 | 0xCC)
+            && out.frame.is_none()
+        {
+            let get = |i: usize| segment.get(i).copied().unwrap_or(0);
+            let height = u32::from(u16::from_be_bytes([get(1), get(2)]));
+            let width = u32::from(u16::from_be_bytes([get(3), get(4)]));
+            let sampling = (0..usize::from(get(5)))
+                .map(|c| {
+                    let hv = get(6 + 3 * c + 1);
+                    (hv >> 4, hv & 0x0F)
+                })
+                .collect();
+            out.frame = Some(Frame {
+                width,
+                height,
+                sampling,
+            });
+        }
+        if marker == 0xDA {
+            out.scans += 1;
+        }
+        pos += length;
+        if marker == 0xDA {
+            // Энтропийные данные: 0xFF 0x00 и RST — внутри скана.
+            loop {
+                let Some(next) = data
+                    .get(pos..)
+                    .and_then(|t| t.iter().position(|&b| b == 0xFF))
+                else {
+                    return out;
+                };
+                pos += next;
+                match byte(pos + 1) {
+                    Some(0x00 | 0xD0..=0xD7) => pos += 2,
+                    Some(0xFF) => pos += 1,
+                    _ => break,
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Буфер коэффициентов libjpeg у многоскановых изображений (`jdcoefct.c`
+/// `jinit_d_coef_controller`, `jdinput.c` `initial_setup`, libjpeg-turbo 3.2.1): по
+/// компоненте ⌈W·Hᵢ/(8·Hmax)⌉ × ⌈H·Vᵢ/(8·Vmax)⌉ блоков, дополненных до кратных Hᵢ и
+/// Vᵢ, по 64 коэффициента в 2 байта.
+fn coefficient_bytes(frame: &Frame) -> u64 {
+    let Frame {
+        width,
+        height,
+        sampling,
+    } = frame;
+    let hmax = sampling
+        .iter()
+        .map(|s| u64::from(s.0))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let vmax = sampling
+        .iter()
+        .map(|s| u64::from(s.1))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let round_up = |v: u64, m: u64| v.div_ceil(m.max(1)) * m.max(1);
+    sampling
+        .iter()
+        .map(|&(h, v)| {
+            let (h, v) = (u64::from(h), u64::from(v));
+            let blocks_w = round_up((u64::from(*width) * h).div_ceil(8 * hmax), h);
+            let blocks_h = round_up((u64::from(*height) * v).div_ceil(8 * vmax), v);
+            blocks_w.saturating_mul(blocks_h).saturating_mul(128)
+        })
+        .fold(0u64, u64::saturating_add)
+}
+
+/// Отказ фасада. `output` — W·H·компоненты по заголовку: `need` предела `image_bytes`.
+/// Предел выхода фасад проверяет до разжатия; сканы — по ходу (`max_scans`); прочие
+/// пределы — память libjpeg (`codec_memory`), `need` — буфер коэффициентов `coefficients`.
+fn error_of(
+    error: pdfe_jpeg::Error,
+    limits: &Limits,
+    output: Option<u64>,
+    coefficients: u64,
+) -> Error {
+    match error.kind {
+        ErrorKind::Limit if error.message.contains("output") => limit(
+            "image_bytes",
+            output.unwrap_or(limits.image_bytes.saturating_add(1)),
+            limits.image_bytes,
+        ),
+        ErrorKind::Limit if error.message.contains("maximum scans") => {
+            limit("max_scans", u64::from(MAX_SCANS) + 1, u64::from(MAX_SCANS))
+        }
+        ErrorKind::Limit => limit(
+            "codec_memory",
+            coefficients.max(limits.codec_memory.saturating_add(1)),
+            limits.codec_memory,
+        ),
+        ErrorKind::Unsupported | ErrorKind::Usage => not_ready(format!("DCT: {}", error.message)),
+        _ => repair(format!(
+            "DCT: stream did not decompress, not drawn: {}",
+            error.message
+        )),
+    }
+}
+
+/// Разжатие: строки выхода libjpeg одним потоком, размер выхода. До разжатия в `work`
+/// (`image_work` страницы) списывается выход × число сканов: каждый скан libjpeg
+/// проходит весь буфер коэффициентов (ревью диффа шагов 4–5, п. 2); сканов больше
+/// `max_scans` — `Limit max_scans` по счёту маркеров, без разжатия.
+pub(crate) fn decode(
+    data: &[u8],
+    transform: Option<u8>,
+    limits: &Limits,
+    work: &mut Work,
+    notes: &mut Notes,
+) -> Result<(Vec<u8>, u32, u32), Error> {
+    let found = markers(data);
+    let coefficients = found.frame.as_ref().map_or(0, coefficient_bytes);
+    let header = pdfe_jpeg::read_header(data, &limits_of(limits))
+        .map_err(|e| error_of(e, limits, None, coefficients))?;
+    let output = u64::from(header.width)
+        .saturating_mul(u64::from(header.height))
+        .saturating_mul(u64::from(header.components));
+    if found.scans > u64::from(MAX_SCANS) {
+        return Err(limit("max_scans", found.scans, u64::from(MAX_SCANS)));
+    }
+    let need = output.saturating_mul(found.scans.max(1));
+    let left = work.left() as u64;
+    if need > left {
+        return Err(limit("image_work", need, left));
+    }
+    *work = Work::new(work.left() - need as usize);
+    if header.precision != 8 {
+        return Err(repair(format!(
+            "DCT: precision {} bits, not drawn (M3)",
+            header.precision
+        )));
+    }
+    let color = color_of(header.components, header.adobe_transform, transform)
+        .ok_or_else(|| not_ready(format!("DCT: {} components", header.components)))?;
+    let decoded = pdfe_jpeg::decode(data, &limits_of(limits), Some(color))
+        .map_err(|e| error_of(e, limits, Some(output), coefficients))?;
+    if decoded
+        .warning_codes
+        .contains(&pdfe_jpeg::warning_code_eof())
+    {
+        notes.not_ready("DCT: data truncated (JWRN_JPEG_EOF)");
+    }
+    if decoded
+        .warning_codes
+        .iter()
+        .any(|c| *c != pdfe_jpeg::warning_code_eof())
+    {
+        let first = decoded.warnings.first().cloned().unwrap_or_default();
+        notes.warn(format!("DCT: libjpeg warning (M3, class 2): {first}"));
+    }
+    Ok((decoded.data, decoded.width, decoded.height))
+}

@@ -1,0 +1,25 @@
+# Сверка битмапов глифов с gs (бриф S1-18, A5, шаг 2): `glyph_at` на пустой
+# пластине против пластины Black `tiffsep`, попиксельно. Кегли 6, 9, 12, 24,
+# 72 pt при 72, 300, 600 dpi; начала кратны 36 pt; матрица символа — диагональ.
+# Сначала три частых пути корпуса, затем прочие программы Р15.
+# путь	фикстура	вид	текст	ожидание
+cid-cff	cid-fdarray.cff	cid-cff	Hamgo0	совпал
+type1c-2048	type1c-2048.cff	cff	Hamgo0	совпал
+tt-nocmap	nocmap.ttf	tt	Hamgo0	совпал
+tt	pdfetest-sans.ttf	tt	Hamgo0	совпал
+tt-f1	f1-nobytecode.ttf	tt	Hamgo0	совпал
+tt-f2	f2-prep7.ttf	tt	Hamgo0	совпал
+tt-f3	f3-prep8.ttf	tt	Hamgo0	совпал
+tt-e15-glyph	e15-glyph-0x28.ttf	tt	nooo	совпал
+tt-e15-pop	e15-glyph-pop.ttf	tt	nooo	совпал
+tt-e15-prep	e15-prep-0x28.ttf	tt	nooo	совпал
+tt-tricky	tricky.ttf	tt	Hamgo0	совпал
+tt-fewhmetrics	fewhmetrics.ttf	tt	Hamgo0	совпал
+cff-nomatrix	cff-nomatrix.cff	cff	Hamgo0	совпал
+t1	t1.pfb	t1	Hamgoe	совпал
+otf-cff	otf-cff.otf	otf	Hamgo0	совпал
+otf-cid	otf-cid.otf	otf-cid	Hamgo0	совпал
+cid-tt	pdfetest-sans.ttf	cid-tt	Hamgo0	совпал
+cid-tt-f1	f1-nobytecode.ttf	cid-tt	Hamgo0	совпал
+cid-tt-f2	f2-prep7.ttf	cid-tt	Hamgo0	совпал
+cid-tt-f3	f3-prep8.ttf	cid-tt	Hamgo0	совпал

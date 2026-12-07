@@ -1,0 +1,7 @@
+# gs 10.08.0
+# команда: gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompressPages=false -dWriteObjStms=false -dWriteXRefStm=false -dOmitInfoDate -dOmitID -dOmitXMP -dMaxInlineImageSize=0 -dAutoFilterGrayImages=false -dGrayImageFilter=/FlateEncode -dDownsampleGrayImages=true -dGrayImageResolution=72 -dGrayImageDownsampleType=/Average -dGrayImageDownsampleThreshold=1.5 -o out.pdf in.pdf
+# случай: ramp9 2.25 Average 1.5
+# вход sha256: 849b1a19538629c5509c93a1ab03176363ab841e14afb27c801fcdf516950ece
+# выход: 2 2 1 8 
+
+Y]

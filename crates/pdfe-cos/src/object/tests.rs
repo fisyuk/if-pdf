@@ -1,0 +1,544 @@
+//! Разбор значений: ссылки, словари, повтор ключа, вложенность и ошибки значения.
+use super::*;
+use crate::ErrorKind;
+
+fn parse(source: &[u8]) -> Result<(Object, Vec<Warning>), Error> {
+    parse_with(source, &Limits::default())
+}
+
+fn parse_with(source: &[u8], limits: &Limits) -> Result<(Object, Vec<Warning>), Error> {
+    let mut values = Values::new(
+        Lexer::new(source, 0),
+        Some(ObjId::new(7, 0)),
+        limits,
+        |at| 100 + at,
+    );
+    let value = values.single()?;
+    Ok((value, values.warnings))
+}
+
+fn value(source: &[u8]) -> Object {
+    let (value, warnings) = parse(source).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    value
+}
+
+#[test]
+fn scalars_arrays_and_references() {
+    assert_eq!(value(b"null"), Object::Null);
+    assert_eq!(value(b" true "), Object::Bool(true));
+    assert_eq!(value(b"-12"), Object::Int(-12));
+    let Object::Real(real) = value(b"0.50") else {
+        panic!()
+    };
+    assert_eq!((real.lexeme(), real.value()), (&b"0.50"[..], 0.5));
+    assert_eq!(value(b"(a\\)b)"), Object::Str(b"a)b".to_vec()));
+    assert_eq!(value(b"<414>"), Object::Str(b"A@".to_vec()));
+    assert_eq!(value(b"/A#42"), Object::Name(Name::new("AB")));
+    assert_eq!(
+        value(b"[1 0 R 0 0 R 4294967295 65535 R 2 3]"),
+        Object::Array(vec![
+            Object::Ref(ObjId::new(1, 0)),
+            Object::Ref(ObjId::new(0, 0)),
+            Object::Ref(ObjId::new(u32::MAX, u16::MAX)),
+            Object::Int(2),
+            Object::Int(3),
+        ])
+    );
+    let Object::Dict(dict) = value(b"<</Type/Page/Kids[4 0 R]/N 1>>") else {
+        panic!()
+    };
+    assert_eq!(dict.len(), 3);
+    assert_eq!(dict.get(b"Type"), Some(&Object::Name(Name::new("Page"))));
+    assert_eq!(dict.get(b"N").and_then(Object::as_int), Some(1));
+    assert_eq!(dict.get(b"Missing"), None);
+}
+
+/// §7.3.7 нарушен, Ghostscript берёт первое значение: случай 2.
+#[test]
+fn duplicate_key_keeps_the_first_value_and_warns() {
+    let (value, warnings) = parse(b"<< /ca 0.2 /K [1] /ca 1 /K [2] >>").unwrap();
+    let dict = value.as_dict().unwrap();
+    assert_eq!(dict.len(), 2);
+    assert!(matches!(dict.get(b"ca"), Some(Object::Real(real)) if real.value() == 0.2));
+    assert_eq!(dict.get(b"K"), Some(&Object::Array(vec![Object::Int(1)])));
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0].code, "pdf.duplicate_key");
+    assert!(warnings[0].text.contains("/ca"), "{}", warnings[0]);
+    assert_eq!(warnings[0].object, Some(ObjId::new(7, 0)));
+    assert_eq!(warnings[0].offset, Some(100 + 18));
+    // Значение повтора разбирается: его ошибка — ошибка значения.
+    assert_eq!(
+        parse(b"<< /A 1 /A 1e0 >>").unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+}
+
+#[test]
+fn value_errors_carry_object_and_offset() {
+    for (source, at, text) in [
+        (&b"[1 18446744073386459286]"[..], 3, "i64"),
+        (
+            b"<< /Pg 18446744073386459286 0 R >>",
+            7,
+            "invalid reference",
+        ),
+        (b"<< /A#ZZ 1 >>", 3, "#xx"),
+        (b"/A#00B", 0, "#00"),
+        (b"[1e0]", 1, "1e0"),
+        (b"[1..0]", 1, "1..0"),
+        (b"[3 70000 R]", 1, "invalid reference"),
+        (b"[-1 0 R]", 1, "invalid reference"),
+        (b"{1}", 0, "curly"),
+        (b"[<4G>]", 1, "invalid character in a hexadecimal"),
+        (b"<< 1 2 >>", 3, "key"),
+        (b"<< /A >>", 3, "has no value"),
+        (b"[1 R]", 3, "R"),
+        (b"1 2", 2, "extra"),
+        (b"<< >> stream", 6, "stream"),
+        (b"", 0, "missing object value"),
+    ] {
+        let error = parse(source).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{source:?}");
+        assert_eq!(error.object, Some(ObjId::new(7, 0)), "{source:?}");
+        assert_eq!(error.offset, Some(100 + at), "{source:?}: {error}");
+        assert!(error.message.contains(text), "{source:?}: {error}");
+    }
+}
+
+#[test]
+fn nesting_deeper_than_64_is_a_limit() {
+    let nested = |depth: usize| [b"[".repeat(depth), b"1".to_vec(), b"]".repeat(depth)].concat();
+    value(&nested(64));
+    let error = parse(&nested(65)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert_eq!(error.offset, Some(100 + 64));
+}
+
+/// Повтор ключа ищется по множеству: словарь из 300 000 ключей с повтором в конце
+/// разбирается за линейное время, а не за квадратичное (принцип 7).
+#[test]
+fn large_dictionaries_are_parsed_in_linear_time() {
+    const KEYS: usize = 300_000;
+    let mut source = b"<<".to_vec();
+    for key in 0..KEYS {
+        source.extend_from_slice(format!("/K{key} {key} ").as_bytes());
+    }
+    source.extend_from_slice(b"/K0 1 >>");
+    let started = std::time::Instant::now();
+    let (value, warnings) = parse(&source).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(value.as_dict().unwrap().len(), KEYS);
+    assert_eq!(value.as_dict().unwrap().get(b"K0"), Some(&Object::Int(0)));
+    assert_eq!(warnings.len(), 1);
+    assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
+}
+
+/// Предел элементов одного массива или словаря — `Limit` со смещением элемента.
+#[test]
+fn items_beyond_the_limit_are_a_limit() {
+    let limits = Limits {
+        items: 3,
+        ..Limits::default()
+    };
+    parse_with(b"[1 2 3]", &limits).unwrap();
+    parse_with(b"<</A 1/B 2/C 3>>", &limits).unwrap();
+    for (source, at) in [(&b"[1 2 3 4]"[..], 7), (b"<</A 1/B 2/C 3/D 4>>", 14)] {
+        let error = parse_with(source, &limits).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Limit, "{source:?}");
+        assert_eq!(error.offset, Some(100 + at), "{source:?}");
+    }
+}
+
+/// `Limits::value_items` — сумма элементов массивов и пар словарей всего значения,
+/// граница включительно; сверх — `Limit` с объектом и смещением элемента (S1-11, п. 12).
+#[test]
+fn value_items_bound_the_whole_value() {
+    let limits = Limits {
+        value_items: 6,
+        ..Limits::default()
+    };
+    // Ровно 6: массив из 6 элементов; 2 + 4 во вложенных; 2 пары и 4 элемента.
+    parse_with(b"[1 2 3 4 5 6]", &limits).unwrap();
+    parse_with(b"[[1 2] [3 4]]", &limits).unwrap();
+    parse_with(b"<</A [1 2] /B [3 4]>>", &limits).unwrap();
+    // Повтор ключа тоже разбирается и считается.
+    parse_with(b"<</A 1 /A 2 /A 3 /A 4 /A 5 /A 6>>", &limits).unwrap();
+    for (source, at) in [
+        (&b"[1 2 3 4 5 6 7]"[..], 13),
+        (b"[[1 2] [3 4 5]]", 12),
+        (b"<</A [1 2] /B [3 4 5]>>", 19),
+    ] {
+        let error = parse_with(source, &limits).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Limit, "{source:?}");
+        assert!(
+            error.message.contains("too many elements in a PDF value"),
+            "{error}"
+        );
+        assert_eq!(error.object, Some(ObjId::new(7, 0)), "{source:?}");
+        assert_eq!(error.offset, Some(100 + at), "{source:?}");
+    }
+}
+
+/// Массив ровно из `value_items` элементов по умолчанию (1 000 000) принимается.
+#[test]
+fn an_array_of_exactly_value_items_is_accepted() {
+    let limits = Limits::default();
+    let mut source = b"[".to_vec();
+    source.extend(b"0 ".repeat(limits.value_items));
+    source.push(b']');
+    let (value, _) = parse_with(&source, &limits).unwrap();
+    let Object::Array(items) = value else {
+        panic!("не массив")
+    };
+    assert_eq!(items.len(), limits.value_items);
+    let mut over = b"[[0] ".to_vec();
+    over.extend(b"0 ".repeat(limits.value_items - 1));
+    over.push(b']');
+    assert_eq!(
+        parse_with(&over, &limits).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}
+
+/// Индекс большого словаря находит то же, что перебор пар: каждый ключ — значение
+/// первого вхождения, чужой ключ — ничего. Границы индекса — 31, 32 и 33 пары.
+#[test]
+fn a_large_dictionary_finds_every_key_like_a_small_one() {
+    for pairs in [1usize, 31, 32, 33, 200] {
+        let mut source = b"<<".to_vec();
+        // Ключи не по порядку и разной длины; повтор первого ключа в конце.
+        for key in (0..pairs).rev() {
+            source.extend_from_slice(format!("/K{} {key} ", key * 7919 % 1000).as_bytes());
+        }
+        source.extend_from_slice(format!("/K{} -1 >>", (pairs - 1) * 7919 % 1000).as_bytes());
+        let (value, warnings) = parse(&source).unwrap();
+        let dict = value.as_dict().unwrap();
+        assert_eq!(dict.len(), pairs);
+        assert_eq!(warnings.len(), 1);
+        for (name, object) in dict.iter() {
+            assert_eq!(dict.get(name.as_bytes()), Some(object), "{pairs}");
+        }
+        for absent in [&b""[..], b"K", b"K1000", b"K00", b"k0", b"\xff"] {
+            let by_pairs = dict
+                .iter()
+                .find(|(name, _)| name.as_bytes() == absent)
+                .map(|(_, object)| object);
+            assert_eq!(dict.get(absent), by_pairs, "{pairs}");
+        }
+    }
+}
+
+/// Поиск ключа в большом словаре — за O(log n): 20 000 поисков в словаре из 300 000
+/// пар. Перебором это 3·10⁹ сравнений имён.
+#[test]
+fn key_lookup_in_a_large_dictionary_is_logarithmic() {
+    const KEYS: usize = 300_000;
+    let mut source = b"<<".to_vec();
+    for key in 0..KEYS {
+        source.extend_from_slice(format!("/K{key:07} {key} ").as_bytes());
+    }
+    source.extend_from_slice(b">>");
+    let (value, _) = parse(&source).unwrap();
+    let dict = value.as_dict().unwrap();
+    let started = std::time::Instant::now();
+    for lookup in 0..20_000usize {
+        let key = KEYS - 1 - lookup;
+        let name = format!("K{key:07}");
+        assert_eq!(dict.get(name.as_bytes()), Some(&Object::Int(key as i64)));
+    }
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
+}
+
+/// Цитата ключа в тексте предупреждения — не длиннее 64 байт (перепроверка ревью диффа
+/// S1-11): ключ из 64 байт — целиком; из 65 и из 1 000 000 — первые 64 байта, «…» и
+/// полная длина; символ UTF-8 на границе не режется.
+#[test]
+fn a_long_duplicate_key_is_quoted_with_its_length() {
+    let warned = |key: &str| {
+        let source = format!("<< /{key} 1 /{key} 2 >>");
+        let (_, warnings) = parse(source.as_bytes()).unwrap();
+        assert_eq!(warnings[0].code, "pdf.duplicate_key");
+        warnings[0].text.clone()
+    };
+    let whole = "K".repeat(64);
+    assert!(warned(&whole).contains(&format!("/{whole} ")));
+    for len in [65, 1_000_000] {
+        let text = warned(&"K".repeat(len));
+        assert!(
+            text.contains(&format!("/{}… ({len} bytes) ", "K".repeat(64))),
+            "{text}"
+        );
+        assert!(text.len() < 200, "{}", text.len());
+    }
+    // 1 + 40 × 2 байта: 65-й байт — продолжение «Ж», цитата — «K» и 31 «Ж».
+    let text = warned(&format!("K{}", "Ж".repeat(40)));
+    assert!(
+        text.contains(&format!("/K{}… (81 bytes) ", "Ж".repeat(31))),
+        "{text}"
+    );
+}
+
+/// Предупреждений о повторе ключа в одном значении — не больше 16, остальные — в одном
+/// сводном с тем же кодом и их числом (перепроверка ревью диффа S1-11, `b13`).
+#[test]
+fn duplicate_key_warnings_are_capped_per_value() {
+    for repeats in [16, 17, 1_000] {
+        let source = format!("<< /A 0 {}>>", "/A 1 ".repeat(repeats));
+        let (value, warnings) = parse(source.as_bytes()).unwrap();
+        assert_eq!(value.as_dict().unwrap().len(), 1);
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| warning.code == "pdf.duplicate_key")
+        );
+        assert_eq!(warnings.len(), repeats.min(16) + usize::from(repeats > 16));
+        if repeats > 16 {
+            let summary = &warnings.last().unwrap().text;
+            assert!(
+                summary.contains(&format!(": {};", repeats - 16)),
+                "{summary}"
+            );
+        }
+    }
+}
+
+fn first_operand(source: &[u8]) -> (Result<(Object, Vec<Warning>), Error>, usize) {
+    let mut lexer = Lexer::new(source, 0);
+    let token = lexer.next().unwrap().unwrap();
+    let result = operand(&mut lexer, token, &Limits::default());
+    (result, lexer.position())
+}
+
+/// Операнд содержимого разбирается по правилам значений (бриф S1-12, п. 11): то же
+/// значение, что у `Values`, и лексер стоит за операндом.
+#[test]
+fn operands_follow_the_value_rules() {
+    for source in [
+        &b"0.5 g"[..],
+        b"<</MCID 0 /A [1 (x) <41>]>> BDC",
+        b"[(A) -120 (B)] TJ",
+        b"<</W 2 /H 2 /CS /G>> pop",
+        b"true x",
+    ] {
+        let (result, position) = first_operand(source);
+        let (object, warnings) = result.unwrap();
+        assert!(warnings.is_empty());
+        let end = source.iter().rposition(|byte| *byte == b' ').unwrap();
+        assert_eq!(position, end, "{}", String::from_utf8_lossy(source));
+        let (expected, _) = parse(&source[..end]).unwrap();
+        assert_eq!(object, expected);
+    }
+}
+
+/// Повтор ключа — первое значение и `pdf.duplicate_key` со смещением в срезе;
+/// пределы `items` и `depth` — `Limit`, как у значений объектов.
+#[test]
+fn operand_duplicates_and_limits() {
+    let (result, _) = first_operand(b"<</A 1 /A 2>> BDC");
+    let (object, warnings) = result.unwrap();
+    assert_eq!(object.as_dict().unwrap().get(b"A"), Some(&Object::Int(1)));
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].code, "pdf.duplicate_key");
+    assert_eq!((warnings[0].object, warnings[0].offset), (None, Some(7)));
+
+    let limits = Limits {
+        items: 3,
+        ..Limits::default()
+    };
+    let mut lexer = Lexer::new(b"[1 2 3 4] TJ", 0);
+    let token = lexer.next().unwrap().unwrap();
+    let error = operand(&mut lexer, token, &limits).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+
+    let deep = format!("{}{} x", "[".repeat(70), "]".repeat(70));
+    let (result, _) = first_operand(deep.as_bytes());
+    assert_eq!(result.unwrap_err().kind, ErrorKind::Limit);
+
+    let (result, position) = first_operand(b"[1 2");
+    assert_eq!(result.unwrap_err().kind, ErrorKind::Malformed);
+    assert_eq!(position, 4);
+}
+
+/// Цитата байтов файла — публичная: до 64 байт как есть, длиннее — 64 байта и длина.
+#[test]
+fn quote_is_public_and_bounded() {
+    assert_eq!(crate::quote(b"SpotA"), "SpotA");
+    let long = crate::quote(&[b'x'; 100]);
+    assert_eq!(long, format!("{}… (100 bytes)", "x".repeat(64)));
+}
+
+fn real(lexeme: &[u8]) -> Real {
+    let Object::Real(real) = value(lexeme) else {
+        panic!("{}", String::from_utf8_lossy(lexeme))
+    };
+    real
+}
+
+/// `Real::gs`: примеры `research/21` §1.1 и §9.3 (B01, B21, B22) — замеры gs.
+#[test]
+fn gs_reading_examples() {
+    assert_eq!(real(b"1000010.97").gs(), (1_000_011.0, false));
+    let (value, beyond) = real(b"1000010.90").gs();
+    assert_eq!((f64::from(value), beyond), (1_000_010.875, false));
+    assert_eq!(real(b"10.001953125").gs(), (10.0 + 1.0 / 512.0, false));
+    // MediaBox `71.84` — 71,83999634 (§1.1).
+    let (value, beyond) = real(b"71.84").gs();
+    assert!(!beyond);
+    assert!((f64::from(value) - 71.839_996_34).abs() < 5e-9, "{value}");
+    assert_eq!(real(b"-0.5").gs(), (-0.5, false));
+    assert_eq!(real(b".5").gs(), (0.5, false));
+    assert_eq!(real(b"+5.").gs(), (5.0, false));
+}
+
+/// Длинные дроби (`research/23` §5.1, замер gs): u = ⌊v·65535⌋ — 4625 у `0.070588235`
+/// и 5140 у `0.078431373`; у `f32` от точного `0.070588235` — 4626. `0.261699855` и
+/// `0.261715114` — u 17 150 и 17 151 (`research/21` §6, H22, H23).
+#[test]
+fn gs_reading_long_fractions() {
+    let u = |lexeme: &[u8]| (f64::from(real(lexeme).gs().0) * 65535.0).floor() as u32;
+    assert_eq!(u(b"0.070588235"), 4625);
+    assert_eq!(u(b"0.078431373"), 5140);
+    assert_eq!(u(b"0.261699855"), 17150);
+    assert_eq!(u(b"0.261715114"), 17151);
+    let exact = (0.070_588_235f64 as f32, false);
+    assert_ne!(real(b"0.070588235").gs(), exact);
+    assert_eq!((f64::from(exact.0) * 65535.0).floor(), 4626.0);
+}
+
+/// Целая часть знаковая 32-битная (бриф S1-14, Р15): от 2³¹ — предел gs, значение по
+/// стандарту.
+#[test]
+fn gs_reading_limits() {
+    assert_eq!(
+        real(b"2147483647.5").gs(),
+        (2_147_483_647.5f64 as f32, false)
+    );
+    assert!(!real(b"-2147483647.25").gs().1);
+    for lexeme in [
+        &b"2147483648.5"[..],
+        b"-2147483648.0",
+        b"3000000000.5",
+        b"4294967296.0",
+        b"4294967306.0",
+        b"123450000000000000000678.5",
+    ] {
+        let real = real(lexeme);
+        assert_eq!(real.gs(), (real.value() as f32, true), "{real:?}");
+    }
+    // Ведущие нули целой части не в счёт.
+    assert_eq!(real(b"0000000000002.5").gs(), (2.5, false));
+}
+
+/// Лексема вещественного: знак, цифры до точки, точка, цифры после (бриф S1-37, B3).
+fn random_real(state: &mut u64) -> Vec<u8> {
+    let mut next = || {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    };
+    let mut out = Vec::new();
+    match next() % 3 {
+        0 => out.push(b'-'),
+        1 => out.push(b'+'),
+        _ => {}
+    }
+    // чаще короткие, иногда длинные (за 2⁵³, больше 22 цифр после точки, лексема > 22 байт)
+    let long = next() % 8 == 0;
+    let int_digits = (next() % if long { 26 } else { 7 }) as usize;
+    let frac_digits = (next() % if long { 30 } else { 7 }) as usize;
+    let zeros = next() % 4 == 0;
+    for i in 0..int_digits {
+        let digit = if zeros && i == 0 { 0 } else { next() % 10 };
+        out.push(b'0' + digit as u8);
+    }
+    out.push(b'.');
+    for _ in 0..frac_digits {
+        out.push(b'0' + (next() % 10) as u8);
+    }
+    if int_digits + frac_digits == 0 {
+        out.push(b'0' + (next() % 10) as u8);
+    }
+    out
+}
+
+/// Быстрый разбор вещественного (S1-37, Р8): побитно то же `f64`, что `str::parse`, та же
+/// лексема и то же `Real::gs` — у значения из разбора и у быстрого пути отдельно.
+#[test]
+fn real_fast_path_equals_parse() {
+    let fixed: [&[u8]; 12] = [
+        b".5",
+        b"5.",
+        b"-.25",
+        b"+.5",
+        b"-0.0",
+        b"0.",
+        b"-0.",
+        b"9007199254740991.5",
+        b"900719925474099.1",
+        b"0.0000000000000000000001",
+        b"1.00000000000000000000001",
+        b"-123456789012345678901234567890.123456789",
+    ];
+    let mut state = 0x5137_0008u64;
+    let mut fast = 0usize;
+    let total = 1_000_000usize;
+    for case in 0..total + fixed.len() {
+        let lexeme = match fixed.get(case) {
+            Some(lexeme) => lexeme.to_vec(),
+            None => random_real(&mut state),
+        };
+        let text = std::str::from_utf8(&lexeme).unwrap();
+        let want: f64 = text.parse().unwrap();
+        if let Some(got) = crate::lexer::exact_real(&lexeme) {
+            fast += 1;
+            assert_eq!(got.to_bits(), want.to_bits(), "{text}");
+        }
+        assert_eq!(
+            crate::lexer::real(&lexeme).unwrap().to_bits(),
+            want.to_bits(),
+            "{text}"
+        );
+        let parsed = real(&lexeme);
+        assert_eq!(parsed.value().to_bits(), want.to_bits(), "{text}");
+        assert_eq!(parsed.lexeme(), &lexeme[..], "{text}");
+        let (gs, beyond) = gs_real(&lexeme).unwrap_or((want as f32, true));
+        let (got, got_beyond) = parsed.gs();
+        assert_eq!(
+            (got.to_bits(), got_beyond),
+            (gs.to_bits(), beyond),
+            "{text}"
+        );
+    }
+    assert!(fast > total / 2, "быстрым путём {fast} из {total}");
+}
+
+/// Лексема в самом `Real` и в куче: та же лексема, то же сравнение и тот же `Debug`, что у
+/// прежней лексемы `Vec<u8>`.
+#[test]
+fn real_lexeme_short_and_long_compare_and_print_as_bytes() {
+    for lexeme in [
+        &b"1.5"[..],
+        b"-1234567890.12345678901",
+        b"-1234567890.123456789012",
+    ] {
+        let a = real(lexeme);
+        assert_eq!(a.lexeme(), lexeme);
+        assert_eq!(a, real(lexeme));
+        assert_ne!(a, real(b"2.5"));
+        let bytes: Vec<String> = lexeme.iter().map(u8::to_string).collect();
+        let want = format!(
+            "Real {{ lexeme: [{}], value: {:?} }}",
+            bytes.join(", "),
+            a.value()
+        );
+        assert_eq!(format!("{a:?}"), want);
+    }
+    let made = Real::new(0.1 + 0.2).unwrap();
+    assert_eq!(made.lexeme(), b"0.30000000000000004");
+    let long = Real::new(1e300).unwrap();
+    assert_eq!(long.lexeme().len(), 303);
+    assert_eq!(long.value(), 1e300);
+}

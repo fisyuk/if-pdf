@@ -1,0 +1,307 @@
+//! Модель и полная запись починенного входа по списку файлов (бриф S1-61, П2, шаг 7;
+//! проверка (д)).
+//!
+//! Запуск: `cargo run --release -p pdfe-model --example s161_doc -- <набор> <список>`.
+//! Набор: `off` — `Repair::off()`, `gs` — `Repair::gs()`, `safe` — `gs()` без видов со знаком
+//! «да» в столбце «Выбор». Список — строки «путь» или «путь<TAB>метка»; метка пишется
+//! вместо пути. На файл — строка JSON в stdout в порядке списка:
+//!
+//! - `file`; `open` — итог `File::open_with` (`ok`, код ошибки, `io`, `panic`); `xref_zero` —
+//!   число предупреждений `pdf.xref_zero` открытия;
+//! - `model` — итог `Document::open_with` с тем же набором, у отказа — `model_message`;
+//! - `save` — итог `Store::from_file(file).save(&SaveOptions::default())`: `ok` и `sha`
+//!   (SHA-256 байтов выхода) или код ошибки и `save_message`;
+//! - у записанного — сверка значений: выход открывается `File::open` (`off()`); для каждого
+//!   номера входа, чей `get` даёт тело, `get` выхода с поколением записи выхода (Т10) даёт
+//!   то же значение, у потока — те же данные и словарь без `/Length`. `checked` — сверено,
+//!   `unreadable` — номера входа с ошибкой `get` по виду записи (`direct`, `packed`, `zero`),
+//!   `differ` и `missing` — номера (не больше десяти), `missing_kinds` — вид пропавших: `objstm`, `xref`, `lin` (словарь
+//!   линеаризации), `zero` (запись со смещением 0), `other`; `reopen` — отказ открыть выход.
+//!
+//! JSON собирается вручную: новых зависимостей нет.
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use pdfe_cos::{Body, Bytes, Entry, File, Limits, ObjId, Object, Repair, SaveOptions, Store};
+use pdfe_model::Document;
+use sha2::{Digest, Sha256};
+
+/// Номеров в списках `differ` и `missing` — не больше.
+const SHOWN: usize = 10;
+
+fn main() {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let repair = match args.first().map(String::as_str) {
+        Some("off") => Repair::off(),
+        Some("gs") => Repair::gs(),
+        Some("safe") => Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice())),
+        _ => usage(),
+    };
+    let Some(list) = args.get(1) else { usage() };
+    let text = match std::fs::read_to_string(list) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("{list}: {error}");
+            std::process::exit(2);
+        }
+    };
+    // Паника — строка итога `panic`, а не обрыв прогона; её текст в stderr не нужен.
+    std::panic::set_hook(Box::new(|_| {}));
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let (path, label) = line.split_once('\t').unwrap_or((line, line));
+        let row = one(path, label, repair);
+        if writeln!(out, "{row}").is_err() {
+            return;
+        }
+    }
+}
+
+fn usage() -> ! {
+    eprintln!("использование: s161_doc <off|gs|safe> <список>");
+    std::process::exit(2);
+}
+
+/// Строка JSON одного файла.
+fn one(path: &str, label: &str, repair: Repair) -> String {
+    let mut row = String::from("{\"file\":");
+    string(&mut row, label);
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => Bytes::from(bytes),
+        Err(_) => {
+            row.push_str(",\"open\":\"io\"}");
+            return row;
+        }
+    };
+    let limits = Limits::default();
+    let input = bytes.clone();
+    let model = catch_unwind(AssertUnwindSafe(|| {
+        Document::open_with(input, &limits, repair).map(|_| ())
+    }));
+    let opened = catch_unwind(AssertUnwindSafe(|| {
+        File::open_with(bytes.clone(), &limits, repair)
+    }));
+    let file = match opened {
+        Ok(Ok(file)) => file,
+        Ok(Err(error)) => {
+            row.push_str(",\"open\":");
+            string(&mut row, error.code());
+            push_model(&mut row, model);
+            row.push('}');
+            return row;
+        }
+        Err(_) => {
+            row.push_str(",\"open\":\"panic\"");
+            push_model(&mut row, model);
+            row.push('}');
+            return row;
+        }
+    };
+    let zeros = file
+        .warnings()
+        .iter()
+        .filter(|warning| warning.code == "pdf.xref_zero")
+        .count();
+    let _ = write!(row, ",\"open\":\"ok\",\"xref_zero\":{zeros}");
+    push_model(&mut row, model);
+    let saved = catch_unwind(AssertUnwindSafe(|| {
+        let input = File::open_with(bytes.clone(), &limits, repair)?;
+        Store::from_file(input).save(&SaveOptions::default())
+    }));
+    match saved {
+        Ok(Ok(saved)) => {
+            row.push_str(",\"save\":\"ok\",\"sha\":\"");
+            row.push_str(&hex(&Sha256::digest(&saved.bytes[..])));
+            row.push('"');
+            match catch_unwind(AssertUnwindSafe(|| compare(&file, saved.bytes, &limits))) {
+                Ok(Ok(report)) => report.push(&mut row),
+                Ok(Err(error)) => {
+                    row.push_str(",\"reopen\":");
+                    string(&mut row, &format!("{}: {}", error.code(), error.message));
+                }
+                Err(_) => row.push_str(",\"reopen\":\"panic\""),
+            }
+        }
+        Ok(Err(error)) => {
+            row.push_str(",\"save\":");
+            string(&mut row, error.code());
+            row.push_str(",\"save_message\":");
+            string(&mut row, &error.message);
+        }
+        Err(_) => row.push_str(",\"save\":\"panic\""),
+    }
+    row.push('}');
+    row
+}
+
+/// Итог модели: `ok`, код ошибки с текстом или `panic`.
+fn push_model(row: &mut String, model: std::thread::Result<Result<(), pdfe_cos::Error>>) {
+    match model {
+        Ok(Ok(())) => row.push_str(",\"model\":\"ok\""),
+        Ok(Err(error)) => {
+            row.push_str(",\"model\":");
+            string(row, error.code());
+            row.push_str(",\"model_message\":");
+            string(row, &error.message);
+        }
+        Err(_) => row.push_str(",\"model\":\"panic\""),
+    }
+}
+
+/// Сверка значений входа и выхода.
+#[derive(Default)]
+struct Report {
+    checked: usize,
+    unreadable: BTreeMap<&'static str, usize>,
+    differ: Vec<u32>,
+    missing: Vec<u32>,
+    kinds: BTreeMap<&'static str, usize>,
+}
+
+impl Report {
+    fn push(&self, row: &mut String) {
+        let _ = write!(
+            row,
+            ",\"checked\":{},\"differ_count\":{},\"missing_count\":{}",
+            self.checked,
+            self.differ.len(),
+            self.missing.len()
+        );
+        for (key, numbers) in [("differ", &self.differ), ("missing", &self.missing)] {
+            let shown = numbers
+                .iter()
+                .take(SHOWN)
+                .map(u32::to_string)
+                .collect::<Vec<_>>();
+            let _ = write!(row, ",\"{key}\":[{}]", shown.join(","));
+        }
+        counts(row, "missing_kinds", &self.kinds);
+        counts(row, "unreadable", &self.unreadable);
+    }
+}
+
+/// Поле JSON `"key":{вид:число}`.
+fn counts(row: &mut String, key: &str, map: &BTreeMap<&'static str, usize>) {
+    let _ = write!(row, ",\"{key}\":{{");
+    for (at, (kind, count)) in map.iter().enumerate() {
+        if at > 0 {
+            row.push(',');
+        }
+        string(row, kind);
+        let _ = write!(row, ":{count}");
+    }
+    row.push('}');
+}
+
+/// Номера входа с телом против выхода, открытого `off()`.
+fn compare(input: &File, output: Bytes, limits: &Limits) -> Result<Report, pdfe_cos::Error> {
+    let output = File::open(output, limits)?;
+    let mut report = Report::default();
+    for (&num, entry) in &input.index().entries {
+        let r#gen = match entry {
+            Entry::Direct { r#gen, .. } | Entry::ZeroOffset { r#gen } => *r#gen,
+            Entry::Packed { .. } => 0,
+            Entry::Free { .. } | Entry::Service { .. } => continue,
+        };
+        let before = match input.get(ObjId::new(num, r#gen)) {
+            Ok(Some(parsed)) => parsed,
+            Ok(None) => continue,
+            Err(_) => {
+                let kind = match entry {
+                    Entry::Packed { .. } => "packed",
+                    Entry::ZeroOffset { .. } => "zero",
+                    _ => "direct",
+                };
+                *report.unreadable.entry(kind).or_insert(0) += 1;
+                continue;
+            }
+        };
+        let out_gen = match output.index().entries.get(&num) {
+            Some(Entry::Direct { r#gen, .. }) => Some(*r#gen),
+            Some(Entry::Packed { .. }) => Some(0),
+            _ => None,
+        };
+        let after = out_gen.and_then(|r#gen| output.get(ObjId::new(num, r#gen)).ok().flatten());
+        let Some(after) = after else {
+            report.missing.push(num);
+            *report
+                .kinds
+                .entry(missing_kind(entry, &before.body))
+                .or_insert(0) += 1;
+            continue;
+        };
+        report.checked += 1;
+        if !same(&before.body, &after.body) {
+            report.differ.push(num);
+        }
+    }
+    Ok(report)
+}
+
+/// Вид пропавшего в выходе номера.
+fn missing_kind(entry: &Entry, body: &Body) -> &'static str {
+    if matches!(entry, Entry::ZeroOffset { .. }) {
+        return "zero";
+    }
+    let dict = match body {
+        Body::Stream(stream) => &stream.dict,
+        Body::Object(Object::Dict(dict)) => dict,
+        Body::Object(_) => return "other",
+    };
+    let is = |name: &[u8]| matches!(dict.get(b"Type"), Some(Object::Name(found)) if found.as_bytes() == name);
+    if is(b"ObjStm") {
+        "objstm"
+    } else if is(b"XRef") {
+        "xref"
+    } else if dict.get(b"Linearized").is_some() {
+        "lin"
+    } else {
+        "other"
+    }
+}
+
+/// Одно значение: объект — равенство; поток — данные и словарь без `/Length`.
+fn same(before: &Body, after: &Body) -> bool {
+    match (before, after) {
+        (Body::Object(left), Body::Object(right)) => left == right,
+        (Body::Stream(left), Body::Stream(right)) => {
+            let entries = |dict: &pdfe_cos::Dict| {
+                let mut entries = dict
+                    .iter()
+                    .filter(|(key, _)| key.as_bytes() != b"Length")
+                    .map(|(key, value)| (key.as_bytes().to_vec(), value.clone()))
+                    .collect::<Vec<_>>();
+                entries.sort_by(|left, right| left.0.cmp(&right.0));
+                entries
+            };
+            left.data[..] == right.data[..] && entries(&left.dict) == entries(&right.dict)
+        }
+        _ => false,
+    }
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
+/// Строка JSON (RFC 8259): кавычка, обратная черта и управляющие — экранированы.
+fn string(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            ch if u32::from(ch) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(ch));
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+}

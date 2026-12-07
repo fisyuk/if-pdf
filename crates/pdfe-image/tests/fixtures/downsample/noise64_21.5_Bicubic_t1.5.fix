@@ -1,0 +1,8 @@
+# gs 10.08.0
+# ΠΊΠΎΠΌΠ°Π½Π΄Π°: gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompressPages=false -dWriteObjStms=false -dWriteXRefStm=false -dOmitInfoDate -dOmitID -dOmitXMP -dMaxInlineImageSize=0 -dAutoFilterGrayImages=false -dGrayImageFilter=/FlateEncode -dDownsampleGrayImages=true -dGrayImageResolution=72 -dGrayImageDownsampleType=/Bicubic -dGrayImageDownsampleThreshold=1.5 -o out.pdf in.pdf
+# ΡΠ»ΡƒΡ‡Π°ΠΉ: noise64 21.5 Bicubic 1.5
+# Π²Ρ…ΠΎΠ΄ sha256: 87fe93542cf7527efe602558441a8cec555edcc8ab0b267b331ba5c727ffe606
+# Π²Ρ‹Ρ…ΠΎΠ΄: 21 21 1 8 FlateDecode
+
+'2DKYht~‹—Ά¬΄ΔΦίκχ%3DL\hq€•΅­ΈΒΥίλτ%6?IXer{‹“¬»ΗΣΪμυ(5@OWdo|†”­ΈΘΡίκυ(4@NZhp|‡•¤―¶ΗΠένχ
+%2DOYbn‡’£±·ΕΠέπχ*4?LYfo|’­ΊΔΥΰλψ)3>JZhp|‹“ ―»ΗΡίνυ(5=KYer{†”Ά°ΏΘΤίιπ*2AKXgu­ΌΚΠΰισ(3DLUao}‡¥²ΌΖΤάιψ*3=JZgnz™¤±ΉΛΣάνφ(0=IXdl}—Ά―µΒΣήμτ%4>IXen~‹΅®ΉΕΣένσ )4AMWgq£¬ΈΘÒΰοφ'2AKSfs€• ®ΊΘΡάλυ'0AQYgs•΅°ΊΗΡΫιυ!+/@JUcp}‰•΅―ΌΗΡίλσ)7?JZco‰–¤®ΈΖΟΪκψ '4@O[do|‡—£­·ΗÒάκυ'4=LWbs~•£―·ΖΥήλτ

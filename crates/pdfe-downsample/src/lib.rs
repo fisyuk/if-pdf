@@ -1,0 +1,387 @@
+//! Downsampling and recompression of the document images (brief S1-56, part 2).
+//!
+//! An image changes only if it is downsampled or explicitly asked to be recompressed; one
+//! result per object, by the lowest resolution among all its drawings (T1);
+//! a changed one is written in place of the former object, the rest byte for byte (principles 1, 3,
+//! 5).
+//! The plan has no behavioural defaults (decision 2026-12-02): the CLI fills in the gs values.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::collections::BTreeSet;
+//!
+//! use pdfe_downsample::{
+//!     ClassEncode, ClassRule, Downsample, ImagePlan, Kind, Limits, MonoEncode, MonoRule,
+//!     Recompress, Reencode,
+//! };
+//! use pdfe_model::{Bytes, Document, SaveOptions};
+//!
+//! let bytes = std::fs::read("input.pdf")?;
+//! let mut doc = Document::open(Bytes::from(bytes), &pdfe_model::Limits::default())?;
+//! // Colour and gray images at 1.5 times 150 ppi or above go to 150 ppi, bicubic, Flate.
+//! let class = ClassRule {
+//!     downsample: Some(Downsample {
+//!         target: 150.0,
+//!         threshold: 1.5,
+//!         kind: Kind::Bicubic,
+//!     }),
+//!     encode: ClassEncode::Flate,
+//!     depth: None,
+//!     recompress: Recompress::Off,
+//! };
+//! let plan = ImagePlan {
+//!     color: class.clone(),
+//!     gray: class,
+//!     mono: MonoRule {
+//!         downsample: None,
+//!         encode: MonoEncode::Ccitt,
+//!     },
+//!     reencode_dct: Reencode::Off,
+//!     reencode_jpx: false,
+//!     skip: BTreeSet::new(),
+//! };
+//! let report = pdfe_downsample::run(&mut doc, &plan, &Limits::default())?;
+//! println!("{} images replaced", report.replaced.len());
+//! let saved = doc.save(&SaveOptions::default())?;
+//! std::fs::write("output.pdf", &*saved.bytes)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+use std::collections::BTreeSet;
+use std::fmt;
+
+use pdfe_model::{Document, ObjId};
+
+pub use pdfe_image::encode::Dct;
+pub use pdfe_jpeg::Subsampling;
+
+mod decide;
+mod inline;
+mod plan;
+mod scan;
+mod write;
+
+/// Error codes of `run` (brief S1-56, P2, 'API').
+pub mod codes {
+    /// Invalid plan: `target` ≤ 0, `depth` not 1, 2, 4, 8, `scale` outside 1…5000.
+    pub const IMAGE_PLAN: &str = "transform.image_plan";
+    /// A `Limits` limit.
+    pub const LIMIT: &str = "transform.limit";
+    /// An inline image reads back differently from what was written (a code error, T10).
+    pub const IMAGE_INLINE: &str = "transform.image_inline";
+}
+
+/// Plan of the image step: class rules (T4), recompression without downsampling (T8),
+/// numbers that are not touched (T16). There are no defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImagePlan {
+    pub color: ClassRule,
+    pub gray: ClassRule,
+    pub mono: MonoRule,
+    /// Recompress DCT without downsampling (T8).
+    pub reencode_dct: Reencode,
+    /// Rewrite JPX without downsampling (T8, T9).
+    pub reencode_jpx: bool,
+    /// Object numbers that `run` does not touch (flattened by S1-59, 'Junction', item 4).
+    pub skip: BTreeSet<ObjId>,
+}
+
+/// Rule of class C or G.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassRule {
+    /// Downsampling; `None` means do not downsample.
+    pub downsample: Option<Downsample>,
+    /// Filter of the rewritten images of the class (T7).
+    pub encode: ClassEncode,
+    /// Bit depth of the downsampled ones (1, 2, 4, 8); `None` is the bit depth of the source (T6).
+    pub depth: Option<u8>,
+    /// Recompression of lossless images (T8).
+    pub recompress: Recompress,
+}
+
+/// Downsampling of class C or G (T2, T3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Downsample {
+    /// Target resolution, ppi; > 0.
+    pub target: f64,
+    /// Threshold: downsample if f = ppi / `target` is not less than f32(threshold), non-strict
+    /// (`research/24` §10.4, `resample::plan` P1).
+    pub threshold: f64,
+    pub kind: Kind,
+}
+
+/// Kind of downsampling of class C or G. The choice of a sample (1 bit, Indexed, colour key: T4)
+/// is made by the engine itself, it is not in the plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Subsample,
+    Average,
+    Bicubic,
+}
+
+/// Rule of class M: sample choice only (T4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonoRule {
+    pub downsample: Option<MonoDownsample>,
+    pub encode: MonoEncode,
+}
+
+/// Downsampling of class M.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonoDownsample {
+    pub target: f64,
+    pub threshold: f64,
+}
+
+/// Filter of class M (T7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MonoEncode {
+    /// CCITT G4 (`/K -1`).
+    Ccitt,
+    Flate,
+    /// No filter.
+    Plain,
+}
+
+/// Filter of class C or G (T7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassEncode {
+    /// The gs AutoFilter rule: DCT with these parameters or Flate.
+    Auto(Dct),
+    Flate,
+    Dct(Dct),
+    /// No filter.
+    Plain,
+}
+
+/// Recompression of images of the lossless class, 8 and 16 bits (T8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recompress {
+    Off,
+    /// To DCT with the `encode` parameters (if `encode` is `Dct`).
+    Lossy,
+    /// By the `Auto` rule: if it chose DCT, recompress; if it chose Flate, leave it alone.
+    Auto,
+}
+
+/// Recompression of DCT without downsampling (T8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reencode {
+    Off,
+    /// DCT with `/SMask` or a colour key.
+    Masked,
+    All,
+}
+
+/// An image: an XObject by number or an inline image by the place of `BI` in the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Target {
+    Object(ObjId),
+    Inline { stream: ObjId, offset: u64 },
+}
+
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Target::Object(id) => write!(f, "object {} {}", id.num, id.r#gen),
+            Target::Inline { stream, offset } => write!(
+                f,
+                "inline: stream {} {}, place {offset}",
+                stream.num, stream.r#gen
+            ),
+        }
+    }
+}
+
+/// Why the image was left as it was.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reason {
+    /// JPX without `/ColorSpace` whose codestream space is neither CMYK nor RGB (T9).
+    Jpx,
+    /// JPX with `SMaskInData` ≠ 0 (T9).
+    SMaskInData,
+    /// Damaged: decompression gave `repairs` or `not_ready`, or it did not open (T17).
+    Damaged(String),
+    /// Drawn on a page with an incomplete run (T1).
+    IncompleteRun,
+    /// In a form or annotation with `/OC` switched off (T1).
+    HiddenLayer,
+    /// The new data of an inline image contain an `EI` end (T10).
+    FalseEi,
+    /// A mask with `/Matte` under parents with different f, or a mask that cannot be rewritten
+    /// (T5).
+    Matte,
+    /// In `ImagePlan::skip` (T16).
+    Skip,
+    /// The encoder does not take the image (CCITT wider than 32 767, etc.; P1, 'Result', (v)).
+    Unfit(String),
+}
+
+/// Count by class.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClassReport {
+    pub downsampled: u64,
+    /// Rewritten without downsampling (T8).
+    pub reencoded: u64,
+    /// Drawn and not rewritten: f is below the threshold, the class has no downsampling
+    /// (`downsample: None`) and no recompression, or `Recompress::Auto` chose Flate (T8).
+    pub below: u64,
+    /// Not drawn (T13).
+    pub unpainted: u64,
+    /// `depth` not applied: Indexed, colour key (T6).
+    pub depth_skipped: u64,
+    /// Filter replaced with Flate: Indexed, colour key, DCT with another number of components (T7).
+    pub flate_instead: u64,
+}
+
+/// Result of `run`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub color: ClassReport,
+    pub gray: ClassReport,
+    pub mono: ClassReport,
+    /// Those left, with the reason, in ascending order.
+    pub kept: Vec<(Target, Reason)>,
+    /// Those rewritten with a Flate filter instead of the requested one, with the reason (T7; P1,
+    /// 'Result', (v)).
+    pub replaced: Vec<(Target, Reason)>,
+    /// Pairs 'parent and mask with `/Matte`' downsampled together (T5).
+    pub matte_pairs: u64,
+    /// Inline images rewritten (T10).
+    pub inline: u64,
+    /// JPX images that received `/ColorSpace` (T9).
+    pub jpx_new_space: u64,
+    /// Objects freed that became unreachable (T18).
+    pub freed_became: u64,
+    /// Objects freed that were unreachable in the input (T18).
+    pub freed_input: u64,
+    /// Bytes of data of the rewritten images before and after.
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+}
+
+/// Place of the error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A plan field (`color.downsample.target`, etc.).
+    Plan(&'static str),
+    Image(Target),
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Place::Plan(field) => write!(f, "plan: {field}"),
+            Place::Image(target) => target.fmt(f),
+        }
+    }
+}
+
+/// Error of `run`: code, text, places.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Error {
+    pub code: &'static str,
+    pub text: String,
+    pub places: Vec<Place>,
+}
+
+impl Error {
+    pub(crate) fn at(code: &'static str, text: impl Into<String>, place: Place) -> Error {
+        Error {
+            code,
+            text: text.into(),
+            places: vec![place],
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.text)?;
+        for place in &self.places {
+            write!(f, " ({place})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Limits of `run`; exceeding one gives `transform.limit`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// Run of the pages by the interpreter.
+    pub content: pdfe_content::Limits,
+    /// One image: data, codec output, codec and downsampling memory.
+    pub image: pdfe_image::Limits,
+    /// Objects of the reachability walk (T18): 2^24.
+    pub reachable: usize,
+    /// New data of the whole document before writing, in bytes: XObject edits, deferred parents
+    /// with `/Matte` and inline images are held in memory until the transaction; 2^32. Exceeding it
+    /// gives `transform.limit`, the document is untouched.
+    pub document: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            content: pdfe_content::Limits::default(),
+            image: pdfe_image::Limits::default(),
+            reachable: 1 << 24,
+            document: 1 << 32,
+        }
+    }
+}
+
+/// Downsamples and recompresses the document images by the plan (brief S1-56, P2): a pass over the
+/// drawings (T1), decisions and new bytes on `&Document` (all refusals before writing), writing
+/// by one `edit_pages` transaction with release of the unreachable (T18). Without changes
+/// the document is not touched.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::collections::BTreeSet;
+///
+/// use pdfe_downsample::{
+///     ClassEncode, ClassRule, Downsample, ImagePlan, Kind, Limits, MonoEncode, MonoRule,
+///     Recompress, Reencode,
+/// };
+/// use pdfe_model::{Bytes, Document};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let mut doc = Document::open(Bytes::from(bytes), &pdfe_model::Limits::default())?;
+/// // Colour and gray images at 1.5 times 150 ppi or above go to 150 ppi, bicubic, Flate.
+/// let class = ClassRule {
+///     downsample: Some(Downsample {
+///         target: 150.0,
+///         threshold: 1.5,
+///         kind: Kind::Bicubic,
+///     }),
+///     encode: ClassEncode::Flate,
+///     depth: None,
+///     recompress: Recompress::Off,
+/// };
+/// let plan = ImagePlan {
+///     color: class.clone(),
+///     gray: class,
+///     mono: MonoRule {
+///         downsample: None,
+///         encode: MonoEncode::Ccitt,
+///     },
+///     reencode_dct: Reencode::Off,
+///     reencode_jpx: false,
+///     skip: BTreeSet::new(),
+/// };
+/// let report = pdfe_downsample::run(&mut doc, &plan, &Limits::default())?;
+/// println!("{} replaced, {} kept", report.replaced.len(), report.kept.len());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn run(doc: &mut Document, plan: &ImagePlan, limits: &Limits) -> Result<Report, Error> {
+    plan.validate()?;
+    let scan = scan::scan(doc, limits)?;
+    let mut report = Report::default();
+    let (changes, inline) = decide::decide(doc, plan, limits, &scan, &mut report)?;
+    write::write(doc, changes, inline, limits.reachable, &mut report)?;
+    Ok(report)
+}

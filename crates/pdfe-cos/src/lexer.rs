@@ -1,0 +1,394 @@
+//! The PDF lexer (§7.2, §7.3): one for xref, bodies and, later, page content.
+//!
+//! The token boundary and its value are different steps. [`Lexer::next`] finds the boundary and
+//! fails only where there is no boundary: an unclosed literal or hexadecimal string. The value of a
+//! token — numbers, name bytes and strings — is computed by the functions below; their errors come
+//! from value parsing, that is from [`crate::File::get`].
+use std::ops::Range;
+
+use crate::error::{Error, malformed};
+
+/// White-space characters §7.2.2, Table 1: NUL, HT, LF, FF, CR, SP.
+pub fn whitespace(byte: u8) -> bool {
+    matches!(byte, 0 | b'\t' | b'\n' | 0x0c | b'\r' | b' ')
+}
+
+/// Delimiters §7.2.2, Table 2.
+pub fn delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+    )
+}
+
+/// A white-space character or delimiter: the boundary of a regular token.
+pub fn boundary(byte: u8) -> bool {
+    whitespace(byte) || delimiter(byte)
+}
+
+/// Token kind.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TokenKind {
+    /// An optional sign, digits, at most one point, at least one digit (§7.3.3).
+    Number,
+    /// `/` and the bytes up to a delimiter, `#xx` not expanded (§7.3.5).
+    Name,
+    /// `( … )` with balanced parentheses (§7.3.4.2).
+    LiteralString,
+    /// `< … >` (§7.3.4.3).
+    HexString,
+    DictOpen,
+    DictClose,
+    ArrayOpen,
+    ArrayClose,
+    BraceOpen,
+    BraceClose,
+    /// A keyword or another sequence of regular characters; single `)` and `>`.
+    Word,
+}
+
+/// A token and its bytes in the source slice.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub span: Range<usize>,
+}
+
+impl Token {
+    pub fn bytes<'a>(&self, source: &'a [u8]) -> &'a [u8] {
+        source.get(self.span.clone()).unwrap_or_default()
+    }
+
+    /// The word `word` (a keyword).
+    pub fn is_word(&self, source: &[u8], word: &[u8]) -> bool {
+        self.kind == TokenKind::Word && self.bytes(source) == word
+    }
+
+    /// A number without a point: a candidate for an integer.
+    pub fn is_integer(&self, source: &[u8]) -> bool {
+        self.kind == TokenKind::Number && !self.bytes(source).contains(&b'.')
+    }
+
+    /// An unsigned integer of digits only.
+    pub fn is_unsigned(&self, source: &[u8]) -> bool {
+        self.kind == TokenKind::Number && self.bytes(source).iter().all(u8::is_ascii_digit)
+    }
+}
+
+/// A lexer over a slice: positions are absolute in this slice, parsing can continue from any
+/// position.
+#[derive(Clone, Debug)]
+pub struct Lexer<'a> {
+    source: &'a [u8],
+    position: usize,
+}
+
+impl<'a> Lexer<'a> {
+    pub fn new(source: &'a [u8], position: usize) -> Self {
+        Self { source, position }
+    }
+
+    pub fn source(&self) -> &'a [u8] {
+        self.source
+    }
+
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
+    pub fn set_position(&mut self, position: usize) {
+        self.position = position;
+    }
+
+    fn peek_byte(&self) -> Option<u8> {
+        self.source.get(self.position).copied()
+    }
+
+    /// Skip white-space and comments. A comment is from `%` to CR or LF, it equals a space
+    /// (§7.2.3).
+    pub fn skip_trivia(&mut self) {
+        while let Some(byte) = self.peek_byte() {
+            if whitespace(byte) {
+                self.position += 1;
+            } else if byte == b'%' {
+                while let Some(byte) = self.peek_byte() {
+                    if byte == b'\r' || byte == b'\n' {
+                        break;
+                    }
+                    self.position += 1;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// The next token after white-space and comments; `None` — the end of the slice.
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> Result<Option<Token>, Error> {
+        self.skip_trivia();
+        let start = self.position;
+        let Some(byte) = self.peek_byte() else {
+            return Ok(None);
+        };
+        let rest = self.source.get(start..).unwrap_or_default();
+        let (kind, length) = match byte {
+            b'<' if rest.starts_with(b"<<") => (TokenKind::DictOpen, 2),
+            b'>' if rest.starts_with(b">>") => (TokenKind::DictClose, 2),
+            b'<' => (TokenKind::HexString, hex_length(rest, start)?),
+            b'(' => (TokenKind::LiteralString, literal_length(rest, start)?),
+            b'[' => (TokenKind::ArrayOpen, 1),
+            b']' => (TokenKind::ArrayClose, 1),
+            b'{' => (TokenKind::BraceOpen, 1),
+            b'}' => (TokenKind::BraceClose, 1),
+            b')' | b'>' => (TokenKind::Word, 1),
+            b'/' => {
+                let name = rest.get(1..).unwrap_or_default();
+                (
+                    TokenKind::Name,
+                    1 + name.iter().position(|b| boundary(*b)).unwrap_or(name.len()),
+                )
+            }
+            _ => {
+                let length = rest.iter().position(|b| boundary(*b)).unwrap_or(rest.len());
+                let word = rest.get(..length).unwrap_or_default();
+                let kind = if number_syntax(word) {
+                    TokenKind::Number
+                } else {
+                    TokenKind::Word
+                };
+                (kind, length)
+            }
+        };
+        self.position = start + length;
+        Ok(Some(Token {
+            kind,
+            span: start..start + length,
+        }))
+    }
+
+    /// The next token without moving the position.
+    pub fn peek(&self) -> Result<Option<Token>, Error> {
+        self.clone().next()
+    }
+}
+
+/// A number §7.3.3: an optional sign, digits, at most one point, at least one digit. `1e5`,
+/// `1.2.3`, `--1`, `5-`, `+`, `-`, `.` are not numbers.
+pub fn number_syntax(word: &[u8]) -> bool {
+    let digits = match word.first() {
+        Some(b'+' | b'-') => word.get(1..).unwrap_or_default(),
+        _ => word,
+    };
+    let mut dots = 0;
+    let mut count = 0;
+    for byte in digits {
+        match byte {
+            b'0'..=b'9' => count += 1,
+            b'.' => dots += 1,
+            _ => return false,
+        }
+    }
+    count > 0 && dots <= 1
+}
+
+/// Длина литеральной строки со скобками; `\` экранирует следующий байт (§7.3.4.2).
+fn literal_length(rest: &[u8], start: usize) -> Result<usize, Error> {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (index, byte) in rest.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match byte {
+            b'\\' => escaped = true,
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Ok(index + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(malformed("unclosed literal string").offset(start))
+}
+
+/// Длина шестнадцатеричной строки до `>` (§7.3.4.3).
+fn hex_length(rest: &[u8], start: usize) -> Result<usize, Error> {
+    rest.iter()
+        .position(|byte| *byte == b'>')
+        .map(|end| end + 1)
+        .ok_or_else(|| malformed("unclosed hexadecimal string").offset(start))
+}
+
+/// The integer of a number token without a point. Greater than `i64` is an error: Ghostscript calls
+/// this an error (`integer overflowed`), not a limit.
+pub fn integer(lexeme: &[u8]) -> Result<i64, Error> {
+    std::str::from_utf8(lexeme)
+        .ok()
+        .and_then(|text| text.parse::<i64>().ok())
+        .ok_or_else(|| malformed("integer out of i64 range"))
+}
+
+/// The real of a number token; an infinite one is an error. Short decimals by the fast path
+/// ([`exact_real`]), the rest by `str::parse`.
+pub fn real(lexeme: &[u8]) -> Result<f64, Error> {
+    if let Some(value) = exact_real(lexeme) {
+        return Ok(value);
+    }
+    std::str::from_utf8(lexeme)
+        .ok()
+        .and_then(|text| text.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| malformed("real number out of range"))
+}
+
+/// Быстрый путь Клингера (бриф S1-37, Р8): лексема `[+-]?цифры[.цифры]`, `[+-]?.цифры` или
+/// `[+-]?цифры.` с мантиссой (все цифры подряд) меньше 2⁵³ и не больше 22 цифр после точки.
+/// Мантисса и 10^k (k ≤ 22) в `f64` точны, а частное двух точных чисел округляется один раз
+/// — это то же `f64`, что даёт `str::parse` (верно округлённое десятичное). Иначе `None`.
+pub(crate) fn exact_real(lexeme: &[u8]) -> Option<f64> {
+    /// Степени 10 до 10²², точные в `f64`.
+    const POWERS: [f64; 23] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+        1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+    ];
+    let (negative, digits) = match lexeme.split_first() {
+        Some((b'-', rest)) => (true, rest),
+        Some((b'+', rest)) => (false, rest),
+        _ => (false, lexeme),
+    };
+    let mut mantissa: u64 = 0;
+    let mut count = 0usize;
+    let mut fraction: Option<usize> = None;
+    for &byte in digits {
+        match byte {
+            b'0'..=b'9' => {
+                mantissa = mantissa * 10 + u64::from(byte - b'0');
+                if mantissa >= 1 << 53 {
+                    return None;
+                }
+                count += 1;
+                if let Some(after) = fraction.as_mut() {
+                    *after += 1;
+                }
+            }
+            b'.' if fraction.is_none() => fraction = Some(0),
+            _ => return None,
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let power = POWERS.get(fraction.unwrap_or(0))?;
+    let value = mantissa as f64 / power;
+    Some(if negative { -value } else { value })
+}
+
+/// Name bytes after `#xx` (§7.3.5); `raw` is without the leading `/`. `#` without two hexadecimal
+/// digits is an error; `#00` is an error until measured.
+pub fn name(raw: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut bytes = raw.iter();
+    while let Some(&byte) = bytes.next() {
+        if byte != b'#' {
+            out.push(byte);
+            continue;
+        }
+        let high = bytes.next().and_then(|byte| hex_digit(*byte));
+        let low = bytes.next().and_then(|byte| hex_digit(*byte));
+        match (high, low) {
+            (Some(0), Some(0)) => return Err(malformed("#00 in a name")),
+            (Some(high), Some(low)) => out.push(high << 4 | low),
+            _ => return Err(malformed("invalid #xx sequence in a name")),
+        }
+    }
+    Ok(out)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    char::from(byte).to_digit(16).map(|digit| digit as u8)
+}
+
+/// Bytes of a literal string (§7.3.4.2, Table 3); `raw` is without the outer parentheses. `\ddd` is
+/// the low byte, `\` before another character is ignored, `\` and EOL is a line continuation, EOL
+/// inside a string is byte 0A.
+pub fn literal(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut index = 0;
+    while let Some(&byte) = raw.get(index) {
+        index += 1;
+        match byte {
+            b'\\' => {
+                let Some(&next) = raw.get(index) else {
+                    break;
+                };
+                index += 1;
+                match next {
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'b' => out.push(0x08),
+                    b'f' => out.push(0x0c),
+                    b'(' | b')' | b'\\' => out.push(next),
+                    b'\r' => {
+                        if raw.get(index) == Some(&b'\n') {
+                            index += 1;
+                        }
+                    }
+                    b'\n' => {}
+                    b'0'..=b'7' => {
+                        let mut value = u32::from(next - b'0');
+                        for _ in 0..2 {
+                            match raw.get(index) {
+                                Some(digit @ b'0'..=b'7') => {
+                                    value = value * 8 + u32::from(digit - b'0');
+                                    index += 1;
+                                }
+                                _ => break,
+                            }
+                        }
+                        out.push(value as u8);
+                    }
+                    other => out.push(other),
+                }
+            }
+            b'\r' => {
+                if raw.get(index) == Some(&b'\n') {
+                    index += 1;
+                }
+                out.push(b'\n');
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Bytes of a hexadecimal string (§7.3.4.3); `raw` is without `<` and `>`. White-space is skipped,
+/// an odd last digit is padded with 0, any other character is an error.
+pub fn hex(raw: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::with_capacity(raw.len() / 2 + 1);
+    let mut high = None;
+    for &byte in raw {
+        if whitespace(byte) {
+            continue;
+        }
+        let digit = hex_digit(byte)
+            .ok_or_else(|| malformed("invalid character in a hexadecimal string"))?;
+        match high.take() {
+            Some(high) => out.push(high << 4 | digit),
+            None => high = Some(digit),
+        }
+    }
+    if let Some(high) = high {
+        out.push(high << 4);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests;

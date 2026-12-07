@@ -1,0 +1,303 @@
+# S1-30, шаг 0: набор ais16 в нотации §15 и ответ gs 10.08.0 (psdcmyk16, 72 dpi, рецепт
+# gsref, профили gsref.txt). Пишет docs/tasks/S1-30/method/s130_sets.py.
+# набор	зерно	вариант	сцена	краска C M Y K [A B] (0…65535)
+ais16	30601	pageK	page[K]; f(cmyk[158 118 214 151]); g[g[g[f(K½, AIS, ca 0.5); f(cmyk[108 86 255 120], ca 0.3); ¬I K AIS ca 0.68]; I K]; ¬I AIS ca 0.1 Screen K]	0 0 1338 0
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(Y, AIS, ca 0.1); f(Y, ca 0.25); I K AIS ca 0.7 Saturation]; ¬I AIS ca 0.15 Darken]; I K AIS ca 0.1]	0 0 172 0
+ais16	30601	plain	f(C); g[g[g[f(M, AIS, ca 0.5); f(Y, AIS, ca 0.9); I AIS ca 0.25]; g[f(cmyk[0 0 81 137], AIS, ca 0.9); f(M, ca 0.9); ¬I AIS ca 0.5]; I AIS ca 0.7]; ¬I AIS ca 0.3 K]	57074 6279 1760 333
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[86 0 34 135], AIS, ca 0.9, Screen); I K ca 0.1]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(cmyk[114 90 203 165]); g[f(M, ca 0.7); f(K½, AIS, ca 0.1); I K AIS ca 0.5 Screen]	29299 23129 52170 42404
+ais16	30601	pageK	page[K]; f(cmyk[199 255 93 255]); g[f(Y, ca 0.9); f(cmyk[165 120 46 87], ca 0.9); ¬I ca 0.3 Color K]	11188 7286 2829 4742
+ais16	30601	plain	f(C); g[g[f(M, AIS, ca 0.3, Exclusion); f(K½, AIS, ca 0.7, Screen); ¬I K ca 0.1]; g[g[f(M, ca 0.9); f(M, AIS, ca 0.3); I AIS ca 0.5]; g[f(M, AIS, ca 0.3, HardLight); I K]; ¬I AIS ca 0.3]; ¬I AIS ca 0.63 Color K]	56950 4378 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[69 232 19 255], ca 0.5); f(cmyk[175 255 125 56], ca 0.5); I AIS ca 0.7 Luminosity K]	65535 0 0 0
+ais16	30601	plain	f(cmyk[37 136 0 71]); g[f(Y, AIS, ca 0.1); g[f(Y, AIS, ca 0.5); f(M, AIS, ca 0.9); I AIS ca 0.54 Difference]; ¬I AIS ca 0.37 K]	9156 33657 2424 17571
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[71 228 96 58], AIS, ca 0.33); g[f(M, ca 0.7); I ca 0.9]; I K AIS ca 0.5]; ¬I AIS ca 0.7 K]	0 7570 7570 7570
+ais16	30601	page	page[]; f(C); g[g[f(M, ca 0.9); f(M, ca 0.68); ¬I K AIS ca 0.9]; ¬I K]	25428 40107 0 0
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(K½, AIS, ca 0.89, Screen); f(Y, AIS, ca 0.1); ¬I K AIS ca 0.58]; g[f(cmyk[0 76 195 168]); f(Y, AIS, ca 0.1, Lighten); ¬I AIS ca 0.1]; ¬I K AIS ca 0.3]; I K ca 0.3]	0 241 687 532
+ais16	30601	page	page[]; f(C); g[f(M, ca 0.3); f(K½, AIS, ca 0.1, Color); I K AIS ca 0.9]	59637 0 0 2937
+ais16	30601	plain	f(C); g[f(cmyk[255 236 255 0], AIS, ca 0.5, Saturation); f(Y, AIS, ca 0.9, ColorDodge); I AIS ca 0.6 K]	30146 0 35389 0
+ais16	30601	pageK	page[K]; f(cmyk[255 144 162 255]); g[f(Y, ca 0.5); f(M, ca 0.95); I K ca 0.25 Lighten]	0 15566 0 0
+ais16	30601	pageK	page[K]; f(cmyk[63 255 255 0]); g[g[g[f(M, AIS, ca 0.7, Difference); ¬I AIS ca 0.1]; ¬I K AIS ca 0.3]; f(M, ca 0.7); I K AIS ca 0.1]	16191 65535 65535 0
+ais16	30601	plain	f(cmyk[188 255 255 190]); g[g[g[f(Y, AIS, ca 0.1); I K AIS ca 0.9]; I K AIS ca 0.25]; I AIS ca 0.25 K]	48317 65535 65535 48829
+ais16	30601	pageK	page[K]; f(C); g[g[f(Y, AIS, ca 0.69); I K AIS ca 0.25]; f(M, ca 0.3); ¬I AIS ca 0.11 K]	0 2164 0 0
+ais16	30601	pageK	page[K]; f(cmyk[220 0 71 255]); g[f(K½, AIS, ca 0.23); ¬I K AIS ca 0.7]	0 0 0 0
+ais16	30601	pageK	page[K]; f(cmyk[242 244 84 219]); g[f(M, ca 0.25); g[f(cmyk[12 255 190 255], AIS, ca 0.1); I K ca 0.3]; I K]	0 16384 0 0
+ais16	30601	pageK	page[K]; f(cmyk[26 240 0 255]); g[f(M, AIS, ca 0.9); I AIS ca 0.9 Lighten K]	6683 61679 0 65535
+ais16	30601	page	page[]; f(C); g[f(M, ca 0.5); f(M, ca 0.1); ¬I AIS ca 0.88 K]	59767 5768 0 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(M, ca 0.25); ¬I Multiply]; f(cmyk[255 141 133 244]); ¬I K Exclusion]	65535 36236 34180 62709
+ais16	30601	pageK	page[K]; f(C); g[f(M, AIS, ca 0.16); g[f(cmyk[166 109 80 187], ca 0.91); f(cmyk[0 255 28 179], ca 0.9); I K AIS ca 0.5]; I K]	0 10486 0 0
+ais16	30601	pageK	page[K]; f(cmyk[140 226 11 11]); g[g[f(Y, ca 0.3); ¬I K HardLight]; g[f(cmyk[100 239 22 104], AIS, ca 0.1); ¬I AIS ca 0.3]; ¬I K AIS ca 0.9 HardLight]	18934 18934 0 18934
+ais16	30601	pageK	page[K]; f(C); g[f(K½, AIS, ca 0.9); ¬I K]	0 0 0 29376
+ais16	30601	page	page[]; f(C); g[f(Y, ca 0.1); ¬I K ca 0.7]	60947 0 4588 0
+ais16	30601	page	page[]; f(C); g[f(cmyk[112 51 228 81], ca 0.9); f(cmyk[255 120 246 41], ca 0.98); I K AIS ca 0.25]	65535 7555 15489 2581
+ais16	30601	page	page[]; f(C); g[f(K½, AIS, ca 0.9); g[g[f(M, ca 0.5); ¬I AIS ca 0.1]; f(Y, ca 0.7); ¬I K AIS ca 0.5]; I K AIS ca 0.9]	44891 0 20644 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[14 184 113 1], ca 0.7); I K]	2519 33103 20329 179
+ais16	30601	plain	f(cmyk[152 192 57 0]); g[g[f(K½, AIS, ca 0.9); I K]; f(cmyk[148 197 16 0], AIS, ca 0.1, Difference); ¬I K AIS ca 0.7 Darken]	40845 50386 17474 4588
+ais16	30601	pageK	page[K]; f(C); g[f(Y, AIS, ca 0.5, Overlay); g[g[f(M, AIS, ca 0.1, Luminosity); I AIS ca 0.7]; g[f(cmyk[1 176 72 255], AIS, ca 0.9); ¬I AIS ca 0.9]; I K AIS ca 0.51 Lighten]; ¬I K AIS ca 0.9 ColorDodge]	0 40709 16654 41675
+ais16	30601	pageK	page[K]; f(C); g[g[f(M, AIS, ca 0.25, HardLight); ¬I K Screen]; ¬I AIS ca 0.7 Hue K]	0 11470 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(M); f(Y, ca 0.9); ¬I ca 0.9 K]	0 0 53085 0
+ais16	30601	plain	f(cmyk[58 0 255 92]); g[g[g[f(cmyk[122 182 62 139], AIS, ca 0.9); f(M, AIS, ca 0.25); ¬I K]; ¬I K ca 0.9]; f(cmyk[89 86 75 120], AIS, ca 0.7); I K AIS ca 0.7]	18810 10830 42868 27169
+ais16	30601	page	page[]; f(cmyk[143 255 64 0]); g[g[g[f(M, AIS, ca 0.3, Luminosity); f(M, ca 0.88); I K]; g[f(M, AIS, ca 0.25, Hue); ¬I AIS ca 0.25]; I K AIS ca 0.5]; f(M, AIS, ca 0.9); I K AIS ca 0.1 Multiply]	36750 65535 16446 0
+ais16	30601	plain	f(cmyk[93 224 152 255]); g[g[f(cmyk[43 148 141 250], ca 0.3); g[f(Y, ca 0.7); f(M, AIS, ca 0.1); I K]; I AIS ca 0.25]; I K AIS ca 0.91]	22568 56548 38001 63965
+ais16	30601	pageK	page[K]; f(cmyk[0 242 255 125]); g[f(cmyk[0 159 36 81], AIS, ca 0.9); I K]	0 36778 8325 18736
+ais16	30601	page	page[]; f(cmyk[18 22 88 48]); g[g[f(K½, AIS, ca 0.97, Luminosity); I K AIS ca 0.9]; I K AIS ca 0.58 Hue]	4625 5655 22615 12335
+ais16	30601	page	page[]; f(C); g[g[g[f(K½, AIS, ca 0.7, Difference); f(cmyk[125 94 18 156], AIS, ca 0.25); I ca 0.25]; f(K½, AIS, ca 0.9); ¬I K AIS ca 0.25]; g[f(M, AIS, ca 0.25); I K AIS ca 0.7]; ¬I K]	50789 0 0 7344
+ais16	30601	page	page[]; f(cmyk[140 194 205 90]); g[g[f(Y, ca 0.47); I K Screen]; f(M, AIS, ca 0.5); I AIS ca 0.68 K]	23747 55187 34772 15265
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(cmyk[207 255 192 34], AIS, ca 0.9, Saturation); f(M, AIS, ca 0.3); I AIS ca 0.3]; I AIS ca 0.12]; I AIS ca 0.5 ColorBurn K]	604 1098 560 99
+ais16	30601	pageK	page[K]; f(cmyk[0 251 168 89]); g[f(Y, AIS, ca 0.25); g[f(K½, AIS, ca 0.7); ¬I K ColorDodge]; I K]	0 0 0 25296
+ais16	30601	plain	f(cmyk[68 255 119 254]); g[f(cmyk[141 0 255 7], AIS, ca 0.3); ¬I K]	23104 45874 41069 46233
+ais16	30601	plain	f(cmyk[178 244 177 0]); g[g[g[f(cmyk[0 69 163 0], AIS, ca 0.7); ¬I AIS ca 0.3]; I K AIS ca 0.9]; I K AIS ca 0.9]	37964 55058 44877 0
+ais16	30601	plain	f(C); g[g[f(K½, AIS, ca 0.25); I K AIS ca 0.01]; ¬I K]	65535 0 0 0
+ais16	30601	plain	f(cmyk[228 0 171 139]); g[g[g[f(cmyk[116 181 0 149], ca 0.7); ¬I K AIS ca 0.25 Exclusion]; I K AIS ca 0.1]; g[f(cmyk[182 114 186 0], ca 0.03); f(cmyk[18 66 220 0], AIS, ca 0.25); ¬I K AIS ca 0.25 Darken]; I K ColorBurn]	58790 0 45295 35722
+ais16	30601	page	page[]; f(C); g[f(cmyk[255 156 85 75], ca 0.9); I K]	65535 36083 19660 17346
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(Y, AIS, ca 0.9); f(cmyk[69 203 240 55], AIS, ca 0.3, HardLight); ¬I]; I Overlay]; ¬I K AIS ca 0.3 Saturation]	0 3885 18286 137
+ais16	30601	pageK	page[K]; f(cmyk[235 229 149 0]); g[f(M, AIS, ca 0.25); I AIS ca 0.1 K]	60394 58852 38293 0
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.3); f(cmyk[180 255 27 99], AIS, ca 0.9, Darken); I K]	41634 58983 6245 22898
+ais16	30601	plain	f(C); g[f(Y, ca 0.9); ¬I K]	6553 0 58982 0
+ais16	30601	plain	f(C); g[f(cmyk[109 34 0 51], ca 0.9); ¬I ca 0.1 ColorBurn K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(cmyk[155 236 153 0]); g[g[f(K½, AIS, ca 0.25); f(cmyk[242 107 228 84], AIS, ca 0.17); ¬I AIS ca 0.9]; ¬I K AIS ca 0.5]	854 0 214 11134
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[87 72 248 255], ca 0.3); f(K½, AIS, ca 0.7); ¬I K]; g[f(cmyk[60 238 109 0], ca 0.1); I K]; ¬I K ca 0.3]	0 14352 8403 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[116 255 166 138], AIS, ca 0.1); f(Y, ca 0.3); ¬I ca 0.1]; I K AIS ca 0.11]	23 51 250 27
+ais16	30601	page	page[]; f(cmyk[17 148 220 254]); g[f(Y, ca 0.7); I K AIS ca 0.25]	3604 31379 58113 53854
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(M, AIS, ca 0.5); f(K½, AIS, ca 0.24); ¬I K AIS ca 0.25 Color]; ¬I K]; f(cmyk[180 15 169 104], AIS, ca 0.3); I AIS ca 0.3 K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[242 19 196 71], ca 0.3); I K AIS ca 0.25 Multiply]	65535 0 0 0
+ais16	30601	plain	f(cmyk[132 143 129 0]); g[g[f(cmyk[197 255 255 255], ca 0.9); g[f(K½, AIS, ca 0.7); ¬I AIS ca 0.7 Overlay]; I]; g[g[f(cmyk[224 228 241 74], AIS, ca 0.1, Overlay); I K AIS ca 0.39 ColorDodge]; ¬I ColorDodge]; I AIS ca 0.25 Saturation K]	33705 36921 32829 0
+ais16	30601	plain	f(C); g[f(M, ca 0.3); f(cmyk[121 120 182 253], ca 0.1); I K AIS ca 0.7]	63124 2159 3274 4552
+ais16	30601	page	page[]; f(cmyk[158 136 226 125]); g[g[f(Y, ca 0.7); I ca 0.5]; I K AIS ca 0.9 Exclusion]	40607 34950 58082 32125
+ais16	30601	page	page[]; f(cmyk[0 255 149 0]); g[f(Y, AIS, ca 0.9); I K]	0 6554 62811 0
+ais16	30601	page	page[]; f(C); g[f(cmyk[151 139 29 255], AIS, ca 0.78); I AIS ca 0.1 K]	63450 2786 581 5112
+ais16	30601	plain	f(C); g[g[g[f(Y, ca 0.1); f(cmyk[156 116 79 229], ca 0.3); I K AIS ca 0.5]; I AIS ca 0.25]; I K AIS ca 0.1]	65439 112 76 221
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.25); I K]	0 16384 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(Y, AIS, ca 0.5); I ca 0.9 K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(Y, AIS, ca 0.25); ¬I K ca 0.1]; f(cmyk[193 133 214 61], ca 0.5); ¬I K AIS ca 0.9]	15150 29492 29492 14109
+ais16	30601	page	page[]; f(C); g[f(K½, AIS, ca 0.5); I K AIS ca 0.5]	49151 0 0 8160
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.7); ¬I K AIS ca 0.9 Saturation]	0 41289 0 0
+ais16	30601	page	page[]; f(C); g[f(Y, ca 0.5); ¬I AIS ca 0.5 K]	49151 0 16383 0
+ais16	30601	page	page[]; f(cmyk[183 181 174 0]); g[g[f(cmyk[0 173 220 0], ca 0.25); f(cmyk[157 68 98 252], ca 0.3); ¬I AIS ca 0.5]; ¬I K AIS ca 0.7]	43449 43342 43391 6799
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.3, Difference); f(cmyk[216 128 114 102], ca 0.1); ¬I AIS ca 0.25 K]	65285 822 732 655
+ais16	30601	plain	f(C); g[g[g[f(M, ca 0.1); f(M); I AIS ca 0.25]; I K]; I K]	49151 16384 0 0
+ais16	30601	pageK	page[K]; f(cmyk[255 75 160 7]); g[f(M); g[f(Y); ¬I]; I AIS ca 0.9 K]	0 0 58983 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, AIS, ca 0.7); ¬I K]	0 45875 0 0
+ais16	30601	page	page[]; f(cmyk[0 126 12 220]); g[f(cmyk[255 255 108 1], ca 0.9); g[f(M, ca 0.7); I K AIS ca 0.7]; I ca 0.5 K]	29492 47302 14186 31211
+ais16	30601	page	page[]; f(C); g[g[f(Y, ca 0.1); ¬I AIS ca 0.3 Screen]; I K AIS ca 0.12]	65299 0 236 0
+ais16	30601	plain	f(C); g[f(cmyk[21 63 149 144], ca 0.14); f(Y, AIS, ca 0.1); ¬I K AIS ca 0.1]	64881 0 654 0
+ais16	30601	page	page[]; f(C); g[f(K½, AIS, ca 0.42, Overlay); g[f(M, ca 0.3); I AIS ca 0.9]; I K ca 0.36]	55627 0 0 4934
+ais16	30601	plain	f(C); g[f(cmyk[0 88 91 88], AIS, ca 0.9, Difference); f(cmyk[25 30 216 147], AIS, ca 0.25); I K Luminosity]	59583 0 0 9445
+ais16	30601	pageK	page[K]; f(cmyk[255 0 174 149]); g[f(M, ca 0.5); f(cmyk[214 15 147 0], ca 0.1); ¬I AIS ca 0.9 K]	0 3469 0 0
+ais16	30601	plain	f(C); g[g[f(Y, AIS, ca 0.1); f(cmyk[227 0 0 28], ca 0.5); I AIS ca 0.5]; I K AIS ca 0.3]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[26 96 0 181], AIS, ca 0.3); f(cmyk[0 255 0 99], AIS, ca 0.9); ¬I K AIS ca 0.25]	0 14746 0 6361
+ais16	30601	plain	f(C); g[g[g[f(Y, AIS, ca 0.9, Difference); I Overlay]; f(Y, AIS, ca 0.9); I K AIS ca 0.08 Saturation]; I K ca 0.41]	65535 0 0 0
+ais16	30601	plain	f(C); g[f(M, ca 0.25); f(Y, AIS, ca 0.1); I K]	58981 0 6554 0
+ais16	30601	plain	f(C); g[g[g[f(M, AIS, ca 0.9); f(Y, AIS, ca 0.25); ¬I K AIS ca 0.84 Luminosity]; f(K½, AIS, ca 0.34); ¬I K ca 0.5 ColorBurn]; f(cmyk[81 149 194 24]); ¬I K HardLight]	41634 11051 34177 0
+ais16	30601	plain	f(C); g[f(M, AIS, ca 0.3); g[g[f(K½, AIS, ca 0.5, Hue); ¬I K AIS ca 0.5]; g[f(Y, AIS, ca 0.25); f(M, ca 0.08); I AIS ca 0.5]; I AIS ca 0.87]; ¬I K ca 0.9]	46742 2052 5901 5399
+ais16	30601	pageK	page[K]; f(C); g[g[f(Y, ca 0.1); g[f(K½, AIS, ca 0.9, Saturation); f(cmyk[243 0 98 177], ca 0.9); ¬I ca 0.1]; I K AIS ca 0.25]; I AIS ca 0.5 K]	704 0 283 550
+ais16	30601	plain	f(C); g[f(cmyk[29 223 130 241], ca 0.5); ¬I ca 0.1 K]	62632 2865 1670 3096
+ais16	30601	page	page[]; f(cmyk[95 69 193 226]); g[f(M, AIS, ca 0.3); f(Y, AIS, ca 0.25); I AIS ca 0.96 K]	18556 13476 53424 44143
+ais16	30601	plain	f(cmyk[90 29 248 0]); g[f(cmyk[7 187 68 5], ca 0.25); I K ca 0.9]	18329 16590 53328 289
+ais16	30601	plain	f(C); g[g[f(K½, AIS, ca 0.3); f(M, AIS, ca 0.7); I ca 0.1 ColorDodge]; g[f(cmyk[45 180 47 109]); f(M, ca 0.7); I K Hue]; ¬I K AIS ca 0.7]	33424 16375 0 0
+ais16	30601	pageK	page[K]; f(cmyk[61 170 125 255]); g[g[f(cmyk[83 0 164 0], AIS, ca 0.25); g[f(M, AIS, ca 0.9, Exclusion); f(M, AIS, ca 0.5); ¬I AIS ca 0.7]; I K ca 0.9 Lighten]; g[f(Y, ca 0.7); ¬I K AIS ca 0.1]; ¬I AIS ca 0.3 ColorDodge K]	0 0 12320 0
+ais16	30601	plain	f(C); g[f(Y, ca 0.9); f(K½, AIS, ca 0.9); ¬I K ColorBurn]	65535 0 0 0
+ais16	30601	page	page[]; f(cmyk[182 246 14 0]); g[f(M, ca 0.7); I K AIS ca 0.3 Color]	43657 63709 9549 0
+ais16	30601	plain	f(C); g[g[f(Y, ca 0.1); I K ca 0.48 Overlay]; ¬I K Saturation]	65535 0 0 0
+ais16	30601	plain	f(C); g[f(M, AIS, ca 0.78); I AIS ca 0.1 K]	60423 5112 0 0
+ais16	30601	pageK	page[K]; f(cmyk[24 114 0 119]); g[f(M, ca 0.1); f(cmyk[225 23 0 0], ca 0.7); I AIS ca 0.5 K]	6169 29299 0 30583
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[52 242 0 25], AIS, ca 0.5); ¬I K AIS ca 0.3]; f(cmyk[80 123 164 13], AIS, ca 0.25, Luminosity); ¬I AIS ca 0.1 K]	0 1640 1640 334
+ais16	30601	pageK	page[K]; f(cmyk[231 0 0 0]); g[g[f(M, ca 0.9); f(cmyk[164 213 182 50], ca 0.25); I K AIS ca 0.3 ColorDodge]; g[f(M, ca 0.5); g[f(M, AIS, ca 0.35, ColorBurn); I K AIS ca 0.9 Lighten]; I K]; ¬I ca 0.5 ColorBurn K]	0 16386 0 0
+ais16	30601	page	page[]; f(C); g[g[f(Y, ca 0.3); ¬I K ca 0.34]; ¬I K]	58851 0 6684 0
+ais16	30601	plain	f(cmyk[54 52 245 59]); g[g[f(Y); f(cmyk[58 47 255 214], AIS, ca 0.3); ¬I K ca 0.25 Exclusion]; g[f(Y, ca 0.3); f(Y, AIS, ca 0.16); I K ca 0.1 Exclusion]; ¬I K AIS ca 0.25]	14426 13958 62965 15269
+ais16	30601	pageK	page[K]; f(cmyk[0 255 88 158]); g[g[f(cmyk[243 0 12 131], ca 0.25); I K]; ¬I K AIS ca 0.1]	1640 0 0 321
+ais16	30601	pageK	page[K]; f(cmyk[255 255 97 0]); g[f(M, AIS, ca 0.9); g[f(M, ca 0.25); g[f(cmyk[53 176 190 255], AIS, ca 0.5, ColorDodge); f(K½, AIS, ca 0.7); ¬I K AIS ca 0.25]; ¬I K AIS ca 0.89]; ¬I K ca 0.7]	0 0 0 42845
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.7); I AIS ca 0.48 K]	43515 22020 0 0
+ais16	30601	plain	f(C); g[f(M, ca 0.25); ¬I AIS ca 0.3 K]	60621 4914 0 0
+ais16	30601	plain	f(C); g[f(M, ca 0.3); f(Y, ca 0.3); ¬I K AIS ca 0.1]	63569 0 1966 0
+ais16	30601	page	page[]; f(C); g[f(Y, ca 0.5); g[f(Y, AIS, ca 0.57); f(Y, AIS, ca 0.3); I AIS ca 0.5]; I K AIS ca 0.1]	62259 0 3276 0
+ais16	30601	pageK	page[K]; f(C); g[f(K½, AIS, ca 0.62); I K]	0 0 0 20237
+ais16	30601	pageK	page[K]; f(cmyk[235 188 152 0]); g[g[f(M, ca 0.14); I K Screen]; f(cmyk[40 43 53 40], AIS, ca 0.3, Screen); I K AIS ca 0.7]	60394 48317 39063 0
+ais16	30601	page	page[]; f(C); g[f(Y, AIS, ca 0.99); I K AIS ca 0.7]	20118 0 45417 0
+ais16	30601	plain	f(cmyk[0 209 185 56]); g[f(K½, AIS, ca 0.1, Multiply); f(K½, AIS, ca 0.25); ¬I K]	0 40285 35659 18955
+ais16	30601	page	page[]; f(C); g[g[f(M, ca 0.5); g[f(M, ca 0.9); ¬I K AIS ca 0.97]; I K AIS ca 0.3 Screen]; I K AIS ca 0.1]	63819 1716 0 0
+ais16	30601	pageK	page[K]; f(cmyk[249 65 182 148]); g[g[f(K½, AIS, ca 0.25); ¬I K]; ¬I K ca 0.7 Multiply]	0 0 0 2879
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[255 44 255 211], AIS, ca 0.25); I K ca 0.25]; ¬I K AIS ca 0.5]	65535 0 0 0
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.3); I K]	45875 19660 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.3); I K]	0 19662 0 0
+ais16	30601	page	page[]; f(C); g[f(K½, AIS, ca 0.9); ¬I ca 0.25 K]	50789 0 0 7344
+ais16	30601	plain	f(C); g[f(M, AIS, ca 0.5); g[f(M, ca 0.25); f(K½, AIS, ca 0.3); I K]; ¬I K AIS ca 0.25]	60620 0 0 2448
+ais16	30601	pageK	page[K]; f(cmyk[148 192 222 255]); g[g[f(cmyk[200 55 180 255], AIS, ca 0.5); f(cmyk[255 255 175 31]); I K AIS ca 0.1]; ¬I K AIS ca 0.3]	1966 1966 0 0
+ais16	30601	pageK	page[K]; f(cmyk[59 0 149 217]); g[f(cmyk[206 155 77 0], AIS, ca 0.25, ColorDodge); f(Y, ca 0.7); ¬I K AIS ca 0.13 Hue]	0 0 5964 0
+ais16	30601	page	page[]; f(C); g[f(Y); ¬I K AIS ca 0.7]	19660 0 45875 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[118 93 85 101], ca 0.5); I AIS ca 0.7 Multiply]; ¬I K]	65535 0 0 0
+ais16	30601	plain	f(C); g[f(K½, AIS, ca 0.1); g[f(cmyk[0 0 95 54], AIS, ca 0.3); f(M, AIS, ca 0.1, Lighten); ¬I AIS ca 0.1]; I AIS ca 0.9 K]	63353 483 694 210
+ais16	30601	pageK	page[K]; f(cmyk[102 4 109 178]); g[f(M, ca 0.5); f(K½, AIS, ca 0.1, Difference); I K AIS ca 0.25]	26214 1026 28012 45745
+ais16	30601	page	page[]; f(cmyk[172 255 53 75]); g[f(M, ca 0.9); ¬I AIS ca 0.9 Hue K]	37598 65535 31788 19274
+ais16	30601	page	page[]; f(C); g[f(cmyk[255 145 139 0], ca 0.25); I K AIS ca 0.9]	65535 8385 8038 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, AIS, ca 0.9); f(M, ca 0.3); I K AIS ca 0.7]	65535 0 0 0
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.9); I AIS ca 0.3 K]	47841 17694 0 0
+ais16	30601	page	page[]; f(C); g[f(K½, AIS, ca 0.3); ¬I K ca 0.07]	64159 0 0 685
+ais16	30601	page	page[]; f(C); g[f(Y, AIS, ca 0.25); I K AIS ca 0.7]	54067 0 11468 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(M, ca 0.24); g[f(M, AIS, ca 0.3); I]; ¬I K AIS ca 0.7 Hue]; I K AIS ca 0.25 Exclusion]	0 5368 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.7); f(K½, AIS, ca 0.41, Exclusion); I K AIS ca 0.9]	65535 0 0 0
+ais16	30601	page	page[]; f(C); g[f(Y, AIS, ca 0.7); f(Y, ca 0.7); I ca 0.3 K]	51773 0 13762 0
+ais16	30601	page	page[]; f(C); g[f(M, ca 0.9); I K AIS ca 0.25]	50789 14746 0 0
+ais16	30601	pageK	page[K]; f(cmyk[0 73 240 0]); g[g[f(cmyk[126 94 24 226], ca 0.1); ¬I K AIS ca 0.3]; I K AIS ca 0.25 ColorBurn]	243 181 46 436
+ais16	30601	plain	f(cmyk[171 0 211 0]); g[f(Y, AIS, ca 0.1, Luminosity); f(cmyk[0 112 17 0], ca 0.7); I AIS ca 0.3 K]	34718 6045 43757 0
+ais16	30601	plain	f(C); g[g[f(M, AIS, ca 0.3, Lighten); I AIS ca 0.9]; g[f(M, ca 0.5); ¬I AIS ca 0.5]; ¬I ca 0.7 K]	54066 11468 0 0
+ais16	30601	page	page[]; f(cmyk[85 204 27 0]); g[g[f(M, AIS, ca 0.5); I AIS ca 0.3 Exclusion]; I K]	21845 52428 6939 0
+ais16	30601	plain	f(C); g[g[f(Y); ¬I K AIS ca 0.7]; ¬I K]	19660 0 45875 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[8 26 0 255], ca 0.5); ¬I AIS ca 0.25]; ¬I K]	257 835 0 8192
+ais16	30601	plain	f(C); g[g[g[f(cmyk[113 222 220 255], AIS, ca 0.1); f(M, AIS, ca 0.7, Screen); I K AIS ca 0.9 Darken]; ¬I]; ¬I AIS ca 0.25 Hue K]	58699 3486 0 0
+ais16	30601	plain	f(C); g[g[f(K½, AIS, ca 0.1); ¬I AIS ca 0.9 Multiply]; f(M); I AIS ca 0.1 K]	58981 6554 0 0
+ais16	30601	plain	f(C); g[f(K½, AIS, ca 0.7); I K Color]	33458 13799 13799 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(K½, AIS, ca 0.7, Darken); g[f(Y, ca 0.68); I K]; I K AIS ca 0.9]; I HardLight K]	0 0 40109 0
+ais16	30601	pageK	page[K]; f(cmyk[255 12 231 75]); g[g[f(cmyk[104 105 80 144], AIS, ca 0.9); I K AIS ca 0.98]; I K AIS ca 0.3]	65535 3084 59366 19274
+ais16	30601	pageK	page[K]; f(C); g[f(M, AIS, ca 0.5); f(M, AIS, ca 0.5); ¬I K]	0 32769 0 0
+ais16	30601	page	page[]; f(C); g[g[g[f(Y, AIS, ca 0.7); f(Y, AIS, ca 0.1, Color); I AIS ca 0.69]; f(Y, AIS, ca 0.25); ¬I AIS ca 0.5]; ¬I K]	44965 0 20569 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.5); f(cmyk[0 89 0 84], ca 0.3); ¬I K AIS ca 0.46 Difference]	0 9044 0 9044
+ais16	30601	pageK	page[K]; f(cmyk[154 231 74 248]); g[f(M, ca 0.06); I AIS ca 0.1 ColorDodge K]	39579 59366 19016 63737
+ais16	30601	plain	f(cmyk[221 255 150 209]); g[f(cmyk[0 255 255 197], ca 0.5); ¬I K AIS ca 0.64]	38622 65535 47184 52725
+ais16	30601	page	page[]; f(C); g[f(cmyk[193 91 157 160]); g[f(Y, ca 0.3); g[f(Y, ca 0.9); f(M, AIS, ca 0.25, Overlay); I K]; ¬I K AIS ca 0.7]; I K AIS ca 0.1]	63357 2178 0 0
+ais16	30601	pageK	page[K]; f(cmyk[7 105 0 255]); g[g[f(Y, AIS, ca 0.09); ¬I K AIS ca 0.5 Color]; ¬I AIS ca 0.1 HardLight K]	0 0 296 0
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(Y, ca 0.25); f(cmyk[124 255 113 255], ca 0.1); ¬I K AIS ca 0.1]; f(Y, ca 0.1); I K AIS ca 0.88]; g[g[f(Y, AIS, ca 0.1, Overlay); I AIS ca 0.9 Saturation]; f(M, AIS, ca 0.9); I K Exclusion]; ¬I K ca 0.3]	0 17696 0 0
+ais16	30601	page	page[]; f(cmyk[171 130 129 210]); g[g[f(cmyk[255 255 99 185], AIS, ca 0.9, Luminosity); f(M, AIS, ca 0.41, HardLight); I AIS ca 0.7 Color]; I AIS ca 0.11 HardLight K]	43946 33410 33152 53969
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.25); f(cmyk[223 161 148 204], ca 0.81); I K]	46422 33514 30808 42467
+ais16	30601	plain	f(cmyk[173 7 47 0]); g[g[f(cmyk[227 0 45 132], AIS, ca 0.1); I K AIS ca 0.03]; I K ca 0.3]	44460 1798 12078 0
+ais16	30601	pageK	page[K]; f(cmyk[255 93 54 12]); g[f(Y, AIS, ca 0.9); ¬I AIS ca 0.3 Multiply K]	0 0 17696 0
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.9); f(M, AIS, ca 0.9); I K AIS ca 0.83]	16580 48955 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.3); ¬I K AIS ca 0.9]	0 17696 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.1); ¬I K]	0 6554 0 0
+ais16	30601	page	page[]; f(cmyk[194 0 136 13]); g[g[f(Y, ca 0.7); I K AIS ca 0.1 ColorBurn]; f(K½, AIS, ca 0.9, ColorDodge); ¬I AIS ca 0.59 Overlay K]	41531 0 18710 1566
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.7); g[g[f(K½, AIS, ca 0.7); f(Y, AIS, ca 0.89, Hue); ¬I K AIS ca 0.24]; f(Y, AIS, ca 0.25); ¬I K]; I AIS ca 0.1 K]	0 0 1640 0
+ais16	30601	page	page[]; f(C); g[g[f(M, AIS, ca 0.3); ¬I K AIS ca 0.5]; I K AIS ca 0.9 Lighten]	56687 0 0 0
+ais16	30601	plain	f(C); g[g[g[f(K½, AIS, ca 0.5); f(K½, AIS, ca 0.25); I Exclusion]; I ca 0.25 Saturation]; I AIS ca 0.3 Exclusion K]	62463 3072 3072 1542
+ais16	30601	plain	f(C); g[f(cmyk[66 199 0 215], ca 0.5); I AIS ca 0.3 K]	58249 7671 0 8288
+ais16	30601	page	page[]; f(C); g[f(cmyk[2 55 158 0], AIS, ca 0.3); I K]	46029 4240 12182 0
+ais16	30601	plain	f(C); g[f(cmyk[255 19 162 0], AIS, ca 0.5, ColorBurn); g[f(M, ca 0.17); I K AIS ca 0.9 ColorBurn]; ¬I K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(Y); ¬I AIS ca 0.3]; I]; ¬I K]	0 0 19662 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[0 255 247 0], ca 0.86); g[f(cmyk[133 240 109 72], ca 0.3); I AIS ca 0.9 ColorDodge]; I K AIS ca 0.9]	0 50725 49134 0
+ais16	30601	pageK	page[K]; f(cmyk[143 255 255 72]); g[f(K½, AIS, ca 0.25); ¬I AIS ca 0.9 Screen K]	0 0 0 14746
+ais16	30601	plain	f(C); g[g[g[f(M, ca 0.5); I K AIS ca 0.5]; f(K½, AIS, ca 0.1, Screen); ¬I AIS ca 0.7 HardLight]; g[f(M, ca 0.3); g[f(Y, ca 0.7); f(Y, ca 0.7); I K ca 0.25 Multiply]; ¬I K]; I AIS ca 0.3 K]	59637 5898 0 0
+ais16	30601	plain	f(cmyk[191 96 108 116]); g[f(cmyk[136 45 15 125], ca 0.12); I K AIS ca 0.5 Screen]	47713 23453 26187 28901
+ais16	30601	pageK	page[K]; f(C); g[g[f(M, AIS, ca 0.3, Multiply); I K AIS ca 0.7]; ¬I K]	65535 0 0 0
+ais16	30601	plain	f(C); g[f(M); ¬I K AIS ca 0.25]	49151 16384 0 0
+ais16	30601	pageK	page[K]; f(cmyk[255 0 140 26]); g[g[f(M, ca 0.25); I]; I K Multiply]	0 16384 0 0
+ais16	30601	page	page[]; f(C); g[f(Y, ca 0.7); g[f(Y, ca 0.33); g[f(cmyk[119 197 59 87], ca 0.7); ¬I K Screen]; I K AIS ca 0.1]; I AIS ca 0.7 K]	64034 2832 394 1251
+ais16	30601	pageK	page[K]; f(cmyk[206 211 90 255]); g[f(Y); g[f(Y, AIS, ca 0.7); I K AIS ca 0.7]; ¬I K AIS ca 0.25 HardLight]	0 0 16384 0
+ais16	30601	plain	f(C); g[g[g[f(cmyk[225 0 62 140], AIS, ca 0.5); f(K½, AIS, ca 0.3, Color); I AIS ca 0.7]; f(K½, AIS, ca 0.1); ¬I AIS ca 0.25]; f(M, ca 0.9); I AIS ca 0.02 Lighten K]	64355 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.5); ¬I K]	0 32769 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.25); g[f(Y, ca 0.1); I K AIS ca 0.3 Exclusion]; ¬I K AIS ca 0.5]	0 0 8192 0
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.1); f(cmyk[82 142 132 224], AIS, ca 0.9); ¬I AIS ca 0.5 K]	7261 18247 16961 28784
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(M, AIS, ca 0.5); f(M, ca 0.5); I]; f(Y, ca 0.7); ¬I AIS ca 0.7 HardLight]; f(K½, AIS, ca 0.7, HardLight); ¬I K ca 0.3]	0 0 0 9792
+ais16	30601	page	page[]; f(C); g[f(M, ca 0.25); g[f(M, AIS, ca 0.25, HardLight); g[f(cmyk[195 0 40 30], AIS, ca 0.25); f(Y, AIS, ca 0.25, Color); I K AIS ca 0.9]; ¬I K Darken]; I AIS ca 0.7 K]	54067 11468 0 0
+ais16	30601	page	page[]; f(C); g[f(cmyk[82 58 152 193], ca 0.1); ¬I AIS ca 0.32 Overlay K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.9); I K]	0 0 58983 0
+ais16	30601	page	page[]; f(C); g[f(Y, ca 0.64); I K Hue]	32608 9014 41941 0
+ais16	30601	pageK	page[K]; f(cmyk[198 79 118 192]); g[g[f(Y, AIS, ca 0.3); ¬I ca 0.9]; g[g[f(M, AIS, ca 0.1, Luminosity); I]; ¬I K ca 0.1]; I K AIS ca 0.3]	0 198 0 0
+ais16	30601	plain	f(C); g[f(M, ca 0.7); ¬I AIS ca 0.7 K]	33424 32111 0 0
+ais16	30601	page	page[]; f(C); g[f(M, ca 0.3); g[f(Y, AIS, ca 0.18, Saturation); f(Y, ca 0.5); I K]; I K Hue]	39810 7042 32767 0
+ais16	30601	plain	f(C); g[f(Y, ca 0.5); f(cmyk[251 151 47 98], ca 0.7); ¬I K]	64815 27165 8455 17630
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[255 201 142 198], ca 0.95); I ca 0.3 Lighten K]	18678 14722 10401 14503
+ais16	30601	page	page[]; f(C); g[f(cmyk[149 220 219 0], ca 0.1); I K]	62811 5654 5629 0
+ais16	30601	page	page[]; f(C); g[f(cmyk[242 60 45 20], ca 0.3); ¬I K]	64533 4626 3469 1542
+ais16	30601	page	page[]; f(cmyk[4 108 54 221]); g[g[f(K½, AIS, ca 0.3); f(M, ca 0.3); I K ca 0.9 Hue]; g[g[f(cmyk[61 176 222 255], AIS, ca 0.1, Luminosity); f(cmyk[0 183 184 48], AIS, ca 0.9, Overlay); I AIS ca 0.41]; f(Y); ¬I AIS ca 0.25 Darken]; I AIS ca 0.52 Luminosity K]	893 25596 12772 49413
+ais16	30601	pageK	page[K]; f(cmyk[255 55 31 60]); g[g[g[f(Y); f(M, AIS, ca 0.5); I K ca 0.9]; I AIS ca 0.1]; I AIS ca 0.1 ColorBurn K]	0 296 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[38 211 255 42], ca 0.7); I K]	6836 37960 45875 7556
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[172 176 46 0], AIS, ca 0.7); f(Y, ca 0.9); ¬I K AIS ca 0.5]	0 0 29492 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[160 154 0 12], AIS, ca 0.5); f(cmyk[0 202 17 99], ca 0.3); ¬I K]	0 15575 1311 7633
+ais16	30601	plain	f(C); g[g[g[f(M, ca 0.5); I K AIS ca 0.9]; I K ca 0.25 Luminosity]; g[f(K½, AIS, ca 0.5); f(M, ca 0.5); I]; ¬I K AIS ca 0.9]	21298 29491 0 7344
+ais16	30601	plain	f(cmyk[126 59 143 88]); g[f(M, AIS, ca 0.5, Hue); f(M, AIS, ca 0.9); ¬I K AIS ca 0.9]	6153 55964 6983 4297
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(cmyk[164 255 0 255], ca 0.3); ¬I AIS ca 0.25]; I K HardLight]; I K AIS ca 0.3]	949 1476 0 1476
+ais16	30601	pageK	page[K]; f(cmyk[170 102 229 0]); g[g[f(M, ca 0.9); f(K½, AIS, ca 0.5); I AIS ca 0.1 ColorDodge]; ¬I K ca 0.9 Hue]	43690 26214 58852 0
+ais16	30601	pageK	page[K]; f(cmyk[105 162 255 7]); g[g[f(Y, AIS, ca 0.9); g[f(M, AIS, ca 0.3); I K AIS ca 0.25]; ¬I Difference]; I K Overlay]	0 4915 54560 0
+ais16	30601	plain	f(cmyk[255 109 159 174]); g[f(K½, AIS, ca 0.99, ColorBurn); f(Y); I K AIS ca 0.25 Darken]	65535 28012 47031 44718
+ais16	30601	pageK	page[K]; f(cmyk[106 229 116 230]); g[f(M, ca 0.9); ¬I AIS ca 0.8 K]	0 47187 0 0
+ais16	30601	plain	f(cmyk[87 255 0 197]); g[g[f(cmyk[79 243 255 192], ca 0.3); I K AIS ca 0.25 Difference]; f(cmyk[172 17 0 95], AIS, ca 0.5, Darken); I K]	33282 34952 0 37522
+ais16	30601	page	page[]; f(C); g[f(cmyk[2 211 87 0], AIS, ca 0.7); I K AIS ca 0.9 Exclusion]	24570 7124 27201 41287
+ais16	30601	page	page[]; f(cmyk[246 197 99 40]); g[g[f(M); I K AIS ca 0.29]; g[f(M, AIS, ca 0.9, Hue); g[f(K½, AIS, ca 0.3); f(K½, AIS, ca 0.5); ¬I K AIS ca 0.5 Overlay]; ¬I AIS ca 0.9]; ¬I AIS ca 0.1 K]	60104 51773 25300 10299
+ais16	30601	pageK	page[K]; f(C); g[g[f(Y); ¬I AIS ca 0.48]; ¬I AIS ca 0.7 K]	0 0 22020 0
+ais16	30601	page	page[]; f(C); g[g[f(M, ca 0.7); I K AIS ca 0.25]; ¬I K AIS ca 0.3]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.9); I K Screen]	0 0 58983 0
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(Y, AIS, ca 0.9); f(cmyk[217 255 0 77], ca 0.81); I K AIS ca 0.1]; I AIS ca 0.3]; g[f(cmyk[255 247 255 204], AIS, ca 0.3); f(M, ca 0.67); I AIS ca 0.5]; I K]	1356 1594 0 481
+ais16	30601	page	page[]; f(cmyk[228 0 0 59]); g[f(cmyk[87 252 21 255], AIS, ca 0.9); ¬I AIS ca 0.3 K]	48812 17485 1457 28763
+ais16	30601	page	page[]; f(C); g[f(K½, AIS, ca 0.25); I K AIS ca 0.3]	60621 0 0 2447
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.7); g[f(cmyk[251 76 199 226], ca 0.79); ¬I K AIS ca 0.9]; I K AIS ca 0.25 Overlay]	65535 0 0 0
+ais16	30601	plain	f(cmyk[165 57 255 64]); g[g[g[f(M, AIS, ca 0.9, ColorBurn); f(Y, ca 0.9); ¬I K AIS ca 0.9]; g[f(M, AIS, ca 0.7); ¬I K AIS ca 0.3 Darken]; ¬I AIS ca 0.7]; g[g[f(cmyk[0 0 205 203], ca 0.7); f(M); ¬I AIS ca 0.25 Hue]; ¬I K ca 0.9 Multiply]; ¬I K]	47609 22628 65535 23932
+ais16	30601	pageK	page[K]; f(cmyk[235 255 62 41]); g[f(Y, ca 0.7); I AIS ca 0.24 K]	60394 65535 15933 10536
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[81 45 233 255], ca 0.3); ¬I K ca 0.25]; ¬I AIS ca 0.56 K]	0 2752 2752 2752
+ais16	30601	pageK	page[K]; f(cmyk[211 81 132 255]); g[f(Y, AIS, ca 0.9); I K AIS ca 0.7 Exclusion]	54227 20817 33922 65535
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[255 182 0 255], AIS, ca 0.1, Hue); f(Y, ca 0.3); I K AIS ca 0.7]	65535 0 0 0
+ais16	30601	page	page[]; f(cmyk[165 231 118 229]); g[f(M, ca 0.36); f(Y); I K AIS ca 0.3]	29683 41557 40888 41197
+ais16	30601	pageK	page[K]; f(cmyk[180 214 141 0]); g[g[g[f(M, AIS, ca 0.3, ColorBurn); I]; g[f(Y, AIS, ca 0.7); f(Y, ca 0.9); ¬I K ca 0.1]; I K AIS ca 0.5 Overlay]; I K]	0 0 2950 0
+ais16	30601	pageK	page[K]; f(cmyk[254 164 177 182]); g[g[g[f(M, AIS, ca 0.9); I K AIS ca 0.9]; ¬I K AIS ca 0.5]; I K Multiply]	0 0 0 0
+ais16	30601	page	page[]; f(cmyk[136 130 106 255]); g[g[f(K½, AIS, ca 0.3); ¬I K AIS ca 0.1]; I K AIS ca 0.5 Color]	34924 33407 27329 65535
+ais16	30601	plain	f(C); g[f(cmyk[1 182 0 255], ca 0.04); g[f(Y, AIS, ca 0.7, ColorBurn); g[f(Y, AIS, ca 0.25); I K AIS ca 0.1 Multiply]; I K AIS ca 0.5]; I K]	42597 0 22938 0
+ais16	30601	plain	f(C); g[f(K½, AIS, ca 0.9); I K AIS ca 0.25]	50789 0 0 7344
+ais16	30601	pageK	page[K]; f(C); g[g[f(M, ca 0.25); f(cmyk[255 11 7 255], ca 0.37); I]; ¬I AIS ca 0.5 K]	7501 10775 630 17286
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.3); ¬I AIS ca 0.9 HardLight K]	0 17696 0 0
+ais16	30601	plain	f(cmyk[43 254 30 150]); g[f(M, AIS, ca 0.1); f(Y, AIS, ca 0.25); I K AIS ca 0.77]	8923 52711 18841 31128
+ais16	30601	pageK	page[K]; f(cmyk[168 176 0 255]); g[g[f(M, ca 0.1); f(cmyk[255 161 219 25], ca 0.25); ¬I K AIS ca 0.54 Screen]; ¬I ca 0.9 K]	7964 2027 7964 0
+ais16	30601	pageK	page[K]; f(cmyk[9 181 221 176]); g[g[f(cmyk[200 255 0 255], ca 0.1); ¬I AIS ca 0.3]; I K]	1542 1966 0 1966
+ais16	30601	page	page[]; f(C); g[f(M, ca 0.1); I AIS ca 0.3 ColorBurn K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[30 198 19 114]); ¬I AIS ca 0.1 K]	771 5089 488 2930
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(cmyk[255 149 135 255], AIS, ca 0.1); f(cmyk[162 255 127 255], AIS, ca 0.1, Hue); ¬I K]; ¬I K AIS ca 0.1 ColorDodge]; g[f(Y, ca 0.5); f(Y); ¬I AIS ca 0.7]; ¬I K]	0 0 45875 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[247 134 31 255], AIS, ca 0.5); f(cmyk[0 0 0 255], AIS, ca 0.9, Multiply); ¬I K]	0 0 0 58983
+ais16	30601	page	page[]; f(C); g[f(Y, ca 0.9); I K]	6554 0 58981 0
+ais16	30601	plain	f(C); g[g[g[f(M, ca 0.1); ¬I AIS ca 0.1]; f(Y, AIS, ca 0.9); I K AIS ca 0.1]; ¬I K]	65535 0 0 0
+ais16	30601	page	page[]; f(cmyk[14 84 64 0]); g[f(M, AIS, ca 0.5, ColorDodge); I ca 0.3 K]	3058 28181 13979 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(Y, AIS, ca 0.6); I K AIS ca 0.25 Color]; g[f(M, AIS, ca 0.9); g[f(cmyk[161 161 240 127], AIS, ca 0.9, HardLight); I K ca 0.7]; I]; ¬I AIS ca 0.1 K]	2465 4974 4036 2136
+ais16	30601	plain	f(C); g[g[f(Y, ca 0.1); g[f(K½, AIS, ca 0.88); I AIS ca 0.25]; ¬I AIS ca 0.9]; ¬I K]	47960 0 4601 6462
+ais16	30601	pageK	page[K]; f(C); g[f(M, AIS, ca 0.9); ¬I K AIS ca 0.5]	0 29492 0 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[164 53 143 117], ca 0.9); g[f(cmyk[0 228 137 255]); f(M, AIS, ca 0.17); I]; ¬I AIS ca 0.25]; ¬I K Color]	0 16384 16384 16384
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[120 149 0 0], ca 0.9); I K]	27756 34465 0 0
+ais16	30601	page	page[]; f(cmyk[255 0 255 230]); g[f(M, AIS, ca 0.7, ColorBurn); ¬I K AIS ca 0.7 Multiply]	65535 0 65535 61949
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.3); f(cmyk[207 255 147 206], AIS, ca 0.9, ColorDodge); ¬I K]	47879 58983 34002 47647
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(cmyk[83 234 210 84], AIS, ca 0.7); I K ca 0.71]; g[f(K½, AIS, ca 0.29, Overlay); ¬I K Color]; I K AIS ca 0.9 Overlay]; f(M, ca 0.3); ¬I K AIS ca 0.26]	0 5112 0 0
+ais16	30601	page	page[]; f(cmyk[255 116 255 170]); g[f(M, AIS, ca 0.3, Saturation); f(cmyk[99 16 255 255], ca 0.25); ¬I K AIS ca 0.3]	62529 27886 65535 45328
+ais16	30601	plain	f(C); g[g[f(cmyk[122 245 0 0], ca 0.25); ¬I K AIS ca 0.5 Color]; ¬I K AIS ca 0.3 Color]	63575 1000 0 0
+ais16	30601	pageK	page[K]; f(cmyk[63 209 196 0]); g[g[f(cmyk[155 234 189 90], AIS, ca 0.56); I K ca 0.63]; ¬I K]	16191 53713 50370 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[224 0 11 186], ca 0.7); g[f(cmyk[200 210 156 131], AIS, ca 0.25); f(Y, AIS, ca 0.7); ¬I K]; I K]; I AIS ca 0.4 K]	0 0 18350 0
+ais16	30601	page	page[]; f(cmyk[205 255 59 142]); g[g[f(M, ca 0.25); f(M, ca 0.9); ¬I K]; f(cmyk[255 0 138 30], ca 0.9); ¬I Lighten K]	52684 6554 15163 10588
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.5); ¬I K ca 0.25]	0 0 8192 0
+ais16	30601	page	page[]; f(cmyk[4 6 134 226]); g[f(Y, ca 0.7); f(Y, ca 0.3); ¬I K]	718 1078 43766 40657
+ais16	30601	plain	f(C); g[g[f(M, AIS, ca 0.3); ¬I]; g[f(M, ca 0.1); g[f(Y); f(K½, AIS, ca 0.94); ¬I AIS ca 0.08]; I K AIS ca 0.25]; ¬I AIS ca 0.5 K]	64880 0 40 306
+ais16	30601	page	page[]; f(C); g[g[f(Y, AIS, ca 0.3); f(M, AIS, ca 0.9); I K AIS ca 0.3]; g[g[f(cmyk[255 107 255 78], AIS, ca 0.5); I ca 0.5]; f(M, AIS, ca 0.1); I K AIS ca 0.1]; ¬I K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(cmyk[23 35 226 6], ca 0.5); g[f(cmyk[24 118 218 160], ca 0.12); g[f(cmyk[48 192 5 203], ca 0.49); f(K½, AIS, ca 0.7); ¬I AIS ca 0.9 ColorDodge]; ¬I K Overlay]; ¬I K AIS ca 0.7 Exclusion]	0 5581 0 28326
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(Y, AIS, ca 0.25, Saturation); I ca 0.25]; I K AIS ca 0.3 Screen]; I K AIS ca 0.1]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(cmyk[147 141 18 243]); g[f(Y, AIS, ca 0.7); g[g[f(M, ca 0.7); ¬I K Multiply]; I K AIS ca 0.9]; I AIS ca 0.9 K]	0 37161 0 0
+ais16	30601	pageK	page[K]; f(cmyk[0 211 0 40]); g[g[f(Y, ca 0.25); g[f(cmyk[175 181 173 56], ca 0.68); f(M, AIS, ca 0.7, Difference); ¬I K AIS ca 0.86]; ¬I K ca 0.83]; g[f(cmyk[254 10 249 217], AIS, ca 0.1); g[f(cmyk[191 150 151 255], AIS, ca 0.7); f(cmyk[114 228 255 255], AIS, ca 0.1); ¬I K Exclusion]; I K AIS ca 0.9]; ¬I K]	0 5900 5900 5900
+ais16	30601	pageK	page[K]; f(C); g[f(M); I K AIS ca 0.3]	0 19662 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(Y, ca 0.1); f(Y, ca 0.3); I K]	0 0 19662 0
+ais16	30601	plain	f(C); g[f(M, AIS, ca 0.5); f(K½, AIS, ca 0.3, Screen); I K]	45875 0 0 9791
+ais16	30601	pageK	page[K]; f(C); g[f(M, ca 0.3); f(Y, AIS, ca 0.7); ¬I AIS ca 0.1 K]	0 0 4588 0
+ais16	30601	pageK	page[K]; f(cmyk[15 247 184 255]); g[f(Y, ca 0.3); I K AIS ca 0.12]	3854 63479 47289 65535
+ais16	30601	plain	f(cmyk[181 2 255 238]); g[f(M, ca 0.9); ¬I K AIS ca 0.25]	36050 15143 50789 47402
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(Y, ca 0.87); I Lighten]; f(M); I AIS ca 0.1 Overlay]; I AIS ca 0.3 K]	0 1966 0 0
+ais16	30601	pageK	page[K]; f(cmyk[106 205 141 90]); g[g[g[f(K½, AIS, ca 0.25, Luminosity); f(K½, AIS, ca 0.25, Overlay); I]; g[f(Y, ca 0.7); I K AIS ca 0.7]; ¬I K AIS ca 0.9]; f(M, AIS, ca 0.9); I AIS ca 0.25 K]	27240 52684 36236 23129
+ais16	30601	pageK	page[K]; f(cmyk[248 169 142 21]); g[f(Y); f(Y, AIS, ca 0.1); ¬I AIS ca 0.17 K]	0 0 1114 0
+ais16	30601	pageK	page[K]; f(cmyk[241 130 222 200]); g[f(cmyk[186 0 255 145], ca 0.25); g[f(M, ca 0.5); ¬I K AIS ca 0.3 ColorDodge]; I AIS ca 0.25 K]	0 2458 0 0
+ais16	30601	pageK	page[K]; f(cmyk[116 176 126 22]); g[g[g[f(Y, AIS, ca 0.25); I]; g[f(K½, AIS, ca 0.9); I K AIS ca 0.9]; I AIS ca 0.3]; f(M, ca 0.5); I K AIS ca 0.25 Exclusion]	29813 45231 32383 5655
+ais16	30601	pageK	page[K]; f(C); g[g[f(K½, AIS, ca 0.5, Exclusion); ¬I K]; f(cmyk[78 141 255 0], ca 0.65); I K AIS ca 0.5]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[g[g[f(cmyk[169 108 255 0], AIS, ca 0.5, ColorBurn); f(cmyk[0 217 0 174], ca 0.9); ¬I]; ¬I K Difference]; ¬I AIS ca 0.25 K]	0 13574 863 10592
+ais16	30601	page	page[]; f(cmyk[255 195 9 235]); g[g[f(M, ca 0.5); g[f(M); f(Y, AIS, ca 0.43); ¬I K Hue]; ¬I AIS ca 0.9 HardLight]; I ca 0.1 K]	62001 49254 4700 56507
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[73 0 103 107], ca 0.7); ¬I AIS ca 0.1 ColorDodge]; g[g[f(Y, AIS, ca 0.9); f(M, AIS, ca 0.5, Lighten); ¬I AIS ca 0.1]; g[f(M, ca 0.9); f(M, AIS, ca 0.1); I AIS ca 0.25]; ¬I K AIS ca 0.25]; ¬I K AIS ca 0.5]	0 2874 3018 0
+ais16	30601	plain	f(cmyk[179 255 214 0]); g[f(cmyk[224 48 203 219], AIS, ca 0.59); f(Y, AIS, ca 0.5); ¬I K AIS ca 0.3 Hue]	47749 64352 56579 0
+ais16	30601	pageK	page[K]; f(cmyk[255 0 255 0]); g[f(cmyk[0 0 211 145], AIS, ca 0.3, ColorDodge); ¬I K AIS ca 0.7]	0 0 5848 13764
+ais16	30601	pageK	page[K]; f(C); g[g[f(cmyk[255 1 204 65], ca 0.25); ¬I K]; f(K½, AIS, ca 0.25); I AIS ca 0.5 K]	65535 0 0 0
+ais16	30601	plain	f(cmyk[59 71 0 255]); g[g[g[f(K½, AIS, ca 0.25); f(K½, AIS, ca 0.5); I K AIS ca 0.25]; f(M, AIS, ca 0.5, Screen); ¬I K AIS ca 0.25]; ¬I K ca 0.1]	14974 18246 0 64717
+ais16	30601	pageK	page[K]; f(cmyk[149 111 0 255]); g[g[f(cmyk[255 66 0 51], ca 0.9); g[f(cmyk[109 203 20 255], AIS, ca 0.25, Difference); I K Multiply]; I K AIS ca 0.1]; I K]	701 1306 129 1640
+ais16	30601	pageK	page[K]; f(cmyk[242 116 141 16]); g[g[f(cmyk[76 115 166 152]); I]; ¬I K]	19530 29555 42660 39063
+ais16	30601	page	page[]; f(cmyk[108 141 235 255]); g[f(cmyk[164 255 54 113], AIS, ca 0.5); ¬I K]	34950 50886 37136 47288
+ais16	30601	page	page[]; f(cmyk[221 0 255 0]); g[g[f(cmyk[140 183 16 0], ca 0.9); ¬I AIS ca 0.5 Color]; g[g[f(cmyk[165 223 144 138], AIS, ca 0.5, Overlay); I K AIS ca 0.06]; g[f(Y, AIS, ca 0.1, Luminosity); I AIS ca 0.3]; I AIS ca 0.1]; ¬I K AIS ca 0.5]	56691 83 65494 51
+ais16	30601	page	page[]; f(C); g[g[g[f(cmyk[0 167 144 6], ca 0.87); f(Y, AIS, ca 0.1); ¬I K ca 0.3 ColorBurn]; f(Y, ca 0.25); ¬I K AIS ca 0.3]; ¬I Color K]	61678 1056 4914 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(M, ca 0.22); ¬I AIS ca 0.58 HardLight]; I AIS ca 0.1 K]	0 836 0 0
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.79, Screen); g[g[f(Y, AIS, ca 0.25, Hue); I K]; ¬I K AIS ca 0.3]; ¬I Luminosity K]	65535 769 769 0
+ais16	30601	page	page[]; f(C); g[f(M, AIS, ca 0.9); ¬I K Screen]	6554 0 0 0
+ais16	30601	page	page[]; f(C); g[g[g[f(M, ca 0.1); ¬I]; f(K½, AIS, ca 0.7); I K ca 0.9]; I AIS ca 0.25 Darken K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(C); g[f(Y, AIS, ca 0.11, Lighten); ¬I K AIS ca 0.1 Saturation]	0 0 722 0
+ais16	30601	page	page[]; f(cmyk[170 151 65 135]); g[f(Y, AIS, ca 0.1, Overlay); I K AIS ca 0.7]	40631 36090 20123 32265
+ais16	30601	plain	f(cmyk[92 62 190 255]); g[g[f(cmyk[0 227 255 182], AIS, ca 0.1); g[f(M, ca 0.9); I]; ¬I ca 0.25]; I AIS ca 0.9 K]	18802 26072 38979 52222
+ais16	30601	pageK	page[K]; f(cmyk[78 138 139 31]); g[g[f(K½, AIS, ca 0.7); f(M, ca 0.25); ¬I AIS ca 0.7 Darken]; f(Y, AIS, ca 0.25); ¬I ca 0.5 HardLight K]	0 0 8192 0
+ais16	30601	page	page[]; f(C); g[g[g[f(cmyk[119 211 154 185], AIS, ca 0.25, Overlay); I K ca 0.7 ColorDodge]; I K AIS ca 0.1 Color]; ¬I AIS ca 0.7 K]	65535 0 0 0
+ais16	30601	plain	f(cmyk[1 255 255 156]); g[f(Y, ca 0.97); ¬I AIS ca 0.9 K]	33 8322 65535 5091
+ais16	30601	pageK	page[K]; f(C); g[f(K½, AIS, ca 0.5); f(cmyk[21 197 12 255], ca 0.4); I AIS ca 0.25 K]	65535 0 0 0
+ais16	30601	pageK	page[K]; f(cmyk[168 255 255 125]); g[g[f(cmyk[18 219 117 255], ca 0.3); ¬I AIS ca 0.5]; f(M); I AIS ca 0.9 K]	0 58983 0 0
+ais16	30601	pageK	page[K]; f(C); g[g[f(M); I K AIS ca 0.9]; g[g[f(cmyk[251 166 255 173], AIS, ca 0.9); f(cmyk[44 177 0 118], ca 0.41); ¬I K AIS ca 0.25]; I K Darken]; ¬I K AIS ca 0.9]	4883 40941 0 27293
+ais16	30601	pageK	page[K]; f(cmyk[255 101 0 255]); g[f(M, ca 0.9); g[g[f(K½, AIS, ca 0.49); f(K½, AIS, ca 0.85); ¬I K AIS ca 0.5]; g[f(cmyk[74 64 211 0], ca 0.96); I K AIS ca 0.25 Lighten]; ¬I K AIS ca 0.3 HardLight]; I AIS ca 0.1 K]	0 0 0 836
+ais16	30601	page	page[]; f(C); g[f(Y, ca 0.9); f(K½, AIS, ca 0.7); ¬I K AIS ca 0.3]	51773 0 0 6854

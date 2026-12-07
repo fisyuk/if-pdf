@@ -1,0 +1,42 @@
+[package]
+name = "gsref"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Стенд сверки растров с Ghostscript (только разработка)"
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+pdfe-cos = { path = "../pdfe-cos" }
+png = "0.18"
+serde_json = "1"
+sha2 = "0.11"
+
+[dev-dependencies]
+pdfe-cos = { path = "../pdfe-cos", features = ["testing"] }
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p gsref --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "smooth_pairs"
+required-features = ["probes"]
+
+[[test]]
+name = "stream_1200"
+required-features = ["probes"]
+
+[[test]]
+name = "stream_4000"
+required-features = ["probes"]
+
+[[test]]
+name = "timing_compare"
+required-features = ["probes"]

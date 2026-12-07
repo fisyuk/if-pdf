@@ -1,0 +1,198 @@
+//! Починка входа (S1-61, Р1): набор видов, которые открытие чинит так, как их читает gs.
+//!
+//! [`Repair::off`] — пустой набор: стандарт и правило четырёх случаев (битое — отказ).
+//! [`Repair::gs`] — все виды. Вид без замера или без выведенного правила — отказ при любом
+//! наборе. Каждая починка оставляет предупреждение своего кода [`RepairKind::code`].
+
+/// A repair kind — a row of the 'Kinds' table of brief S1-61. The order of variants is the order of
+/// the table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum RepairKind {
+    /// Rebuilding the table by scanning tokens (R3).
+    Xref,
+    /// When rebuilding, a number with different bodies — the last one; a compressed object beats a
+    /// direct body.
+    Duplicate,
+    /// Trailers with `/Root` at different objects — the last one.
+    Trailer,
+    /// The catalog by search, one candidate.
+    Catalog,
+    /// Several catalogs — the largest number.
+    CatalogChoice,
+    /// A number with offset 0 — the body by scan (R3a).
+    XrefZero,
+    /// An entry of 19 bytes; object 0 is `n`.
+    XrefEntry,
+    /// The entry number equals `/Size`.
+    Size,
+    /// A single CR after `stream`.
+    StreamKeyword,
+    /// The entry and the body header have different generations.
+    Generation,
+    /// The stream boundary by the first `endstream` (R4).
+    Length,
+    /// A stream cut off by the end of the file is empty (R4).
+    Truncated,
+    /// No `endobj` after a dictionary or stream.
+    Endobj,
+}
+
+impl RepairKind {
+    /// All kinds in order.
+    pub const ALL: [RepairKind; 13] = [
+        RepairKind::Xref,
+        RepairKind::Duplicate,
+        RepairKind::Trailer,
+        RepairKind::Catalog,
+        RepairKind::CatalogChoice,
+        RepairKind::XrefZero,
+        RepairKind::XrefEntry,
+        RepairKind::Size,
+        RepairKind::StreamKeyword,
+        RepairKind::Generation,
+        RepairKind::Length,
+        RepairKind::Truncated,
+        RepairKind::Endobj,
+    ];
+
+    /// The kind name: `xref`, `catalog_choice`, …
+    pub const fn name(self) -> &'static str {
+        match self {
+            RepairKind::Xref => "xref",
+            RepairKind::Duplicate => "duplicate",
+            RepairKind::Trailer => "trailer",
+            RepairKind::Catalog => "catalog",
+            RepairKind::CatalogChoice => "catalog_choice",
+            RepairKind::XrefZero => "xref_zero",
+            RepairKind::XrefEntry => "xref_entry",
+            RepairKind::Size => "size",
+            RepairKind::StreamKeyword => "stream_keyword",
+            RepairKind::Generation => "generation",
+            RepairKind::Length => "length",
+            RepairKind::Truncated => "truncated",
+            RepairKind::Endobj => "endobj",
+        }
+    }
+
+    /// The warning code: `pdf.repair_<kind>`.
+    pub const fn code(self) -> &'static str {
+        match self {
+            RepairKind::Xref => "pdf.repair_xref",
+            RepairKind::Duplicate => "pdf.repair_duplicate",
+            RepairKind::Trailer => "pdf.repair_trailer",
+            RepairKind::Catalog => "pdf.repair_catalog",
+            RepairKind::CatalogChoice => "pdf.repair_catalog_choice",
+            RepairKind::XrefZero => "pdf.repair_xref_zero",
+            RepairKind::XrefEntry => "pdf.repair_xref_entry",
+            RepairKind::Size => "pdf.repair_size",
+            RepairKind::StreamKeyword => "pdf.repair_stream_keyword",
+            RepairKind::Generation => "pdf.repair_generation",
+            RepairKind::Length => "pdf.repair_length",
+            RepairKind::Truncated => "pdf.repair_truncated",
+            RepairKind::Endobj => "pdf.repair_endobj",
+        }
+    }
+
+    /// The 'Choice' column: gs chooses between different candidates, the result may be a different
+    /// document.
+    pub const fn choice(self) -> bool {
+        matches!(
+            self,
+            RepairKind::Duplicate | RepairKind::Trailer | RepairKind::CatalogChoice
+        )
+    }
+
+    /// The 'STOP' column: the kind belongs to the set under `-dPDFSTOPONERROR`.
+    pub const fn stop(self) -> bool {
+        matches!(
+            self,
+            RepairKind::XrefEntry
+                | RepairKind::Size
+                | RepairKind::StreamKeyword
+                | RepairKind::Generation
+        )
+    }
+
+    const fn bit(self) -> u16 {
+        1 << self as u16
+    }
+}
+
+/// A set of repair kinds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Repair {
+    bits: u16,
+}
+
+impl Repair {
+    /// The empty set: reading by the standard, a broken file is a failure.
+    pub const fn off() -> Self {
+        Self { bits: 0 }
+    }
+
+    /// All kinds of the 'Kinds' table.
+    pub fn gs() -> Self {
+        Self::only(RepairKind::ALL)
+    }
+
+    /// Only the given kinds.
+    pub fn only(kinds: impl IntoIterator<Item = RepairKind>) -> Self {
+        Self {
+            bits: kinds.into_iter().fold(0, |bits, kind| bits | kind.bit()),
+        }
+    }
+
+    pub const fn contains(self, kind: RepairKind) -> bool {
+        self.bits & kind.bit() != 0
+    }
+
+    /// The kinds of the set in the order of [`RepairKind`].
+    pub fn kinds(self) -> impl Iterator<Item = RepairKind> {
+        RepairKind::ALL
+            .into_iter()
+            .filter(move |kind| self.contains(*kind))
+    }
+
+    /// Whether the set is empty.
+    pub const fn is_off(self) -> bool {
+        self.bits == 0
+    }
+}
+
+/// Код предупреждения починки.
+pub(crate) fn is_repair_code(code: &str) -> bool {
+    code.starts_with("pdf.repair_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_follow_names() {
+        for kind in RepairKind::ALL {
+            assert_eq!(kind.code(), format!("pdf.repair_{}", kind.name()));
+            assert!(is_repair_code(kind.code()));
+        }
+    }
+
+    #[test]
+    fn sets() {
+        assert_eq!(Repair::off().kinds().count(), 0);
+        assert!(Repair::off().is_off());
+        assert_eq!(Repair::gs().kinds().collect::<Vec<_>>(), RepairKind::ALL);
+        let only = Repair::only([RepairKind::Length, RepairKind::Xref, RepairKind::Length]);
+        assert_eq!(
+            only.kinds().collect::<Vec<_>>(),
+            [RepairKind::Xref, RepairKind::Length]
+        );
+        assert!(only.contains(RepairKind::Xref) && !only.contains(RepairKind::Duplicate));
+        let safe = Repair::only(RepairKind::ALL.into_iter().filter(|kind| !kind.choice()));
+        assert_eq!(safe.kinds().count(), 10);
+        let stop = Repair::only(RepairKind::ALL.into_iter().filter(|kind| kind.stop()));
+        assert_eq!(
+            stop.kinds().map(RepairKind::name).collect::<Vec<_>>(),
+            ["xref_entry", "size", "stream_keyword", "generation"]
+        );
+    }
+}

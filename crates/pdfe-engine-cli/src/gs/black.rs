@@ -1,0 +1,155 @@
+//! `-dBlackText`, `-dBlackVector`, `-dBlackThresholdL`, `-dBlackThresholdC` on the CMYK
+//! raster devices (brief S1-78-P3, п. 8, path (б)): the black step of the `pdfwrite` path
+//! (`pdfe_transform::Plan::black`, S1-54) runs on every opened document in memory, before
+//! the render. The class, the thresholds and the refusals are those of
+//! `pdfwrite::plan::black`; the profiles of the step are the ones the render of the
+//! document gets, so the output profile of the step is the output profile of the run.
+//!
+//! The step walks the whole document whatever pages are selected: a page outside
+//! `-dFirstPage`, `-dLastPage` can refuse the run (`docs/guide/compatibility.md`).
+
+use std::sync::Arc;
+
+use pdfe_model::Document;
+use pdfe_transform::{BlackPaint, Limits};
+
+use super::exec::{Opened, Report};
+use super::parse::Switch;
+use super::plan::Plan;
+use super::raster;
+use crate::CliError;
+use crate::pdfwrite::{keys, plan as pdfwrite};
+
+const THRESHOLDS: [&str; 2] = ["BlackThresholdL", "BlackThresholdC"];
+
+/// Run the step on every document of `opened`; without `-dBlackText` and `-dBlackVector`
+/// (or with both `false`) nothing is changed. Errors come before any file is written:
+/// `switch.value` for a threshold that is not a number, `switch.unsupported` for a key
+/// the step is refused with, and the code of the step itself (`transform.context` and the
+/// like) with the text of the `pdfwrite` path. Warnings of the step go to `report`.
+pub(super) fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(), CliError> {
+    thresholds(&plan.switches)?;
+    let Some(paint) = pdfwrite::black(&plan.switches, false)? else {
+        return Ok(());
+    };
+    for o in opened.iter_mut() {
+        let Some(doc) = &mut o.doc else { continue };
+        let [gray, rgb, cmyk, output] = profiles(plan, doc)?;
+        let mut step = pdfe_transform::Plan::default();
+        step.black = Some(BlackPaint {
+            sources: Arc::new(pdfe_color::Profiles::new(gray, rgb, cmyk, output)),
+            ..paint.clone()
+        });
+        let done = pdfe_transform::run(doc, &step, &Limits::default())
+            .map_err(|e| pdfwrite::transform_error(&e, &o.label))?;
+        let mut lines = pdfwrite::Steps::default();
+        for w in &done.warnings {
+            let text = format!("{}{}", w.message, pdfwrite::places(&w.places));
+            lines.line(&w.code, &o.label, &text);
+        }
+        report.warnings.append(&mut lines.warnings);
+    }
+    Ok(())
+}
+
+/// A threshold takes the values the `pdfwrite` table takes (any number); another value is
+/// `switch.value`, with or without `-dBlackText`, `-dBlackVector`.
+fn thresholds(switches: &[Switch]) -> Result<(), CliError> {
+    for switch in switches
+        .iter()
+        .filter(|s| THRESHOLDS.contains(&s.name.as_str()))
+    {
+        if !matches!(keys::find(switch), keys::Found::Row(_)) {
+            return Err(CliError::new(
+                "switch.value",
+                format!("{}: the threshold is a number", switch.raw),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The profiles of the step for `doc` — gray, RGB, CMYK, output: the bytes its render
+/// gets (`raster::profiles`). They differ from the profiles of the switches alone under
+/// `-dUsePDFX3Profile`, where the output intent of the file is both the output profile and
+/// the source of DeviceCMYK.
+fn profiles(plan: &Plan, doc: &Document) -> Result<[Arc<[u8]>; 4], CliError> {
+    let set = raster::profiles(plan, doc)?;
+    let b = set.bytes();
+    Ok([b.gray, b.rgb, b.cmyk, b.output].map(Arc::from))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gs::parse::parse;
+    use pdfe_model::Bytes;
+
+    const PSO: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../pdfe-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC"
+    );
+
+    /// A one-page file whose only output intent holds `profile`.
+    fn with_intent(profile: &[u8]) -> Document {
+        let mut stream = format!("<< /N 4 /Length {} >>\nstream\n", profile.len()).into_bytes();
+        stream.extend_from_slice(profile);
+        stream.extend_from_slice(b"\nendstream");
+        let objects: [Vec<u8>; 5] = [
+            b"<< /Type /Catalog /Pages 2 0 R /OutputIntents [5 0 R] >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] >>".to_vec(),
+            stream,
+            b"<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (PSOU) \
+              /DestOutputProfile 4 0 R >>"
+                .to_vec(),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+            out.extend_from_slice(o);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = out.len();
+        out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+        for o in offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        Document::open(Bytes::from(out), &pdfe_model::Limits::default()).expect("the file opens")
+    }
+
+    fn plan_of(keys: &[&str]) -> Plan {
+        let mut args = vec!["-sDEVICE=tiff32nc".to_owned(), "-dBlackText".to_owned()];
+        args.extend(keys.iter().map(|k| (*k).to_owned()));
+        // Capitals: a lower-case `name.ext` literal reads as a message code to `cargo xtask check`.
+        args.extend(["-o".to_owned(), "Out.tif".to_owned(), "In.pdf".to_owned()]);
+        let items = parse(&args, &mut |_| Err(String::new())).expect("the line parses");
+        super::super::plan::plan(&items, None).expect("the plan builds")
+    }
+
+    /// К10 (h): under `-dUsePDFX3Profile` the profiles of the step hold the output intent
+    /// of the file as the output profile and as the source of DeviceCMYK; without the
+    /// switch they are the profiles of the switches (here the built-in set).
+    #[test]
+    fn step_profiles_follow_the_output_intent() {
+        let pso = std::fs::read(PSO).expect("the profile");
+        let doc = with_intent(&pso);
+        let builtin = pdfe_render::Profiles::default();
+        let b = builtin.bytes();
+        assert_ne!(b.output, &pso[..], "the intent differs from the default");
+
+        let [gray, rgb, cmyk, output] =
+            profiles(&plan_of(&["-dUsePDFX3Profile"]), &doc).expect("profiles");
+        assert_eq!(&output[..], &pso[..]);
+        assert_eq!(&cmyk[..], &pso[..]);
+        assert_eq!((&gray[..], &rgb[..]), (b.gray, b.rgb));
+
+        let [.., cmyk, output] = profiles(&plan_of(&[]), &doc).expect("profiles");
+        assert_eq!((&cmyk[..], &output[..]), (b.cmyk, b.output));
+    }
+}

@@ -1,0 +1,442 @@
+//! Отчёт и вердикт (бриф S1-53, Р3): выбор части, статусы правил, сбор находок,
+//! порядок, вердикт.
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use pdfe_model::{Document, ObjId};
+use schemars::JsonSchema;
+use serde::{Serialize, Serializer};
+
+use crate::{Claim, Error, Identified, Limits, Part, Rule, RuleSet, Scope, Status, Strength};
+
+/// The report schema number.
+pub const SCHEMA: u32 = 1;
+
+/// The mechanism `unchecked` rule: the part is not supported (strength `Shall`). The same code is
+/// used by the refusal of [`check`] on a part not from the set.
+pub const PART_RULE: &str = "conform.part";
+
+/// The mechanism note: the input was opened with repair (`Document::repaired`, brief S1-61,
+/// 'Joints', item 3). It does not change the verdict.
+pub const REPAIRED: &str = "conform.repaired";
+
+/// The mechanism `unchecked` rule: the set submitted a finding or an `unchecked` with an id not
+/// from its rules (strength `Shall`: a typo in the id does not give a false `Conforms`).
+pub const RULE_RULE: &str = "conform.rule";
+
+/// The check parameters: the part (`None` is the first claim of the file) and the limits.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Options {
+    pub part: Option<&'static Part>,
+    pub limits: Limits,
+}
+
+/// The verdict: `Fails` if there is an `error` finding; otherwise `Undetermined` if there is an
+/// `unchecked` of a rule of strength `Shall`; otherwise `Conforms`. `NotClaimed`: there is no part,
+/// the rules did not run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Conforms,
+    Fails,
+    Undetermined,
+    NotClaimed,
+}
+
+/// The level of a finding: `error` is a `shall` violation, `warning` is `should` and tolerances.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Error,
+    Warning,
+}
+
+/// Why the rule was not checked on this file: the file (an object is unreadable) or the engine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    File,
+    Engine,
+}
+
+/// The object number in the report.
+#[derive(Serialize, JsonSchema)]
+struct ObjRef {
+    num: u32,
+    r#gen: u16,
+}
+
+fn object_ref<S: Serializer>(object: &Option<ObjId>, serializer: S) -> Result<S::Ok, S::Error> {
+    object
+        .map(|id| ObjRef {
+            num: id.num,
+            r#gen: id.r#gen,
+        })
+        .serialize(serializer)
+}
+
+pub(crate) fn part_name<S: Serializer>(
+    part: &&'static Part,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(part.name)
+}
+
+fn part_option<S: Serializer>(
+    part: &Option<&'static Part>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    part.map(|part| part.name).serialize(serializer)
+}
+
+/// The place of a finding: page (from 1), object, bytes, key.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct Place {
+    pub page: Option<u32>,
+    #[serde(serialize_with = "object_ref")]
+    #[schemars(with = "Option<ObjRef>")]
+    pub object: Option<ObjId>,
+    pub span: Option<Range<usize>>,
+    pub key: Option<String>,
+}
+
+/// A rule violation: the rule, the clause of the part, the level, the place, the text.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct Finding {
+    pub rule: &'static str,
+    pub clause: &'static str,
+    pub level: Level,
+    pub place: Place,
+    pub text: String,
+}
+
+/// The rule was not checked on this file.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct Unchecked {
+    pub rule: &'static str,
+    pub reason: String,
+    pub cause: Cause,
+}
+
+/// A 'not checked' rule of the part: the clause and the reason; it does not affect the verdict.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct NotChecked {
+    pub rule: &'static str,
+    pub clause: &'static str,
+    pub reason: &'static str,
+}
+
+/// A note: code and text (flags, copies equal to the claim and other things without a violation).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct Note {
+    pub code: &'static str,
+    pub text: String,
+}
+
+/// The check report.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct Report {
+    pub schema: u32,
+    pub set: &'static str,
+    pub claims: Vec<Claim>,
+    #[serde(serialize_with = "part_option")]
+    #[schemars(with = "Option<String>")]
+    pub part: Option<&'static Part>,
+    pub verdict: Verdict,
+    pub findings: Vec<Finding>,
+    pub unchecked: Vec<Unchecked>,
+    pub not_checked: Vec<NotChecked>,
+    pub notes: Vec<Note>,
+}
+
+/// The sink of the set walks: findings and `unchecked` only for the rules that run in this check
+/// (status `Checked`, the rule belongs to the part, the walk is in `scopes`); for the other rules
+/// of the set they are dropped. An id not from the rules of the set is an `unchecked`
+/// [`RULE_RULE`].
+#[derive(Debug)]
+pub struct Collector {
+    part: &'static Part,
+    known: BTreeSet<&'static str>,
+    active: BTreeMap<&'static str, (Strength, &'static str)>,
+    findings: Vec<Finding>,
+    unchecked: Vec<Unchecked>,
+    notes: Vec<Note>,
+}
+
+impl Collector {
+    /// The part being checked.
+    pub fn part(&self) -> &'static Part {
+        self.part
+    }
+
+    /// Whether the rule `rule` runs in this check.
+    pub fn wants(&self, rule: &str) -> bool {
+        self.active.contains_key(rule)
+    }
+
+    /// An id not from the rules of the set is an `unchecked` [`RULE_RULE`] (`Engine`); otherwise
+    /// `false`.
+    fn unknown(&mut self, rule: &'static str) -> bool {
+        if self.known.contains(rule) {
+            return false;
+        }
+        self.unchecked.push(Unchecked {
+            rule: RULE_RULE,
+            reason: format!("rule {rule} is not from the set"),
+            cause: Cause::Engine,
+        });
+        true
+    }
+
+    /// A violation of the rule `rule`. The level of a rule of strength `Should` is always
+    /// `Warning`.
+    pub fn finding(
+        &mut self,
+        rule: &'static str,
+        level: Level,
+        place: Place,
+        text: impl Into<String>,
+    ) {
+        if self.unknown(rule) {
+            return;
+        }
+        let Some(&(strength, clause)) = self.active.get(rule) else {
+            return;
+        };
+        let level = match strength {
+            Strength::Shall => level,
+            Strength::Should => Level::Warning,
+        };
+        self.findings.push(Finding {
+            rule,
+            clause,
+            level,
+            place,
+            text: text.into(),
+        });
+    }
+
+    /// The rule `rule` was not checked on this file.
+    pub fn unchecked(&mut self, rule: &'static str, reason: impl Into<String>, cause: Cause) {
+        if !self.unknown(rule) && self.wants(rule) {
+            self.unchecked.push(Unchecked {
+                rule,
+                reason: reason.into(),
+                cause,
+            });
+        }
+    }
+
+    /// A note without a violation.
+    pub fn note(&mut self, code: &'static str, text: impl Into<String>) {
+        self.notes.push(Note {
+            code,
+            text: text.into(),
+        });
+    }
+}
+
+/// Checks the document `doc` (the source or edited in memory) with the set `set`.
+///
+/// Identification ([`RuleSet::identify`]) runs once; its notes always go to the report, before the
+/// notes of the walks. An input opened with repair gets [`REPAIRED`] as the first note. The part is
+/// `options.part`, otherwise the first claim of the file. No part is `NotClaimed`; a part not from
+/// [`RuleSet::parts`] of the set is the refusal [`PART_RULE`]; a part with `supported: false` is
+/// `Undetermined` with an `unchecked` [`PART_RULE`]. For the rules of the part: `Checked` runs by
+/// the walk of the set, `NotImplemented` is an `unchecked` 'not implemented' (`Engine`),
+/// `NotChecked` goes to `not_checked`. `Err` is a refusal of the set or a part not from the set.
+///
+/// # Examples
+///
+/// ```no_run
+/// use pdfe_conform::{Options, RuleSet, check};
+/// use pdfe_model::{Bytes, Document, Limits};
+///
+/// /// `set` is the rule set of a standard, such as `pdfe_pdfx::SET` or `pdfe_pdfa::SET`.
+/// fn verdict(set: &dyn RuleSet) -> Result<(), Box<dyn std::error::Error>> {
+///     let bytes = std::fs::read("input.pdf")?;
+///     let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+///     let report = check(&doc, set, &Options::default())?;
+///     println!("{:?}", report.verdict);
+///     for finding in &report.findings {
+///         println!("{} ({}): {}", finding.rule, finding.clause, finding.text);
+///     }
+///     Ok(())
+/// }
+/// ```
+pub fn check(doc: &Document, set: &dyn RuleSet, options: &Options) -> Result<Report, Error> {
+    check_scopes(doc, set, options.part, &Scope::ALL, &options.limits)
+}
+
+/// [`check`] по обходам `scopes`: часть — `part`, иначе первая заявка файла.
+pub(crate) fn check_scopes(
+    doc: &Document,
+    set: &dyn RuleSet,
+    part: Option<&'static Part>,
+    scopes: &[Scope],
+    limits: &Limits,
+) -> Result<Report, Error> {
+    let mut identified = set.identify(doc, limits)?;
+    if doc.repaired() {
+        identified.notes.insert(
+            0,
+            Note {
+                code: REPAIRED,
+                text: "input was opened with repair".to_owned(),
+            },
+        );
+    }
+    let part = part.or_else(|| identified.claims.first().map(|claim| claim.part));
+    evaluate(doc, set, identified, part, scopes, limits)
+}
+
+/// Проверка части `part` по обходам `scopes` (у [`check`] — все).
+fn evaluate(
+    doc: &Document,
+    set: &dyn RuleSet,
+    identified: Identified,
+    part: Option<&'static Part>,
+    scopes: &[Scope],
+    limits: &Limits,
+) -> Result<Report, Error> {
+    let mut report = Report {
+        schema: SCHEMA,
+        set: set.set(),
+        claims: identified.claims,
+        part,
+        verdict: Verdict::NotClaimed,
+        findings: Vec::new(),
+        unchecked: Vec::new(),
+        not_checked: Vec::new(),
+        notes: identified.notes,
+    };
+    let Some(part) = part else {
+        return Ok(report);
+    };
+    if !set.parts().iter().any(|known| **known == *part) {
+        return Err(Error::new(
+            PART_RULE,
+            format!(
+                "part {} ({}) is not from set {}",
+                part.name,
+                part.set,
+                set.set()
+            ),
+        ));
+    }
+    if !part.supported {
+        report.unchecked.push(Unchecked {
+            rule: PART_RULE,
+            reason: format!("part {} is not supported", part.name),
+            cause: Cause::Engine,
+        });
+        report.verdict = Verdict::Undetermined;
+        return Ok(report);
+    }
+    let rules: Vec<&'static Rule> = set.rules();
+    let mut out = Collector {
+        part,
+        known: rules.iter().map(|rule| rule.id).collect(),
+        active: BTreeMap::new(),
+        findings: Vec::new(),
+        unchecked: Vec::new(),
+        notes: Vec::new(),
+    };
+    for rule in &rules {
+        let Some(clause) = rule.clause(part) else {
+            continue;
+        };
+        match rule.status {
+            Status::NotChecked { reason } => report.not_checked.push(NotChecked {
+                rule: rule.id,
+                clause,
+                reason,
+            }),
+            _ if !scopes.contains(&rule.scope) => {}
+            Status::Checked => {
+                out.active.insert(rule.id, (rule.strength, clause));
+            }
+            Status::NotImplemented { landing } => report.unchecked.push(Unchecked {
+                rule: rule.id,
+                reason: format!("not implemented: part {landing}"),
+                cause: Cause::Engine,
+            }),
+        }
+    }
+    set.run(doc, part, scopes, limits, &mut out)?;
+    report.findings = out.findings;
+    report.unchecked.extend(out.unchecked);
+    report.notes.extend(out.notes);
+    finish(&mut report, &rules);
+    Ok(report)
+}
+
+/// Сила правила `id` среди `rules`; id не из правил — `Shall`.
+pub(crate) fn strength(rules: &[&'static Rule], id: &str) -> Strength {
+    rules
+        .iter()
+        .find(|known| known.id == id)
+        .map_or(Strength::Shall, |known| known.strength)
+}
+
+/// Порядок находок и `unchecked` и вердикт (Р3) по правилам набора `rules`.
+fn finish(report: &mut Report, rules: &[&'static Rule]) {
+    report.findings.sort_by(|a, b| {
+        let key = |f: &Finding| {
+            (
+                f.place.page,
+                f.place.object,
+                f.rule,
+                f.place.span.as_ref().map(|span| (span.start, span.end)),
+                f.place.key.clone(),
+                f.level,
+                f.text.clone(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    report
+        .unchecked
+        .sort_by(|a, b| (a.rule, a.cause, &a.reason).cmp(&(b.rule, b.cause, &b.reason)));
+    report.unchecked.dedup();
+    report.not_checked.sort_by(|a, b| a.rule.cmp(b.rule));
+    report.verdict = if report.findings.iter().any(|f| f.level == Level::Error) {
+        Verdict::Fails
+    } else if report
+        .unchecked
+        .iter()
+        .any(|unchecked| strength(rules, unchecked.rule) == Strength::Shall)
+    {
+        Verdict::Undetermined
+    } else {
+        Verdict::Conforms
+    };
+}
+
+/// Перенос в отчёт `report` результатов правил набора, чей обход не в `scopes`, из
+/// отчёта `from` той же части — находки и `unchecked`, затем порядок и вердикт заново
+/// (Р3). Части разные или нет — ничего не переносится.
+pub(crate) fn carry(report: &mut Report, from: &Report, set: &dyn RuleSet, scopes: &[Scope]) {
+    if report.part.is_none() || report.part != from.part {
+        return;
+    }
+    let rules = set.rules();
+    let skipped = |id: &str| {
+        rules
+            .iter()
+            .any(|rule| rule.id == id && !scopes.contains(&rule.scope))
+    };
+    report.findings.extend(
+        from.findings
+            .iter()
+            .filter(|finding| skipped(finding.rule))
+            .cloned(),
+    );
+    report.unchecked.extend(
+        from.unchecked
+            .iter()
+            .filter(|unchecked| skipped(unchecked.rule))
+            .cloned(),
+    );
+    finish(report, &rules);
+}

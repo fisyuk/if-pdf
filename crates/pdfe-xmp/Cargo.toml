@@ -1,0 +1,13 @@
+[package]
+name = "pdfe-xmp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "XMP (ISO 16684-1): packet decoding, linear pre-check, parsing, property model with spans, in-place value edit and property removal"
+
+[dependencies]
+pdfe-cos = { path = "../pdfe-cos" }
+# Бриф S1-42, Р3: не "0.21" — 0.21.0–0.21.1 переполняют стек на глубокой вложенности.
+roxmltree = "0.21.2"

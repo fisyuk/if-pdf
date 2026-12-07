@@ -1,0 +1,411 @@
+# S1-30, шаг 0: набор masks16 в нотации §15 и ответ gs 10.08.0 (psdcmyk16, 72 dpi, рецепт
+# gsref, профили gsref.txt). Пишет docs/tasks/S1-30/method/s130_sets.py.
+# набор	зерно	вариант	сцена	краска C M Y K [A B] (0…65535)
+masks16	30501	gray	f(cmyk[255 255 143 255]); s[f(G[215]); f(G[73], Multiply); TR id]; f(K)	46775 46775 26230 65535
+masks16	30501	gray	f(cmyk[255 133 255 128]); s[f(G[7]); g[f(G[1], ca 0.61); f(G[66], Multiply); ¬I]]; f(C)	65535 30709 58879 29555
+masks16	30501	gray	f(cmyk[13 255 0 206]); s[f(G[5], ca 0.6); f(G[68], ca 0.5, Multiply); TR id]; f(cmyk[0 173 21 0])	3137 64254 328 49723
+masks16	30501	gray	f(cmyk[222 8 175 73]); s[f(G[118]); g[f(G[246], ca 0.5); f(G[42], ca 0.5, Multiply); ¬I]; TR inv]; f(C)	62803 662 14485 6042
+masks16	30501	gray	f(cmyk[159 255 199 248]); s[f(G[0], ca 0.6); f(G[0], ca 0.3, Multiply)]; f(K)	40863 65535 51142 63737
+masks16	30501	gray	f(cmyk[255 51 167 255]); s[f(G[0]); g[f(G[108], ca 0.7); f(G[244], ca 0.3, Multiply); ¬I]]; f(C)	65535 8143 26664 40715
+masks16	30501	gray	f(cmyk[20 129 117 0]); s[f(G[40], ca 0.6); f(G[164], Darken)]; f(cmyk[0 0 234 157])	3333 21504 40633 14177
+masks16	30501	gray	f(cmyk[44 207 18 0]); s[f(G[32], ca 0.6); g[f(G[207], ca 0.7); f(G[32], Darken); ¬I]]; f(cmyk[220 10 255 0])	16981 46846 12267 0
+masks16	30501	gray	f(cmyk[246 195 0 123]); s[f(G[127], ca 0.6); f(G[78], ca 0.5, Darken)]; f(cmyk[39 103 251 221])	47138 42966 19503 39226
+masks16	30501	gray	f(cmyk[175 255 11 36]); s[f(G[134]); g[f(G[41], ca 0.3); f(G[218], ca 0.5, Darken); ¬I]; TR inv]; f(C)	58391 22770 982 3214
+masks16	30501	gray	f(cmyk[237 207 221 255]); s[f(G[227], ca 0.6); f(G[147], ca 0.3, Darken)]; f(cmyk[0 117 255 255])	27603 40551 61575 65535
+masks16	30501	gray	f(cmyk[94 206 35 255]); s[f(G[255], ca 0.6); g[f(G[126], ca 0.3); f(G[205], ca 0.3, Darken); ¬I]]; f(cmyk[236 0 0 255])	47358 19282 3276 65535
+masks16	30501	gray	f(cmyk[191 174 0 146]); s[f(G[0]); f(G[255], Screen); TR inv]; f(K)	49087 44718 0 37521
+masks16	30501	gray	f(cmyk[120 255 34 129]); s[f(G[39]); g[f(G[188]); f(G[137], Screen); ¬I]; TR id]; f(C)	49479 30328 4043 15342
+masks16	30501	gray	f(cmyk[206 0 241 109]); s[f(G[255]); f(G[6], ca 0.5, Screen)]; f(C)	53088 0 61209 27683
+masks16	30501	gray	f(cmyk[255 255 210 115]); s[f(G[255], ca 0.6); g[f(G[36], ca 0.7); f(G[43], ca 0.5, Screen); ¬I]]; f(K)	43279 43279 35641 41774
+masks16	30501	gray	f(cmyk[58 239 255 164]); s[f(G[0]); f(G[171], ca 0.3, Screen)]; f(cmyk[215 81 255 77])	23024 53253 65535 37648
+masks16	30501	gray	f(cmyk[137 186 70 255]); s[f(G[143], ca 0.6); g[f(G[41], ca 0.3); f(G[242], ca 0.3, Screen); ¬I]]; f(K)	18038 24491 9217 65535
+masks16	30501	gray	f(cmyk[18 142 84 70]); s[f(G[255]); f(G[190], Lighten)]; f(cmyk[133 45 53 239])	26645 17920 15652 50349
+masks16	30501	gray	f(cmyk[255 144 104 1]); s[f(G[129]); g[f(G[20], ca 0.1); f(G[134], Lighten); ¬I]; TR id]; f(K)	31100 17563 12683 34557
+masks16	30501	gray	f(cmyk[120 127 18 34]); s[f(G[0], ca 0.6); f(G[0], ca 0.5, Lighten)]; f(cmyk[255 218 225 255])	30839 32639 4625 8736
+masks16	30501	gray	f(cmyk[30 87 170 82]); s[f(G[255]); g[f(G[0], ca 0.5); f(G[0], ca 0.5, Lighten); ¬I]]; f(cmyk[0 38 53 255])	7709 22359 43690 21075
+masks16	30501	gray	f(cmyk[83 255 62 208]); s[f(G[174], ca 0.6); f(G[0], ca 0.3, Lighten)]; f(cmyk[113 121 29 186])	24487 51436 12461 51141
+masks16	30501	gray	f(cmyk[184 96 44 0]); s[f(G[165]); g[f(G[93], ca 0.5); f(G[255], ca 0.3, Lighten); ¬I]]; f(C)	55092 14121 6471 0
+masks16	30501	gray	f(cmyk[255 255 11 0]); s[f(G[147]); f(G[0], Difference)]; f(cmyk[255 26 0 255])	65535 65535 2826 0
+masks16	30501	gray	f(cmyk[53 61 130 0]); s[f(G[255]); g[f(G[51], ca 0.3); f(G[125], Difference); ¬I]]; f(K)	7762 8933 19038 28192
+masks16	30501	gray	f(cmyk[255 162 222 198]); s[f(G[100], ca 0.6); f(G[157], ca 0.5, Difference)]; f(C)	65535 28816 39490 35222
+masks16	30501	gray	f(cmyk[121 76 151 231]); s[f(G[86]); g[f(G[153], ca 0.85); f(G[213], ca 0.5, Difference); ¬I]; TR x2]; f(C)	37104 16123 32038 49010
+masks16	30501	gray	f(cmyk[227 183 39 255]); s[f(G[0], ca 0.6); f(G[0], ca 0.3, Difference)]; f(K)	58338 47031 10022 65535
+masks16	30501	gray	f(cmyk[91 171 214 0]); s[f(G[212], ca 0.6); g[f(G[255], ca 0.9); f(G[171], ca 0.3, Difference); ¬I]]; f(C)	55621 10337 12937 0
+masks16	30501	gray	f(cmyk[115 203 141 198]); s[f(G[107]); f(G[112], Overlay); TR x2]; f(K)	23854 42106 29246 53712
+masks16	30501	gray	f(cmyk[0 226 255 255]); s[f(G[176], ca 0.6); g[f(G[0], ca 0.3); f(G[45], Overlay); ¬I]]; f(cmyk[185 151 232 44])	7213 55158 64638 57308
+masks16	30501	gray	f(cmyk[0 95 255 108]); s[f(G[163]); f(G[253], ca 0.5, Overlay)]; f(cmyk[217 5 0 60])	27665 12941 33025 21635
+masks16	30501	gray	f(cmyk[253 0 221 0]); s[f(G[32], ca 0.6); g[f(G[248], ca 0.7); f(G[119], ca 0.5, Overlay); ¬I]]; f(C)	65394 0 15593 0
+masks16	30501	gray	f(cmyk[0 172 219 236]); s[f(G[152], ca 0.6); f(G[158], ca 0.3, Overlay)]; f(K)	0 24339 30989 62845
+masks16	30501	gray	f(cmyk[103 217 221 35]); s[f(G[130], ca 0.6); g[f(G[255], ca 0.25); f(G[77], ca 0.3, Overlay); ¬I]]; f(K)	13754 28979 29513 36155
+masks16	30501	gray	f(cmyk[66 88 0 50]); s[f(G[255], ca 0.6); f(G[59])]; f(K)	13038 17383 0 25038
+masks16	30501	gray	f(cmyk[88 0 158 0]); s[f(G[178]); g[f(G[174], ca 0.35); f(G[0]); ¬I]]; f(C)	22615 0 40607 0
+masks16	30501	gray	f(cmyk[255 37 85 50]); s[f(G[0], ca 0.6); f(G[42], ca 0.5); TR x2]; f(C)	65535 9444 21697 12762
+masks16	30501	gray	f(cmyk[255 156 28 101]); s[f(G[85]); g[f(G[236], ca 0.25); f(G[111], ca 0.5); ¬I]; TR x2]; f(K)	58253 35638 6397 30354
+masks16	30501	gray	f(cmyk[78 245 255 90]); s[f(G[65], ca 0.6); f(G[255], ca 0.3)]; f(K)	11885 37336 38859 40390
+masks16	30501	gray	f(cmyk[174 151 149 112]); s[f(G[29]); g[f(G[96], ca 0.1); f(G[149], ca 0.3); ¬I]]; f(C)	48915 30982 30572 22981
+masks16	30501	gray	f(cmyk[9 255 136 0]); s[f(G[66], Multiply); BC 1]; f(K)	1714 48573 25904 16962
+masks16	30501	gray	f(cmyk[96 251 255 74]); s[g[f(G[20], ca 0.17); f(G[49], Multiply); ¬I]; BC 1 TR x2]; f(cmyk[103 0 126 0])	24719 62814 64665 18517
+masks16	30501	gray	f(cmyk[122 149 1 125]); s[f(G[40], ca 0.5, Multiply); BC 1]; f(cmyk[184 199 193 170])	32603 39301 4126 33032
+masks16	30501	gray	f(cmyk[0 227 214 255]); s[g[f(G[0], ca 0.84); f(G[238], ca 0.5, Multiply); ¬I]; BC 1]; f(cmyk[168 91 80 238])	3223 55729 52428 65209
+masks16	30501	gray	f(cmyk[66 0 178 44]); s[f(G[78], ca 0.3, Multiply); BC 1 TR id]; f(cmyk[140 122 149 123])	18707 2876 45061 13169
+masks16	30501	gray	f(cmyk[131 0 169 141]); s[g[f(G[190], ca 0.32); f(G[167], ca 0.3, Multiply); ¬I]; BC 1]; f(cmyk[0 0 0 0])	21973 0 28347 23650
+masks16	30501	gray	f(cmyk[93 0 191 163]); s[f(G[119], Darken); BC 1]; f(K)	12748 0 26181 52924
+masks16	30501	gray	f(cmyk[145 255 30 160]); s[g[f(G[32], ca 0.9); f(G[177], Darken); ¬I]; BC 1]; f(K)	30471 53587 6304 45571
+masks16	30501	gray	f(cmyk[0 217 0 255]); s[f(G[255], ca 0.5, Darken); BC 1 TR x2]; f(C)	16384 41827 0 49151
+masks16	30501	gray	f(cmyk[168 213 246 0]); s[g[f(G[255]); f(G[23], ca 0.5, Darken); ¬I]; BC 1]; f(cmyk[16 120 85 255])	41414 53663 61357 2956
+masks16	30501	gray	f(cmyk[255 130 209 255]); s[f(G[142], ca 0.3, Darken); BC 1 TR inv]; f(cmyk[223 0 208 52])	58685 5581 53498 22080
+masks16	30501	gray	f(cmyk[255 123 233 189]); s[g[f(G[35], ca 0.1); f(G[255], ca 0.3, Darken); ¬I]; BC 1 TR id]; f(cmyk[127 103 77 255])	56202 30152 48505 53385
+masks16	30501	gray	f(cmyk[80 129 67 215]); s[f(G[99], Screen); BC 1]; f(cmyk[255 162 179 255])	38019 36444 28393 59246
+masks16	30501	gray	f(cmyk[255 176 184 232]); s[g[f(G[200], ca 0.9); f(G[164], Screen); ¬I]; BC 1]; f(C)	65535 4750 4966 6261
+masks16	30501	gray	f(cmyk[134 28 58 0]); s[f(G[131], ca 0.5, Screen); BC 1]; f(K)	25591 5348 11078 16834
+masks16	30501	gray	f(cmyk[221 205 255 154]); s[g[f(G[26], ca 0.5); f(G[255], ca 0.5, Screen); ¬I]; BC 1]; f(K)	26951 24999 31098 53218
+masks16	30501	gray	f(cmyk[255 7 84 23]); s[f(G[209], ca 0.3, Screen); BC 1 TR x2]; f(K)	61573 1689 20284 9516
+masks16	30501	gray	f(cmyk[255 207 28 71]); s[g[f(G[121], ca 0.62); f(G[255], ca 0.3, Screen); ¬I]; BC 1]; f(cmyk[21 96 156 147])	35110 38766 23840 28128
+masks16	30501	gray	f(cmyk[88 74 170 59]); s[f(G[98], Lighten); BC 1 TR x2]; f(cmyk[0 150 40 153])	19275 21901 38756 18731
+masks16	30501	gray	f(cmyk[1 18 228 42]); s[g[f(G[16], ca 0.93); f(G[104], Lighten); ¬I]; BC 1]; f(C)	26877 2739 34700 6392
+masks16	30501	gray	f(cmyk[197 255 255 46]); s[f(G[21], ca 0.5, Lighten); BC 1]; f(C)	51242 62837 62837 11333
+masks16	30501	gray	f(cmyk[244 83 203 254]); s[g[f(G[183], ca 0.5); f(G[0], ca 0.5, Lighten); ¬I]; BC 1]; f(K)	40207 13677 33450 65370
+masks16	30501	gray	f(cmyk[78 0 58 94]); s[f(G[200], ca 0.3, Lighten); BC 1]; f(C)	30748 0 11400 18473
+masks16	30501	gray	f(cmyk[0 237 136 253]); s[g[f(G[166], ca 0.5); f(G[193], ca 0.3, Lighten); ¬I]; BC 1]; f(C)	29812 33201 19051 35443
+masks16	30501	gray	f(cmyk[30 85 102 91]); s[f(G[164], Difference); BC 1]; f(cmyk[170 60 90 19])	30848 17712 24230 11487
+masks16	30501	gray	f(cmyk[85 180 39 251]); s[g[f(G[109], ca 0.25); f(G[255], Difference); ¬I]; BC 1]; f(cmyk[84 67 0 37])	21616 20322 1071 15386
+masks16	30501	gray	f(cmyk[78 208 217 175]); s[f(G[209], ca 0.5, Difference); BC 1 TR id]; f(C)	38686 31550 32915 26544
+masks16	30501	gray	f(cmyk[0 190 255 0]); s[g[f(G[38], ca 0.5); f(G[248], ca 0.5, Difference); ¬I]; BC 1]; f(cmyk[163 255 255 6])	20370 56953 65535 749
+masks16	30501	gray	f(cmyk[46 196 108 45]); s[f(G[4], ca 0.3, Difference); BC 1]; f(cmyk[255 19 99 74])	12072 50156 27743 11599
+masks16	30501	gray	f(cmyk[255 255 132 255]); s[g[f(G[61], ca 0.5); f(G[115], ca 0.3, Difference); ¬I]; BC 1]; f(C)	65535 53533 27710 53533
+masks16	30501	gray	f(cmyk[0 226 65 127]); s[f(G[11], Overlay); BC 1]; f(cmyk[78 0 255 9])	864 55577 18810 31331
+masks16	30501	gray	f(cmyk[176 201 230 113]); s[g[f(G[193], ca 0.7); f(G[93], Overlay); ¬I]; BC 1]; f(C)	57274 21017 24050 11816
+masks16	30501	gray	f(cmyk[81 96 49 27]); s[f(G[241], ca 0.5, Overlay); BC 1]; f(K)	10980 13014 6642 34628
+masks16	30501	gray	f(cmyk[143 55 185 255]); s[g[f(G[199]); f(G[156], ca 0.5, Overlay); ¬I]; BC 1]; f(K)	25509 9811 33002 65535
+masks16	30501	gray	f(cmyk[13 101 84 49]); s[f(G[255], ca 0.3, Overlay); BC 1]; f(K)	2338 18170 15113 28475
+masks16	30501	gray	f(cmyk[119 183 18 255]); s[g[f(G[106], ca 0.5); f(G[192], ca 0.3, Overlay); ¬I]; BC 1 TR id]; f(cmyk[0 114 113 127])	19809 40784 13227 53946
+masks16	30501	gray	f(cmyk[0 255 255 9]); s[f(G[80]); BC 1]; f(K)	0 44977 44977 22144
+masks16	30501	gray	f(cmyk[58 187 216 255]); s[g[f(G[235], ca 0.7); f(G[255]); ¬I]; BC 1]; f(cmyk[0 249 233 35])	0 63993 59880 8996
+masks16	30501	gray	f(cmyk[31 223 136 217]); s[f(G[138], ca 0.5); BC 1 TR inv]; f(cmyk[35 143 0 173])	8203 52594 26931 53174
+masks16	30501	gray	f(cmyk[129 0 186 217]); s[g[f(G[22], ca 0.1); f(G[149], ca 0.5); ¬I]; BC 1]; f(cmyk[255 175 52 172])	42753 13334 37593 52340
+masks16	30501	gray	f(cmyk[163 150 255 33]); s[f(G[39], ca 0.3); BC 1 TR id]; f(K)	10645 9796 16654 51036
+masks16	30501	gray	f(cmyk[124 197 255 206]); s[g[f(G[223], ca 0.47); f(G[206], ca 0.3); ¬I]; BC 1]; f(cmyk[0 90 199 251])	14977 36053 57906 59071
+masks16	30501	gray	f(cmyk[175 255 176 1]); s[f(G[70], Multiply); BC 0.5]; f(K)	32628 47545 32815 18175
+masks16	30501	gray	f(cmyk[87 255 203 247]); s[g[f(G[0], ca 0.5); f(G[217], Multiply); ¬I]; BC 0.5 TR inv]; f(K)	9514 27886 22199 64660
+masks16	30501	gray	f(cmyk[216 0 141 255]); s[f(G[1], ca 0.5, Multiply); BC 0.5]; f(C)	55533 0 36165 65407
+masks16	30501	gray	f(cmyk[36 255 255 108]); s[g[f(G[73], ca 0.25); f(G[194], ca 0.5, Multiply); ¬I]; BC 0.5]; f(C)	28854 42709 42709 18087
+masks16	30501	gray	f(cmyk[147 255 143 0]); s[f(G[255], ca 0.3, Multiply); BC 0.5]; f(C)	46105 45875 25725 0
+masks16	30501	gray	f(cmyk[65 3 57 0]); s[g[f(G[146], ca 0.3); f(G[58], ca 0.3, Multiply); ¬I]; BC 0.5]; f(K)	13702 632 12016 11778
+masks16	30501	gray	f(cmyk[36 43 0 142]); s[f(G[86], Darken); BC 0.5]; f(C)	28232 7323 0 24186
+masks16	30501	gray	f(cmyk[90 247 47 255]); s[g[f(G[114], ca 0.25); f(G[154], Darken); ¬I]; BC 0.5]; f(K)	10068 27633 5258 65535
+masks16	30501	gray	f(cmyk[156 159 255 255]); s[f(G[0], ca 0.5, Darken); BC 0.5 TR inv]; f(cmyk[255 200 20 255])	65535 51400 5139 65535
+masks16	30501	gray	f(cmyk[50 241 0 255]); s[g[f(G[75], ca 0.5); f(G[135], ca 0.5, Darken); ¬I]; BC 0.5]; f(K)	9259 44633 0 65535
+masks16	30501	gray	f(cmyk[183 166 200 9]); s[f(G[255], ca 0.3, Darken); BC 0.5 TR id]; f(cmyk[145 226 23 65])	44101 47286 37754 6629
+masks16	30501	gray	f(cmyk[71 253 27 165]); s[g[f(G[208], ca 0.5); f(G[1], ca 0.3, Darken); ¬I]; BC 0.5 TR x2]; f(K)	16746 59677 6369 44305
+masks16	30501	gray	f(cmyk[225 153 123 96]); s[f(G[98], Screen); BC 0.5 TR id]; f(cmyk[253 24 202 148])	60590 26580 39414 29808
+masks16	30501	gray	f(cmyk[255 0 22 159]); s[g[f(G[47], ca 0.1); f(G[210], Screen); ¬I]; BC 0.5]; f(K)	11354 0 980 61261
+masks16	30501	gray	f(cmyk[90 208 0 110]); s[f(G[255], ca 0.5, Screen); BC 0.5]; f(cmyk[255 237 25 0])	44332 57181 3212 14135
+masks16	30501	gray	f(cmyk[255 3 34 0]); s[g[f(G[0], ca 0.61); f(G[0], ca 0.5, Screen); ¬I]; BC 0.5]; f(cmyk[255 174 80 133])	65535 770 8736 0
+masks16	30501	gray	f(cmyk[0 204 176 124]); s[f(G[151], ca 0.3, Screen); BC 0.5 TR x2]; f(cmyk[46 112 36 102])	373 51682 44096 31691
+masks16	30501	gray	f(cmyk[53 67 147 7]); s[g[f(G[171], ca 0.1); f(G[255], ca 0.3, Screen); ¬I]; BC 0.5]; f(K)	8896 11245 24673 23910
+masks16	30501	gray	f(cmyk[0 255 255 101]); s[f(G[144], Lighten); BC 0.5]; f(cmyk[165 255 255 255])	23945 65535 65535 48306
+masks16	30501	gray	f(cmyk[208 171 244 255]); s[g[f(G[160], ca 0.78); f(G[180], Lighten); ¬I]; BC 0.5]; f(cmyk[110 99 8 248])	35678 30885 19898 64266
+masks16	30501	gray	f(cmyk[170 203 86 213]); s[f(G[20], ca 0.5, Lighten); BC 0.5]; f(C)	44547 50124 21236 52594
+masks16	30501	gray	f(cmyk[21 205 56 231]); s[g[f(G[238], ca 0.02); f(G[49], ca 0.5, Lighten); ¬I]; BC 0.5]; f(C)	12182 46740 12769 52668
+masks16	30501	gray	f(cmyk[153 115 12 10]); s[f(G[138], ca 0.3, Lighten); BC 0.5 TR inv]; f(K)	6384 4798 501 55312
+masks16	30501	gray	f(cmyk[138 92 44 255]); s[g[f(G[151], ca 0.25); f(G[182], ca 0.3, Lighten); ¬I]; BC 0.5]; f(C)	45018 16131 7714 44713
+masks16	30501	gray	f(cmyk[141 63 29 81]); s[f(G[6], Difference); BC 0.5]; f(cmyk[255 144 135 50])	36924 16680 8093 20630
+masks16	30501	gray	f(cmyk[166 150 63 0]); s[g[f(G[234], ca 0.1); f(G[255], Difference); ¬I]; BC 0.5 TR x2]; f(cmyk[116 177 255 99])	32063 44274 56893 20986
+masks16	30501	gray	f(cmyk[185 0 94 156]); s[f(G[255], ca 0.5, Difference); BC 0.5 TR id]; f(cmyk[197 45 243 0])	49086 5782 43304 20046
+masks16	30501	gray	f(cmyk[190 111 0 99]); s[g[f(G[167], ca 0.1); f(G[238], ca 0.5, Difference); ¬I]; BC 0.5]; f(C)	56625 15215 0 13570
+masks16	30501	gray	f(cmyk[160 207 198 0]); s[f(G[244], ca 0.3, Difference); BC 0.5]; f(K)	29317 37928 36279 18812
+masks16	30501	gray	f(cmyk[255 144 235 0]); s[g[f(G[0], ca 0.3); f(G[37], ca 0.3, Difference); ¬I]; BC 0.5]; f(C)	65535 35398 57766 0
+masks16	30501	gray	f(cmyk[0 255 15 130]); s[f(G[85], Overlay); BC 0.5]; f(cmyk[175 82 224 84])	14990 50716 21757 29470
+masks16	30501	gray	f(cmyk[71 83 0 153]); s[g[f(G[255], ca 0.9); f(G[18], Overlay); ¬I]; BC 0.5]; f(K)	1696 1983 0 63098
+masks16	30501	gray	f(cmyk[37 118 0 38]); s[f(G[156], ca 0.5, Overlay); BC 0.5 TR id]; f(K)	6600 21049 0 26824
+masks16	30501	gray	f(cmyk[0 58 254 0]); s[g[f(G[0], ca 0.16); f(G[82], ca 0.5, Overlay); ¬I]; BC 0.5]; f(C)	8852 12893 56460 0
+masks16	30501	gray	f(cmyk[181 195 18 242]); s[f(G[0], ca 0.3, Overlay); BC 0.5]; f(C)	46517 50114 4625 62195
+masks16	30501	gray	f(cmyk[138 2 190 178]); s[g[f(G[189], ca 0.9); f(G[210], ca 0.3, Overlay); ¬I]; BC 0.5]; f(C)	57625 135 12844 12032
+masks16	30501	gray	f(cmyk[104 255 143 145]); s[f(G[145]); BC 0.5]; f(C)	48793 28272 15854 16076
+masks16	30501	gray	f(cmyk[255 255 235 255]); s[g[f(G[37]); f(G[0]); ¬I]; BC 0.5 TR inv]; f(K)	0 0 0 65535
+masks16	30501	gray	f(cmyk[0 255 68 198]); s[f(G[94], ca 0.5); BC 0.5 TR inv]; f(K)	0 28462 7590 59173
+masks16	30501	gray	f(cmyk[136 4 127 184]); s[g[f(G[52], ca 0.5); f(G[255], ca 0.5); ¬I]; BC 0.5 TR x2]; f(C)	44234 715 22731 32934
+masks16	30501	gray	f(cmyk[24 209 196 255]); s[f(G[14], ca 0.3); BC 0.5]; f(cmyk[12 178 101 98])	5038 50793 41423 50749
+masks16	30501	gray	f(cmyk[0 196 235 202]); s[g[f(G[49], ca 0.25); f(G[180], ca 0.3); ¬I]; BC 0.5 TR id]; f(K)	0 38011 45576 55256
+masks16	30501	gray	f(cmyk[0 255 44 50]); s[f(G[0], Multiply); BC 0.8]; f(cmyk[212 11 104 251])	0 65535 11306 12849
+masks16	30501	gray	f(cmyk[133 81 37 183]); s[g[f(G[122], ca 0.25); f(G[0], Multiply); ¬I]; BC 0.8]; f(K)	34180 20817 9508 47031
+masks16	30501	gray	f(cmyk[0 161 251 55]); s[f(G[139], ca 0.5, Multiply); BC 0.8 TR x2]; f(K)	0 38303 59715 17953
+masks16	30501	gray	f(cmyk[71 0 237 86]); s[g[f(G[255]); f(G[242], ca 0.5, Multiply); ¬I]; BC 0.8 TR id]; f(cmyk[77 218 0 186])	18978 26586 32006 34298
+masks16	30501	gray	f(cmyk[54 192 254 220]); s[f(G[98], ca 0.3, Multiply); BC 0.8]; f(C)	19835 43653 57751 50020
+masks16	30501	gray	f(cmyk[203 36 159 237]); s[g[f(G[169], ca 0.25); f(G[255], ca 0.3, Multiply); ¬I]; BC 0.8 TR x2]; f(C)	54210 7838 34627 51612
+masks16	30501	gray	f(cmyk[75 255 39 74]); s[f(G[120], Darken); BC 0.8]; f(C)	41042 34697 5306 10068
+masks16	30501	gray	f(cmyk[255 0 58 182]); s[g[f(G[255], ca 0.25); f(G[134], Darken); ¬I]; BC 0.8]; f(K)	31100 0 7074 56632
+masks16	30501	gray	f(cmyk[123 63 226 124]); s[f(G[0], ca 0.5, Darken); BC 0.8]; f(C)	31611 16191 58082 31869
+masks16	30501	gray	f(cmyk[175 216 255 122]); s[g[f(G[59], ca 0.1); f(G[134], ca 0.5, Darken); ¬I]; BC 0.8]; f(K)	33300 41103 48523 40226
+masks16	30501	gray	f(cmyk[107 239 116 246]); s[f(G[152], ca 0.3, Darken); BC 0.8]; f(K)	22581 50440 24482 63636
+masks16	30501	gray	f(cmyk[16 87 0 43]); s[g[f(G[211], ca 0.7); f(G[255], ca 0.3, Darken); ¬I]; BC 0.8]; f(C)	45215 7397 0 3655
+masks16	30501	gray	f(cmyk[212 95 243 74]); s[f(G[248], Screen); BC 0.8]; f(C)	65232 671 1715 522
+masks16	30501	gray	f(cmyk[37 17 53 178]); s[g[f(G[255], ca 0.1); f(G[172], Screen); ¬I]; BC 0.8 TR inv]; f(C)	25920 3089 9631 32345
+masks16	30501	gray	f(cmyk[94 203 108 155]); s[f(G[20], ca 0.5, Screen); BC 0.8]; f(cmyk[53 223 0 97])	23744 52372 26666 39250
+masks16	30501	gray	f(cmyk[255 204 164 255]); s[g[f(G[125], ca 0.1); f(G[123], ca 0.5, Screen); ¬I]; BC 0.8]; f(C)	65535 37833 30413 47291
+masks16	30501	gray	f(cmyk[92 157 178 0]); s[f(G[120], ca 0.3, Screen); BC 0.8 TR id]; f(K)	20305 34653 39287 9252
+masks16	30501	gray	f(cmyk[0 141 70 238]); s[g[f(G[115]); f(G[11], ca 0.3, Screen); ¬I]; BC 0.8]; f(K)	0 35767 17757 61221
+masks16	30501	gray	f(cmyk[161 114 0 191]); s[f(G[176], Lighten); BC 0.8]; f(cmyk[11 124 255 199])	14771 31073 45229 50505
+masks16	30501	gray	f(cmyk[172 49 255 0]); s[g[f(G[255], ca 0.3); f(G[57], Lighten); ¬I]; BC 0.8]; f(C)	53941 6845 35621 0
+masks16	30501	gray	f(cmyk[43 255 241 89]); s[f(G[246], ca 0.5, Lighten); BC 0.8]; f(C)	37331 33923 32061 11840
+masks16	30501	gray	f(cmyk[228 169 0 154]); s[g[f(G[89], ca 0.7); f(G[63], ca 0.5, Lighten); ¬I]; BC 0.8 TR id]; f(cmyk[255 237 47 0])	60548 48349 3398 28443
+masks16	30501	gray	f(cmyk[0 93 255 59]); s[f(G[214], ca 0.3, Lighten); BC 0.8]; f(C)	16500 17883 49035 11345
+masks16	30501	gray	f(cmyk[191 0 50 84]); s[g[f(G[255], ca 0.3); f(G[164], ca 0.3, Lighten); ¬I]; BC 0.8 TR x2]; f(cmyk[79 239 255 111])	43639 11625 22821 22902
+masks16	30501	gray	f(cmyk[0 125 167 101]); s[f(G[12], Difference); BC 0.8]; f(K)	0 30613 40898 27819
+masks16	30501	gray	f(cmyk[38 10 0 108]); s[g[f(G[196], ca 0.7); f(G[209], Difference); ¬I]; BC 0.8]; f(C)	25468 1846 0 19940
+masks16	30501	gray	f(cmyk[199 250 5 59]); s[f(G[111], ca 0.5, Difference); BC 0.8]; f(K)	40012 50267 1005 26125
+masks16	30501	gray	f(cmyk[255 0 83 17]); s[g[f(G[242], ca 0.9); f(G[109], ca 0.5, Difference); ¬I]; BC 0.8]; f(K)	20766 0 6759 46154
+masks16	30501	gray	f(cmyk[194 67 166 154]); s[f(G[0], ca 0.3, Difference); BC 0.8]; f(cmyk[18 105 0 200])	49856 17218 42660 39579
+masks16	30501	gray	f(cmyk[255 214 0 0]); s[g[f(G[169], ca 0.5); f(G[11], ca 0.3, Difference); ¬I]; BC 0.8]; f(K)	43819 36775 0 21716
+masks16	30501	gray	f(cmyk[225 187 0 69]); s[f(G[52], Overlay); BC 0.8]; f(K)	46033 38259 0 27480
+masks16	30501	gray	f(cmyk[36 52 255 255]); s[g[f(G[115], ca 0.3); f(G[0], Overlay); ¬I]; BC 0.8 TR id]; f(cmyk[255 63 220 162])	9250 13365 65535 65535
+masks16	30501	gray	f(cmyk[116 255 153 207]); s[f(G[160], ca 0.5, Overlay); BC 0.8]; f(cmyk[192 53 0 1])	35940 49249 26985 36589
+masks16	30501	gray	f(cmyk[0 0 22 249]); s[g[f(G[17], ca 0.3); f(G[255], ca 0.5, Overlay); ¬I]; BC 0.8 TR inv]; f(C)	40631 0 2149 24318
+masks16	30501	gray	f(cmyk[80 255 169 16]); s[f(G[31], ca 0.3, Overlay); BC 0.8]; f(K)	19809 63145 41848 6351
+masks16	30501	gray	f(cmyk[255 231 176 236]); s[g[f(G[108], ca 0.3); f(G[56], ca 0.3, Overlay); ¬I]; BC 0.8 TR id]; f(cmyk[55 251 255 25])	57733 60146 48313 52419
+masks16	30501	gray	f(cmyk[255 255 210 51]); s[f(G[255]); BC 0.8]; f(K)	2 2 2 65533
+masks16	30501	gray	f(cmyk[31 65 200 0]); s[g[f(G[27], ca 0.79); f(G[154]); ¬I]; BC 0.8 TR id]; f(C)	42733 6616 20359 0
+masks16	30501	gray	f(cmyk[255 0 60 255]); s[f(G[11], ca 0.5); BC 0.8]; f(cmyk[66 122 84 11])	45060 13217 18020 39101
+masks16	30501	gray	f(cmyk[56 100 136 255]); s[g[f(G[252], ca 0.9); f(G[132], ca 0.5); ¬I]; BC 0.8 TR x2]; f(cmyk[209 109 128 172])	33853 26844 33933 54978
+masks16	30501	gray	f(cmyk[20 0 0 0]); s[f(G[255], ca 0.3); BC 0.8 TR x2]; f(K)	1338 0 0 48467
+masks16	30501	gray	f(cmyk[255 181 149 255]); s[g[f(G[128], ca 0.5); f(G[171], ca 0.3); ¬I]; BC 0.8]; f(K)	40837 28987 23862 65535
+masks16	30501	frame/in	f(cmyk[173 235 244 129]); s[f(G[180], out)]; f(cmyk[0 0 255 42], ca 0.3)	44460 60394 62709 33152
+masks16	30501	frame/out	f(cmyk[173 235 244 129]); s[f(G[180], out); out]; f(cmyk[0 0 255 42], ca 0.25)	44373 60276 62715 33108
+masks16	30501	frame/in	f(cmyk[65 59 241 255]); s[f(G[255], out); Alpha]; f(cmyk[98 0 237 37], ca 0.7)	16704 15163 61937 65535
+masks16	30501	frame/out	f(cmyk[65 59 241 255]); s[f(G[255], out); Alpha out]; f(cmyk[98 0 237 37], ca 0.3)	16721 15133 61935 65426
+masks16	30501	frame/in	f(cmyk[191 196 234 0]); s[f(G[0], out); TR id]; f(cmyk[121 255 180 194], ca 0.7)	49087 50370 60136 0
+masks16	30501	frame/out	f(cmyk[191 196 234 0]); s[f(G[0], out); TR id out]; f(cmyk[121 255 180 194], ca 0.9)	49052 50400 60109 97
+masks16	30501	frame/in	f(cmyk[215 167 195 70]); s[f(G[92], out); Alpha TR id]; f(cmyk[0 177 244 255], ca 0.7)	55255 42918 50114 17990
+masks16	30501	frame/out	f(cmyk[215 167 195 70]); s[f(G[92], out); Alpha TR id out]; f(cmyk[0 177 244 255], ca 0.1)	55147 42923 50139 18083
+masks16	30501	frame/in	s[f(G[191], out); TR x2]; f(C, ca 0.9)	0 0 0 0
+masks16	30501	frame/out	s[f(G[191], out); TR x2 out]; f(C, ca 0.25)	128 0 0 0
+masks16	30501	frame/in	s[f(G[241], out); Alpha TR x2]; f(C)	0 0 0 0
+masks16	30501	frame/out	s[f(G[241], out); Alpha TR x2 out]; f(C, ca 0.25)	128 0 0 0
+masks16	30501	frame/in	f(cmyk[133 156 74 50]); s[f(G[231], out); TR inv]; f(C, ca 0.9)	62399 4010 1902 1285
+masks16	30501	frame/out	f(cmyk[133 156 74 50]); s[f(G[231], out); TR inv out]; f(C, ca 0.7)	62351 4072 1931 1305
+masks16	30501	frame/in	f(cmyk[221 201 142 16]); s[f(G[168], out); Alpha TR inv]; f(C, ca 0.5)	61166 25828 18247 2055
+masks16	30501	frame/out	f(cmyk[221 201 142 16]); s[f(G[168], out); Alpha TR inv out]; f(C, ca 0.9)	59391 36322 25661 2891
+masks16	30501	frame/in	f(cmyk[0 255 47 35]); s[f(G[73], out); BC 0]; f(C, ca 0.1)	0 65535 12078 8994
+masks16	30501	frame/out	f(cmyk[0 255 47 35]); s[f(G[73], out); BC 0 out]; f(C, ca 0.5)	128 65407 12054 8976
+masks16	30501	frame/in	s[f(G[226], out); Alpha BC 0]; f(cmyk[20 75 77 93], ca 0.07)	0 0 0 0
+masks16	30501	frame/out	s[f(G[226], out); Alpha BC 0 out]; f(cmyk[20 75 77 93], ca 0.7)	10 38 39 47
+masks16	30501	frame/in	f(cmyk[172 226 255 255]); s[f(G[0], out); BC 0 TR id]; f(C, ca 0.25)	44204 58082 65535 65535
+masks16	30501	frame/out	f(cmyk[172 226 255 255]); s[f(G[0], out); BC 0 TR id out]; f(C, ca 0.17)	44246 57969 65407 65407
+masks16	30501	frame/in	s[f(G[187], out); Alpha BC 0 TR id]; f(K, ca 0.25)	0 0 0 0
+masks16	30501	frame/out	s[f(G[187], out); Alpha BC 0 TR id out]; f(K, ca 0.9)	0 0 0 128
+masks16	30501	frame/in	f(cmyk[0 0 81 206]); s[f(G[102], out); BC 0 TR x2]; f(cmyk[138 59 37 77], ca 0.3)	0 0 20817 52940
+masks16	30501	frame/out	f(cmyk[0 0 81 206]); s[f(G[102], out); BC 0 TR x2 out]; f(cmyk[138 59 37 77], ca 0.9)	69 30 20795 52875
+masks16	30501	frame/in	f(cmyk[13 226 0 217]); s[f(G[149], out); Alpha BC 0 TR x2]; f(cmyk[235 24 53 100], ca 0.3)	3340 58082 0 55769
+masks16	30501	frame/out	f(cmyk[13 226 0 217]); s[f(G[149], out); Alpha BC 0 TR x2 out]; f(cmyk[235 24 53 100], ca 0.3)	3451 57981 27 55710
+masks16	30501	frame/in	s[f(G[115], out); BC 0 TR inv]; f(cmyk[0 255 23 0])	0 65535 5911 0
+masks16	30501	frame/out	s[f(G[115], out); BC 0 TR inv out]; f(cmyk[0 255 23 0], ca 0.7)	0 58879 5311 0
+masks16	30501	frame/in	s[f(G[158], out); Alpha BC 0 TR inv]; f(cmyk[134 220 205 36])	34436 56539 52684 9250
+masks16	30501	frame/out	s[f(G[158], out); Alpha BC 0 TR inv out]; f(cmyk[134 220 205 36], ca 0.25)	8643 14190 13222 2322
+masks16	30501	frame/in	s[f(G[74], out); BC 0.1]; f(cmyk[229 216 96 11], ca 0.5)	2944 2777 1234 141
+masks16	30501	frame/out	s[f(G[74], out); BC 0.1 out]; f(cmyk[229 216 96 11], ca 0.43)	3145 2966 1318 151
+masks16	30501	frame/in	f(cmyk[71 140 0 255]); s[f(G[144], out); Alpha BC 0.1]; f(C, ca 0.56)	18246 35980 0 65535
+masks16	30501	frame/out	f(cmyk[71 140 0 255]); s[f(G[144], out); Alpha BC 0.1 out]; f(C, ca 0.1)	18338 35910 0 65407
+masks16	30501	frame/in	s[f(G[89], out); BC 0.1 TR id]; f(cmyk[90 255 192 237])	2313 6554 4935 6091
+masks16	30501	frame/out	s[f(G[89], out); BC 0.1 TR id out]; f(cmyk[90 255 192 237], ca 0.76)	12375 35063 26400 32588
+masks16	30501	frame/in	f(cmyk[0 255 114 163]); s[f(G[113], out); Alpha BC 0.1 TR id]; f(cmyk[123 42 255 248], ca 0.25)	0 65535 29299 41890
+masks16	30501	frame/out	f(cmyk[0 255 114 163]); s[f(G[113], out); Alpha BC 0.1 TR id out]; f(cmyk[123 42 255 248], ca 0.99)	62 65428 29370 41933
+masks16	30501	frame/in	s[f(G[186], out); BC 0.1 TR x2]; f(C, ca 0.3)	198 0 0 0
+masks16	30501	frame/out	s[f(G[186], out); BC 0.1 TR x2 out]; f(C, ca 0.1)	16988 0 0 0
+masks16	30501	frame/in	f(cmyk[255 181 113 0]); s[f(G[230], out); Alpha BC 0.1 TR x2]; f(cmyk[255 21 187 110], ca 0.7)	65535 46517 29041 0
+masks16	30501	frame/out	f(cmyk[255 181 113 0]); s[f(G[230], out); Alpha BC 0.1 TR x2 out]; f(cmyk[255 21 187 110], ca 0.93)	65535 46437 29078 55
+masks16	30501	frame/in	f(cmyk[101 255 0 7]); s[f(G[113], out); BC 0.1 TR inv]; f(cmyk[94 88 131 59], ca 0.3)	25470 53947 9089 5406
+masks16	30501	frame/out	f(cmyk[101 255 0 7]); s[f(G[113], out); BC 0.1 TR inv out]; f(cmyk[94 88 131 59], ca 0.3)	25253 48754 13163 7024
+masks16	30501	frame/in	f(cmyk[101 28 141 63]); s[f(G[180], out); Alpha BC 0.1 TR inv]; f(K, ca 0.5)	12978 3598 18118 40863
+masks16	30501	frame/out	f(cmyk[101 28 141 63]); s[f(G[180], out); Alpha BC 0.1 TR inv out]; f(K, ca 0.3)	23320 6466 32556 21202
+masks16	30501	frame/in	s[f(G[59], out); BC 0.2]; f(K, ca 0.25)	0 0 0 3278
+masks16	30501	frame/out	s[f(G[59], out); BC 0.2 out]; f(K, ca 0.5)	0 0 0 45979
+masks16	30501	frame/in	f(cmyk[57 171 37 255]); s[f(G[158], out); Alpha BC 0.2]; f(K, ca 0.5)	14649 43946 9508 65535
+masks16	30501	frame/out	f(cmyk[57 171 37 255]); s[f(G[158], out); Alpha BC 0.2 out]; f(K, ca 0.7)	14620 43860 9489 65535
+masks16	30501	frame/in	f(cmyk[193 66 203 251]); s[f(G[74], out); BC 0.2 TR id]; f(K, ca 0.3)	46624 15944 49040 64569
+masks16	30501	frame/out	f(cmyk[193 66 203 251]); s[f(G[74], out); BC 0.2 TR id out]; f(K, ca 0.7)	929 318 978 65516
+masks16	30501	frame/in	f(cmyk[0 0 151 255]); s[f(G[0], out); Alpha BC 0.2 TR id]; f(C, ca 0.1)	0 0 38807 65535
+masks16	30501	frame/out	f(cmyk[0 0 151 255]); s[f(G[0], out); Alpha BC 0.2 TR id out]; f(C, ca 0.25)	128 0 38731 65407
+masks16	30501	frame/in	f(cmyk[227 15 208 249]); s[f(G[0], out); BC 0.2 TR x2]; f(C, ca 0.25)	58410 3815 52920 63352
+masks16	30501	frame/out	f(cmyk[227 15 208 249]); s[f(G[0], out); BC 0.2 TR x2 out]; f(C, ca 0.5)	59367 3303 45809 54840
+masks16	30501	frame/in	s[f(G[255], out); Alpha BC 0.2 TR x2]; f(cmyk[9 103 255 20], ca 0.7)	0 0 0 0
+masks16	30501	frame/out	s[f(G[255], out); Alpha BC 0.2 TR x2 out]; f(cmyk[9 103 255 20])	5 52 128 10
+masks16	30501	frame/in	s[f(G[43], out); BC 0.2 TR inv]; f(cmyk[69 26 108 175], ca 0.1)	1419 535 2221 3599
+masks16	30501	frame/out	s[f(G[43], out); BC 0.2 TR inv out]; f(cmyk[69 26 108 175], ca 0.3)	12087 4556 18919 30657
+masks16	30501	frame/in	s[f(G[132], out); Alpha BC 0.2 TR inv]; f(C)	65535 0 0 0
+masks16	30501	frame/out	s[f(G[132], out); Alpha BC 0.2 TR inv out]; f(C)	65151 0 0 0
+masks16	30501	frame/in	f(cmyk[0 212 70 234]); s[f(G[116], out); BC 0.25]; f(cmyk[64 173 255 255], ca 0.7)	2878 52731 26310 61081
+masks16	30501	frame/out	f(cmyk[0 212 70 234]); s[f(G[116], out); BC 0.25 out]; f(cmyk[64 173 255 255], ca 0.7)	16064 44693 64431 65410
+masks16	30501	frame/in	f(cmyk[181 255 81 21]); s[f(G[78], out); Alpha BC 0.25]; f(K, ca 0.57)	46517 65535 20817 5397
+masks16	30501	frame/out	f(cmyk[181 255 81 21]); s[f(G[78], out); Alpha BC 0.25 out]; f(K, ca 0.25)	46426 65407 20776 5514
+masks16	30501	frame/in	f(cmyk[214 0 181 242]); s[f(G[13], out); BC 0.25 TR id]; f(K, ca 0.7)	45375 0 38377 62779
+masks16	30501	frame/out	f(cmyk[214 0 181 242]); s[f(G[13], out); BC 0.25 TR id out]; f(K, ca 0.25)	51454 0 43519 62410
+masks16	30501	frame/in	s[f(G[255], out); Alpha BC 0.25 TR id]; f(K, ca 0.1)	0 0 0 0
+masks16	30501	frame/out	s[f(G[255], out); Alpha BC 0.25 TR id out]; f(K, ca 0.5)	0 0 0 128
+masks16	30501	frame/in	f(cmyk[185 255 255 150]); s[f(G[0], out); BC 0.25 TR x2]; f(C, ca 0.25)	47826 64511 64511 37947
+masks16	30501	frame/out	f(cmyk[185 255 255 150]); s[f(G[0], out); BC 0.25 TR x2 out]; f(C, ca 0.7)	51964 49437 49437 29080
+masks16	30501	frame/in	s[f(G[154], out); Alpha BC 0.25 TR x2]; f(C, ca 0.54)	0 0 0 0
+masks16	30501	frame/out	s[f(G[154], out); Alpha BC 0.25 TR x2 out]; f(C)	128 0 0 0
+masks16	30501	frame/in	s[f(G[249], out); BC 0.25 TR inv]; f(cmyk[0 255 188 193], ca 0.7)	0 34407 25368 26041
+masks16	30501	frame/out	s[f(G[249], out); BC 0.25 TR inv out]; f(cmyk[0 255 188 193], ca 0.1)	0 18202 13420 13776
+masks16	30501	frame/in	s[f(G[171], out); Alpha BC 0.25 TR inv]; f(cmyk[36 173 218 153])	9250 44460 56027 39321
+masks16	30501	frame/out	s[f(G[171], out); Alpha BC 0.25 TR inv out]; f(cmyk[36 173 218 153], ca 0.64)	4397 21135 26634 18692
+masks16	30501	frame/in	f(cmyk[4 184 223 52]); s[f(G[255], out); BC 0.3]; f(cmyk[0 167 74 0], ca 0.7)	811 46371 49269 10558
+masks16	30501	frame/out	f(cmyk[4 184 223 52]); s[f(G[255], out); BC 0.3 out]; f(cmyk[0 167 74 0], ca 0.25)	742 46078 46698 9661
+masks16	30501	frame/in	s[f(G[255], out); Alpha BC 0.3]; f(cmyk[63 55 238 211])	0 0 0 0
+masks16	30501	frame/out	s[f(G[255], out); Alpha BC 0.3 out]; f(cmyk[63 55 238 211], ca 0.68)	32 28 119 106
+masks16	30501	frame/in	f(cmyk[211 120 255 155]); s[f(G[58], out); BC 0.3 TR id]; f(cmyk[193 22 94 18])	52839 23284 53122 29272
+masks16	30501	frame/out	f(cmyk[211 120 255 155]); s[f(G[58], out); BC 0.3 TR id out]; f(cmyk[193 22 94 18], ca 0.3)	53614 27504 60056 35173
+masks16	30501	frame/in	s[f(G[113], out); Alpha BC 0.3 TR id]; f(K)	0 0 0 0
+masks16	30501	frame/out	s[f(G[113], out); Alpha BC 0.3 TR id out]; f(K)	0 0 0 128
+masks16	30501	frame/in	s[f(G[0], out); BC 0.3 TR x2]; f(C, ca 0.5)	2950 0 0 0
+masks16	30501	frame/out	s[f(G[0], out); BC 0.3 TR x2 out]; f(C, ca 0.7)	12778 0 0 0
+masks16	30501	frame/in	f(cmyk[185 248 147 181]); s[f(G[222], out); Alpha BC 0.3 TR x2]; f(C, ca 0.5)	47545 63737 37779 46517
+masks16	30501	frame/out	f(cmyk[185 248 147 181]); s[f(G[222], out); Alpha BC 0.3 TR x2 out]; f(C, ca 0.1)	47580 63613 37705 46426
+masks16	30501	frame/in	f(cmyk[109 17 244 255]); s[f(G[127], out); BC 0.3 TR inv]; f(C, ca 0.25)	34578 3604 51736 54067
+masks16	30501	frame/out	f(cmyk[109 17 244 255]); s[f(G[127], out); BC 0.3 TR inv out]; f(C, ca 0.7)	62838 314 4507 4710
+masks16	30501	frame/in	f(cmyk[185 152 0 31]); s[f(G[180], out); Alpha BC 0.3 TR inv]; f(K, ca 0.5)	23772 19531 0 36751
+masks16	30501	frame/out	f(cmyk[185 152 0 31]); s[f(G[180], out); Alpha BC 0.3 TR inv out]; f(K, ca 0.1)	14115 11597 0 48444
+masks16	30501	frame/in	f(cmyk[0 182 255 197]); s[f(G[178], out); BC 0.5]; f(C, ca 0.1)	3276 44435 62259 48097
+masks16	30501	frame/out	f(cmyk[0 182 255 197]); s[f(G[178], out); BC 0.5 out]; f(C, ca 0.5)	16512 34988 49023 37872
+masks16	30501	frame/in	s[f(G[195], out); Alpha BC 0.5]; f(C, ca 0.24)	0 0 0 0
+masks16	30501	frame/out	s[f(G[195], out); Alpha BC 0.5 out]; f(C, ca 0.5)	128 0 0 0
+masks16	30501	frame/in	f(cmyk[97 152 0 255]); s[f(G[245], out); BC 0.5 TR id]; f(cmyk[248 255 0 210], ca 0.5)	34630 45681 0 62643
+masks16	30501	frame/out	f(cmyk[97 152 0 255]); s[f(G[245], out); BC 0.5 TR id out]; f(cmyk[248 255 0 210], ca 0.09)	46913 54059 0 58983
+masks16	30501	frame/in	f(cmyk[95 37 74 49]); s[f(G[75], out); Alpha BC 0.5 TR id]; f(C, ca 0.7)	24415 9508 19016 12593
+masks16	30501	frame/out	f(cmyk[95 37 74 49]); s[f(G[75], out); Alpha BC 0.5 TR id out]; f(C, ca 0.1)	24495 9489 18979 12568
+masks16	30501	frame/in	s[f(G[72], out); BC 0.5 TR x2]; f(K)	0 0 0 16384
+masks16	30501	frame/out	s[f(G[72], out); BC 0.5 TR x2 out]; f(K, ca 0.3)	0 0 0 18164
+masks16	30501	frame/in	f(cmyk[233 133 8 255]); s[f(G[0], out); Alpha BC 0.5 TR x2]; f(cmyk[0 67 113 58], ca 0.9)	59880 34180 2056 65535
+masks16	30501	frame/out	f(cmyk[233 133 8 255]); s[f(G[0], out); Alpha BC 0.5 TR x2 out]; f(cmyk[0 67 113 58])	59763 34147 2109 65436
+masks16	30501	frame/in	s[f(G[143], out); BC 0.5 TR inv]; f(C, ca 0.69)	22612 0 0 0
+masks16	30501	frame/out	s[f(G[143], out); BC 0.5 TR inv out]; f(C, ca 0.36)	17174 0 0 0
+masks16	30501	frame/in	s[f(G[78], out); Alpha BC 0.5 TR inv]; f(cmyk[255 162 139 191], ca 0.9)	58983 37470 32151 44179
+masks16	30501	frame/out	s[f(G[78], out); Alpha BC 0.5 TR inv out]; f(cmyk[255 162 139 191], ca 0.1)	46081 29274 25118 34516
+masks16	30501	frame/in	f(cmyk[171 248 140 231]); s[f(G[40], out); BC 0.75]; f(C, ca 0.25)	47994 51786 29234 48235
+masks16	30501	frame/out	f(cmyk[171 248 140 231]); s[f(G[40], out); BC 0.75 out]; f(C, ca 0.5)	51999 39962 22559 37222
+masks16	30501	frame/in	s[f(G[12], out); Alpha BC 0.75]; f(K, ca 0.5)	0 0 0 0
+masks16	30501	frame/out	s[f(G[12], out); Alpha BC 0.75 out]; f(K, ca 0.25)	0 0 0 128
+masks16	30501	frame/in	s[f(G[148], out); BC 0.75 TR id]; f(C)	49151 0 0 0
+masks16	30501	frame/out	s[f(G[148], out); BC 0.75 TR id out]; f(C, ca 0.25)	12288 0 0 0
+masks16	30501	frame/in	s[f(G[9], out); Alpha BC 0.75 TR id]; f(K, ca 0.3)	0 0 0 0
+masks16	30501	frame/out	s[f(G[9], out); Alpha BC 0.75 TR id out]; f(K, ca 0.1)	0 0 0 128
+masks16	30501	frame/in	s[f(G[255], out); BC 0.75 TR x2]; f(K, ca 0.5)	0 0 0 18432
+masks16	30501	frame/out	s[f(G[255], out); BC 0.75 TR x2 out]; f(K, ca 0.25)	0 0 0 9216
+masks16	30501	frame/in	s[f(G[130], out); Alpha BC 0.75 TR x2]; f(cmyk[161 246 137 222], ca 0.38)	0 0 0 0
+masks16	30501	frame/out	s[f(G[130], out); Alpha BC 0.75 TR x2 out]; f(cmyk[161 246 137 222], ca 0.04)	81 123 69 111
+masks16	30501	frame/in	s[f(G[236], out); BC 0.75 TR inv]; f(cmyk[174 215 184 0], ca 0.9)	10062 12433 10640 0
+masks16	30501	frame/out	s[f(G[236], out); BC 0.75 TR inv out]; f(cmyk[174 215 184 0], ca 0.9)	37121 45868 39255 0
+masks16	30501	frame/in	s[f(G[183], out); Alpha BC 0.75 TR inv]; f(C)	65535 0 0 0
+masks16	30501	frame/out	s[f(G[183], out); Alpha BC 0.75 TR inv out]; f(C, ca 0.7)	58879 0 0 0
+masks16	30501	frame/in	s[f(G[158], out); BC 0.9]; f(C, ca 0.1)	5898 0 0 0
+masks16	30501	frame/out	s[f(G[158], out); BC 0.9 out]; f(C, ca 0.5)	42547 0 0 0
+masks16	30501	frame/in	f(cmyk[88 223 255 255]); s[f(G[99], out); Alpha BC 0.9]; f(cmyk[198 0 98 167], ca 0.9)	22615 57311 65535 65535
+masks16	30501	frame/out	f(cmyk[88 223 255 255]); s[f(G[99], out); Alpha BC 0.9 out]; f(cmyk[198 0 98 167], ca 0.7)	22670 57199 65456 65491
+masks16	30501	frame/in	s[f(G[0], out); BC 0.9 TR id]; f(C)	58981 0 0 0
+masks16	30501	frame/out	s[f(G[0], out); BC 0.9 TR id out]; f(C, ca 0.7)	59469 0 0 0
+masks16	30501	frame/in	f(cmyk[221 148 244 214]); s[f(G[150], out); Alpha BC 0.9 TR id]; f(K)	56797 38035 62709 54999
+masks16	30501	frame/out	f(cmyk[221 148 244 214]); s[f(G[150], out); Alpha BC 0.9 TR id out]; f(K, ca 0.9)	56686 37961 62587 55020
+masks16	30501	frame/in	s[f(G[255], out); BC 0.9 TR x2]; f(cmyk[246 10 40 235], ca 0.3)	15364 625 2498 14676
+masks16	30501	frame/out	s[f(G[255], out); BC 0.9 TR x2 out]; f(cmyk[246 10 40 235], ca 0.3)	28592 1162 4649 27313
+masks16	30501	frame/in	s[f(G[220], out); Alpha BC 0.9 TR x2]; f(K, ca 0.1)	0 0 0 0
+masks16	30501	frame/out	s[f(G[220], out); Alpha BC 0.9 TR x2 out]; f(K, ca 0.25)	0 0 0 128
+masks16	30501	frame/in	f(cmyk[0 180 245 158]); s[f(G[126], out); BC 0.9 TR inv]; f(cmyk[0 248 40 187], ca 0.25)	0 46696 61648 40793
+masks16	30501	frame/out	f(cmyk[0 180 245 158]); s[f(G[126], out); BC 0.9 TR inv out]; f(cmyk[0 248 40 187], ca 0.25)	0 53728 40451 43792
+masks16	30501	frame/in	f(cmyk[244 135 58 115]); s[f(G[95], out); Alpha BC 0.9 TR inv]; f(cmyk[44 118 255 6])	11306 30325 65535 1540
+masks16	30501	frame/out	f(cmyk[244 135 58 115]); s[f(G[95], out); Alpha BC 0.9 TR inv out]; f(cmyk[44 118 255 6], ca 0.1)	26566 31622 50505 9857
+masks16	30501	frame/in	s[f(G[192], out); BC 0.99]; f(K)	0 0 0 64879
+masks16	30501	frame/out	s[f(G[192], out); BC 0.99 out]; f(K, ca 0.25)	0 0 0 39837
+masks16	30501	frame/in	f(cmyk[90 214 113 255]); s[f(G[142], out); Alpha BC 0.99]; f(K, ca 0.25)	23129 54999 29041 65535
+masks16	30501	frame/out	f(cmyk[90 214 113 255]); s[f(G[142], out); Alpha BC 0.99 out]; f(K, ca 0.25)	23084 54892 28984 65535
+masks16	30501	frame/in	s[f(G[17], out); BC 0.99 TR id]; f(K)	0 0 0 64879
+masks16	30501	frame/out	s[f(G[17], out); BC 0.99 TR id out]; f(K)	0 0 0 27634
+masks16	30501	frame/in	s[f(G[255], out); Alpha BC 0.99 TR id]; f(cmyk[75 0 55 0], ca 0.5)	0 0 0 0
+masks16	30501	frame/out	s[f(G[255], out); Alpha BC 0.99 TR id out]; f(cmyk[75 0 55 0], ca 0.5)	38 0 28 0
+masks16	30501	frame/in	f(cmyk[71 56 255 0]); s[f(G[210], out); BC 0.99 TR x2]; f(cmyk[59 237 155 234], ca 0.25)	17491 25789 59239 14733
+masks16	30501	frame/out	f(cmyk[71 56 255 0]); s[f(G[210], out); BC 0.99 TR x2 out]; f(cmyk[59 237 155 234], ca 0.3)	16500 40734 50981 34054
+masks16	30501	frame/in	s[f(G[46], out); Alpha BC 0.99 TR x2]; f(C, ca 0.3)	0 0 0 0
+masks16	30501	frame/out	s[f(G[46], out); Alpha BC 0.99 TR x2 out]; f(C, ca 0.9)	128 0 0 0
+masks16	30501	frame/in	f(cmyk[99 0 207 31]); s[f(G[126], out); BC 0.99 TR inv]; f(cmyk[81 238 205 46])	25396 612 53193 8006
+masks16	30501	frame/out	f(cmyk[99 0 207 31]); s[f(G[126], out); BC 0.99 TR inv out]; f(cmyk[81 238 205 46], ca 0.9)	23975 19401 53035 9189
+masks16	30501	frame/in	f(cmyk[68 28 242 255]); s[f(G[171], out); Alpha BC 0.99 TR inv]; f(cmyk[146 0 164 10], ca 0.7)	31508 2159 48160 21459
+masks16	30501	frame/out	f(cmyk[68 28 242 255]); s[f(G[171], out); Alpha BC 0.99 TR inv out]; f(cmyk[146 0 164 10], ca 0.96)	31828 2044 47840 20452
+masks16	30501	frame/in	f(cmyk[0 125 10 250]); s[f(G[113], out); BC 0.996]; f(C, ca 0.1)	6528 28925 2314 57849
+masks16	30501	frame/out	f(cmyk[0 125 10 250]); s[f(G[113], out); BC 0.996 out]; f(C, ca 0.5)	64507 504 40 1008
+masks16	30501	frame/in	f(cmyk[146 11 192 0]); s[f(G[233], out); Alpha BC 0.996]; f(C, ca 0.5)	37521 2826 49342 0
+masks16	30501	frame/out	f(cmyk[146 11 192 0]); s[f(G[233], out); Alpha BC 0.996 out]; f(C, ca 0.25)	37576 2820 49246 0
+masks16	30501	frame/in	s[f(G[225], out); BC 0.996 TR id]; f(K, ca 0.89)	0 0 0 58091
+masks16	30501	frame/out	s[f(G[225], out); BC 0.996 TR id out]; f(K, ca 0.7)	0 0 0 11566
+masks16	30501	frame/in	s[f(G[237], out); Alpha BC 0.996 TR id]; f(C, ca 0.85)	0 0 0 0
+masks16	30501	frame/out	s[f(G[237], out); Alpha BC 0.996 TR id out]; f(C, ca 0.9)	128 0 0 0
+masks16	30501	frame/in	f(cmyk[97 224 48 255]); s[f(G[154], out); BC 0.996 TR x2]; f(C, ca 0.7)	53124 17594 3770 20030
+masks16	30501	frame/out	f(cmyk[97 224 48 255]); s[f(G[154], out); BC 0.996 TR x2 out]; f(C, ca 0.82)	26897 54774 11737 62357
+masks16	30501	frame/in	f(cmyk[227 0 125 182]); s[f(G[255], out); Alpha BC 0.996 TR x2]; f(C, ca 0.89)	58338 0 32125 46773
+masks16	30501	frame/out	f(cmyk[227 0 125 182]); s[f(G[255], out); Alpha BC 0.996 TR x2 out]; f(C, ca 0.25)	58352 0 32062 46682
+masks16	30501	frame/in	s[f(G[255], out); BC 0.996 TR inv]; f(C)	264 0 0 0
+masks16	30501	frame/out	s[f(G[255], out); BC 0.996 TR inv out]; f(C, ca 0.1)	6888 0 0 0
+masks16	30501	frame/in	s[f(G[59], out); Alpha BC 0.996 TR inv]; f(C)	65535 0 0 0
+masks16	30501	frame/out	s[f(G[59], out); Alpha BC 0.996 TR inv out]; f(C, ca 0.8)	39039 0 0 0
+masks16	30501	frame/in	f(cmyk[215 110 54 0]); s[f(G[128], out); BC 0.999]; f(cmyk[0 223 142 25], ca 0.86)	7785 53219 33308 5520
+masks16	30501	frame/out	f(cmyk[215 110 54 0]); s[f(G[128], out); BC 0.999 out]; f(cmyk[0 223 142 25], ca 0.81)	2685 55900 35395 6113
+masks16	30501	frame/in	f(cmyk[200 21 0 0]); s[f(G[252], out); Alpha BC 0.999]; f(K)	51400 5397 0 0
+masks16	30501	frame/out	f(cmyk[200 21 0 0]); s[f(G[252], out); Alpha BC 0.999 out]; f(K, ca 0.3)	51300 5386 0 128
+masks16	30501	frame/in	s[f(G[148], out); BC 0.999 TR id]; f(K, ca 0.1)	0 0 0 6548
+masks16	30501	frame/out	s[f(G[148], out); BC 0.999 TR id out]; f(K, ca 0.85)	0 0 0 14612
+masks16	30501	frame/in	s[f(G[179], out); Alpha BC 0.999 TR id]; f(C, ca 0.1)	0 0 0 0
+masks16	30501	frame/out	s[f(G[179], out); Alpha BC 0.999 TR id out]; f(C, ca 0.7)	128 0 0 0
+masks16	30501	frame/in	s[f(G[0], out); BC 0.999 TR x2]; f(C, ca 0.5)	32702 0 0 0
+masks16	30501	frame/out	s[f(G[0], out); BC 0.999 TR x2 out]; f(C, ca 0.9)	53997 0 0 0
+masks16	30501	frame/in	s[f(G[71], out); Alpha BC 0.999 TR x2]; f(K, ca 0.7)	0 0 0 0
+masks16	30501	frame/out	s[f(G[71], out); Alpha BC 0.999 TR x2 out]; f(K, ca 0.7)	0 0 0 128
+masks16	30501	frame/in	s[f(G[56], out); BC 0.999 TR inv]; f(K, ca 0.3)	0 0 0 20
+masks16	30501	frame/out	s[f(G[56], out); BC 0.999 TR inv out]; f(K, ca 0.9)	0 0 0 15626
+masks16	30501	frame/in	f(cmyk[255 225 152 123]); s[f(G[55], out); Alpha BC 0.999 TR inv]; f(C)	65535 0 0 0
+masks16	30501	frame/out	f(cmyk[255 225 152 123]); s[f(G[55], out); Alpha BC 0.999 TR inv out]; f(C, ca 0.1)	65535 17166 11597 9385
+masks16	30501	frame/in	f(cmyk[154 5 209 205]); s[f(G[65], out); BC 1]; f(K, ca 0.25)	29684 963 40285 55897
+masks16	30501	frame/out	f(cmyk[154 5 209 205]); s[f(G[65], out); BC 1 out]; f(K, ca 0.25)	29684 963 40285 55897
+masks16	30501	frame/in	f(cmyk[227 9 255 62]); s[f(G[0], out); Alpha BC 1]; f(K, ca 0.3)	58338 2312 65535 15933
+masks16	30501	frame/out	f(cmyk[227 9 255 62]); s[f(G[0], out); Alpha BC 1 out]; f(K, ca 0.3)	58224 2307 65407 16030
+masks16	30501	frame/in	f(cmyk[91 84 255 84]); s[f(G[157], out); BC 1 TR id]; f(cmyk[178 56 19 246], ca 0.9)	43509 15113 10949 59059
+masks16	30501	frame/out	f(cmyk[91 84 255 84]); s[f(G[157], out); BC 1 TR id out]; f(cmyk[178 56 19 246], ca 0.9)	29945 19478 47745 33800
+masks16	30501	frame/in	s[f(G[170], out); Alpha BC 1 TR id]; f(cmyk[47 0 255 189])	0 0 0 0
+masks16	30501	frame/out	s[f(G[170], out); Alpha BC 1 TR id out]; f(cmyk[47 0 255 189], ca 0.9)	24 0 128 95
+masks16	30501	frame/in	s[f(G[255], out); BC 1 TR x2]; f(cmyk[0 255 255 0], ca 0.1)	0 6554 6554 0
+masks16	30501	frame/out	s[f(G[255], out); BC 1 TR x2 out]; f(cmyk[0 255 255 0], ca 0.5)	0 32512 32512 0
+masks16	30501	frame/in	s[f(G[162], out); Alpha BC 1 TR x2]; f(cmyk[255 147 212 217], ca 0.3)	0 0 0 0
+masks16	30501	frame/out	s[f(G[162], out); Alpha BC 1 TR x2 out]; f(cmyk[255 147 212 217], ca 0.5)	128 74 106 109
+masks16	30501	frame/in	s[f(G[16], out); BC 1 TR inv]; f(cmyk[32 248 255 3])	0 2 2 0
+masks16	30501	frame/out	s[f(G[16], out); BC 1 TR inv out]; f(cmyk[32 248 255 3], ca 0.9)	45 350 360 4
+masks16	30501	frame/in	f(cmyk[1 74 176 255]); s[f(G[249], out); Alpha BC 1 TR inv]; f(cmyk[107 0 198 249], ca 0.7)	19326 5705 49190 64456
+masks16	30501	frame/out	f(cmyk[1 74 176 255]); s[f(G[249], out); Alpha BC 1 TR inv out]; f(cmyk[107 0 198 249], ca 0.25)	7093 14243 46650 65148
+masks16	30501	frame/in	s[f(G[0], out); BC 0.2 0.4 0.6]; f(cmyk[255 181 173 255], ca 0.3)	7118 5052 4829 7118
+masks16	30501	frame/out	s[f(G[0], out); BC 0.2 0.4 0.6 out]; f(cmyk[255 181 173 255], ca 0.1)	20048 14230 13601 20048
+masks16	30501	frame/in	f(cmyk[199 18 237 119]); s[f(G[33], out); Alpha BC 0.2 0.4 0.6]; f(C, ca 0.9)	51142 4625 60908 30583
+masks16	30501	frame/out	f(cmyk[199 18 237 119]); s[f(G[33], out); Alpha BC 0.2 0.4 0.6 out]; f(C, ca 0.25)	51170 4616 60789 30523
+masks16	30501	frame/in	f(cmyk[62 81 255 134]); s[f(G[198], out); BC 0.2 0.4 0.6 TR id]; f(C)	33887 13282 41813 21971
+masks16	30501	frame/out	f(cmyk[62 81 255 134]); s[f(G[198], out); BC 0.2 0.4 0.6 TR id out]; f(C, ca 0.1)	31107 14449 45487 23902
+masks16	30501	frame/in	s[f(G[167], out); Alpha BC 0.2 0.4 0.6 TR id]; f(C, ca 0.3)	0 0 0 0
+masks16	30501	frame/out	s[f(G[167], out); Alpha BC 0.2 0.4 0.6 TR id out]; f(C, ca 0.3)	128 0 0 0
+masks16	30501	frame/in	s[f(G[245], out); BC 0.2 0.4 0.6 TR x2]; f(cmyk[0 84 0 33], ca 0.5)	0 1415 0 556
+masks16	30501	frame/out	s[f(G[245], out); BC 0.2 0.4 0.6 TR x2 out]; f(cmyk[0 84 0 33], ca 0.3)	0 2276 0 894
+masks16	30501	frame/in	f(cmyk[58 194 234 0]); s[f(G[51], out); Alpha BC 0.2 0.4 0.6 TR x2]; f(cmyk[0 255 68 65], ca 0.5)	14907 49856 60136 0
+masks16	30501	frame/out	f(cmyk[58 194 234 0]); s[f(G[51], out); Alpha BC 0.2 0.4 0.6 TR x2 out]; f(cmyk[0 255 68 65], ca 0.9)	14878 49887 60053 33
+masks16	30501	frame/in	f(cmyk[26 104 40 0]); s[f(G[152], out); BC 0.2 0.4 0.6 TR inv]; f(K, ca 0.81)	3229 12914 4967 33867
+masks16	30501	frame/out	f(cmyk[26 104 40 0]); s[f(G[152], out); BC 0.2 0.4 0.6 TR inv out]; f(K, ca 0.25)	50 200 77 65045
+masks16	30501	frame/in	f(cmyk[255 255 34 255]); s[f(G[204], out); Alpha BC 0.2 0.4 0.6 TR inv]; f(cmyk[7 255 173 237])	1798 65535 44460 60908
+masks16	30501	frame/out	f(cmyk[255 255 34 255]); s[f(G[204], out); Alpha BC 0.2 0.4 0.6 TR inv out]; f(cmyk[7 255 173 237], ca 0.7)	8271 65535 40832 61378
+masks16	30501	frame/in	s[f(G[174], out); BC 0.1 0.2 0.3 0.4]; f(C)	27460 0 0 0
+masks16	30501	frame/out	s[f(G[174], out); BC 0.1 0.2 0.3 0.4 out]; f(C, ca 0.25)	60433 0 0 0
+masks16	30501	frame/in	s[f(G[0], out); Alpha BC 0.1 0.2 0.3 0.4]; f(C, ca 0.3)	0 0 0 0
+masks16	30501	frame/out	s[f(G[0], out); Alpha BC 0.1 0.2 0.3 0.4 out]; f(C, ca 0.3)	128 0 0 0
+masks16	30501	frame/in	f(cmyk[176 22 84 255]); s[f(G[0], out); BC 0.1 0.2 0.3 0.4 TR id]; f(K, ca 0.5)	35755 4470 17066 65535
+masks16	30501	frame/out	f(cmyk[176 22 84 255]); s[f(G[0], out); BC 0.1 0.2 0.3 0.4 TR id out]; f(K)	14427 1804 6886 65535
+masks16	30501	frame/in	f(cmyk[189 44 64 114]); s[f(G[13], out); Alpha BC 0.1 0.2 0.3 0.4 TR id]; f(cmyk[255 132 224 96], ca 0.25)	48573 11306 16446 29299
+masks16	30501	frame/out	f(cmyk[189 44 64 114]); s[f(G[13], out); Alpha BC 0.1 0.2 0.3 0.4 TR id out]; f(cmyk[255 132 224 96], ca 0.25)	48606 11350 16526 29290
+masks16	30501	frame/in	s[f(G[241], out); BC 0.1 0.2 0.3 0.4 TR x2]; f(C, ca 0.1)	1152 0 0 0
+masks16	30501	frame/out	s[f(G[241], out); BC 0.1 0.2 0.3 0.4 TR x2 out]; f(C)	7748 0 0 0
+masks16	30501	frame/in	f(cmyk[0 77 164 255]); s[f(G[55], out); Alpha BC 0.1 0.2 0.3 0.4 TR x2]; f(K, ca 0.1)	0 19788 42146 65535
+masks16	30501	frame/out	f(cmyk[0 77 164 255]); s[f(G[55], out); Alpha BC 0.1 0.2 0.3 0.4 TR x2 out]; f(K, ca 0.9)	0 19749 42064 65535
+masks16	30501	frame/in	f(cmyk[200 0 215 72]); s[f(G[19], out); BC 0.1 0.2 0.3 0.4 TR inv]; f(K, ca 0.65)	31989 0 34388 36265
+masks16	30501	frame/out	f(cmyk[200 0 215 72]); s[f(G[19], out); BC 0.1 0.2 0.3 0.4 TR inv out]; f(K, ca 0.5)	17495 0 18807 49527
+masks16	30501	frame/in	s[f(G[191], out); Alpha BC 0.1 0.2 0.3 0.4 TR inv]; f(K, ca 0.92)	0 0 0 60293
+masks16	30501	frame/out	s[f(G[191], out); Alpha BC 0.1 0.2 0.3 0.4 TR inv out]; f(K, ca 0.1)	0 0 0 46081

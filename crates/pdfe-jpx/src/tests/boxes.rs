@@ -1,0 +1,192 @@
+//! Свой разбор `jp2h` (бриф S1-17, Р1, A2): против эталона `jp2h.tsv` (Homebrew
+//! libopenjp2) и против ручных коробок по T.800, приложение I.
+
+use std::fs;
+
+use super::{decode_fixture, describe, fixture_files, fixtures};
+use crate::jp2h::{self, Ihdr};
+use crate::{ChannelDef, Colr, ErrorKind, Header, Limits, read_header};
+
+/// `color_space` OpenJPEG по своему разбору (jp2.c сводит `colr` так:
+/// 16 → SRGB 1, 17 → GRAY 2, 18 → SYCC 3, 24 → EYCC 4, 12 → CMYK 5, иное → UNKNOWN −1;
+/// сырой J2K — UNSPECIFIED 0). Сверка с эталоном ниже проверяет это сведение.
+fn color_space(header: &Header) -> (i32, Vec<u8>) {
+    if header.codestream_only {
+        return (0, Vec::new());
+    }
+    match header.boxes.colr.first() {
+        Some(Colr::Enumerated(16)) => (1, Vec::new()),
+        Some(Colr::Enumerated(17)) => (2, Vec::new()),
+        Some(Colr::Enumerated(18)) => (3, Vec::new()),
+        Some(Colr::Enumerated(24)) => (4, Vec::new()),
+        Some(Colr::Enumerated(12)) => (5, Vec::new()),
+        Some(Colr::Icc(icc)) => (-1, icc.clone()),
+        _ => (-1, Vec::new()),
+    }
+}
+
+/// Строка эталона без хешей отсчётов: их сверяет `golden.rs` (З1, З2).
+fn without_hashes(line: &str) -> String {
+    line.split('\t')
+        .map(|field| {
+            if field.matches(':').count() == 5 {
+                field.rsplit_once(':').unwrap().0.to_string()
+            } else {
+                field.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\t")
+}
+
+pub(crate) fn reference() -> Vec<(bool, String, String)> {
+    let text = fs::read_to_string(fixtures().join("jp2h.tsv")).unwrap();
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| {
+            let (raw, rest) = l.split_once('\t').unwrap();
+            let name = rest.split('\t').next().unwrap().to_string();
+            (raw == "1", name, rest.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn own_parse_matches_libopenjp2_reference() {
+    let files = fixture_files();
+    let reference = reference();
+    assert_eq!(
+        reference.len(),
+        files.len() * 2,
+        "jp2h.tsv не по всем фикстурам"
+    );
+    for (raw, name, expected) in reference {
+        let data = &files.iter().find(|(n, _)| *n == name).unwrap().1;
+        let header = read_header(data, &Limits::default()).unwrap();
+        let decoded = decode_fixture(data, raw).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (cs, icc) = color_space(&header);
+        let ours = describe(&name, &decoded, cs, &icc);
+        assert_eq!(
+            without_hashes(&ours),
+            without_hashes(&expected),
+            "{name}, raw {raw}"
+        );
+    }
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(body);
+    out
+}
+
+fn ihdr(w: u32, h: u32, nc: u16, bpc: u8) -> Vec<u8> {
+    let mut body = h.to_be_bytes().to_vec();
+    body.extend_from_slice(&w.to_be_bytes());
+    body.extend_from_slice(&nc.to_be_bytes());
+    body.extend_from_slice(&[bpc, 7, 0, 0]);
+    boxed(b"ihdr", &body)
+}
+
+fn file(header_boxes: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = jp2h::SIGNATURE.to_vec();
+    out.extend(boxed(b"ftyp", b"jp2 \0\0\0\0jp2 "));
+    out.extend(boxed(b"jp2h", &header_boxes.concat()));
+    out.extend(boxed(b"jp2c", &[0xFF, 0x4F, 0xFF, 0x51]));
+    out
+}
+
+#[test]
+fn t800_annex_i_boxes() {
+    // I.5.3.3: METH 1 — перечислимое; METH 2 — ограниченный ICC; METH 3 — иное.
+    let enum12 = boxed(b"colr", &[1, 0, 0, 0, 0, 0, 12]);
+    let icc = boxed(b"colr", &[2, 0, 0, b'a', b'b', b'c']);
+    let other = boxed(b"colr", &[3, 1, 0, 9, 9]);
+    // I.5.3.4: pclr — NE 3, NPC 2, B = 8 без знака и 12 со знаком.
+    let pclr = boxed(
+        b"pclr",
+        &[
+            0, 3, 2, 7, 0x8B, 10, 0x0F, 0xFF, 20, 0x00, 0x01, 30, 0x08, 0x00,
+        ],
+    );
+    // I.5.3.5: cmap — две строки (компонента 0, палитра, столбцы 0 и 1).
+    let cmap = boxed(b"cmap", &[0, 0, 1, 0, 0, 0, 1, 1]);
+    // I.5.3.6: cdef — канал 0 цвет 1, канал 1 альфа ко всему изображению.
+    let cdef = boxed(b"cdef", &[0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0]);
+    let data = file(&[ihdr(5, 3, 1, 7), enum12, icc, other, pclr, cmap, cdef]);
+    let parsed = jp2h::parse(&data).unwrap();
+    assert_eq!(
+        parsed.ihdr,
+        Some(Ihdr {
+            height: 3,
+            width: 5,
+            components: 1,
+            bpc: 7,
+            compression: 7
+        })
+    );
+    assert_eq!(
+        parsed.colr,
+        vec![
+            Colr::Enumerated(12),
+            Colr::Icc(b"abc".to_vec()),
+            Colr::Other { method: 3 }
+        ]
+    );
+    let palette = parsed.pclr.unwrap();
+    assert_eq!(palette.entries, 3);
+    assert_eq!(palette.columns, vec![(8, false), (12, true)]);
+    assert_eq!(palette.values, vec![10, 0x0FFF, 20, 0x0001, 30, 0x0800]);
+    assert_eq!(palette.cmap, vec![(0, 1, 0), (0, 1, 1)]);
+    assert_eq!(
+        parsed.cdef,
+        vec![
+            ChannelDef {
+                index: 0,
+                kind: 0,
+                assoc: 1
+            },
+            ChannelDef {
+                index: 1,
+                kind: 1,
+                assoc: 0
+            }
+        ]
+    );
+}
+
+#[test]
+fn box_lengths_zero_and_extended() {
+    // I.4: LBox 1 — длина в XLBox (8 байт); LBox 0 — до конца файла.
+    let mut colr = vec![0, 0, 0, 1];
+    colr.extend_from_slice(b"colr");
+    colr.extend_from_slice(&(16u64 + 7).to_be_bytes());
+    colr.extend_from_slice(&[1, 0, 0, 0, 0, 0, 17]);
+    let mut data = jp2h::SIGNATURE.to_vec();
+    data.extend(boxed(b"jp2h", &[ihdr(1, 1, 1, 7), colr].concat()));
+    data.extend_from_slice(&[0, 0, 0, 0]);
+    data.extend_from_slice(b"jp2c");
+    data.extend_from_slice(&[0xFF, 0x4F, 0xFF, 0x51, 1, 2, 3]);
+    let parsed = jp2h::parse(&data).unwrap();
+    assert_eq!(parsed.colr, vec![Colr::Enumerated(17)]);
+    assert!(parsed.has_jp2c);
+}
+
+#[test]
+fn broken_boxes_are_malformed() {
+    let good = file(&[ihdr(1, 1, 1, 7), boxed(b"colr", &[1, 0, 0, 0, 0, 0, 17])]);
+    // Длина коробки больше данных, длина меньше заголовка, обрезанный colr, pclr без записей.
+    let mut long = good.clone();
+    let at = jp2h::SIGNATURE.len() + 20; // jp2h после ftyp (20 байт)
+    long[at..at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    let mut short = good.clone();
+    short[at..at + 4].copy_from_slice(&3u32.to_be_bytes());
+    let cut = file(&[ihdr(1, 1, 1, 7), boxed(b"colr", &[1, 0, 0, 0])]);
+    let empty_pclr = file(&[ihdr(1, 1, 1, 7), boxed(b"pclr", &[0, 0, 1, 7])]);
+    for data in [long, short, cut, empty_pclr] {
+        let error = jp2h::parse(&data).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
+    }
+    assert!(jp2h::parse(&good).is_ok());
+}

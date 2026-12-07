@@ -1,0 +1,1165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "File information without rendering.",
+  "properties": {
+    "color_spaces": {
+      "description": "The colour spaces of visible drawing, except Separation and DeviceN (their names are in\n`inks`): by family and component count.",
+      "items": {
+        "additionalProperties": false,
+        "description": "A colour space of visible drawing.",
+        "properties": {
+          "components": {
+            "description": "The component count; `/N` for ICCBased.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "contexts": {
+            "items": {
+              "description": "Where the drawing happens.",
+              "oneOf": [
+                {
+                  "const": "page",
+                  "description": "The page content.",
+                  "type": "string"
+                },
+                {
+                  "const": "annotation",
+                  "description": "The kind of a printed annotation.",
+                  "type": "string"
+                },
+                {
+                  "const": "smask",
+                  "description": "A soft mask group.",
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "family": {
+            "description": "The family: Indexed and Pattern are expanded to the base or the shading space.",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "family",
+          "components",
+          "contexts",
+          "pages"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "document_info": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The trailer `/Info`: the key is a name, the value is a text string or a name (`/Trapped`).\nValues of other types are skipped with `info.value`.",
+      "type": "object"
+    },
+    "document_info_kinds": {
+      "additionalProperties": {
+        "description": "The kind of a dictionary value.",
+        "oneOf": [
+          {
+            "const": "string",
+            "description": "A string.",
+            "type": "string"
+          },
+          {
+            "const": "name",
+            "description": "A name.",
+            "type": "string"
+          },
+          {
+            "const": "boolean",
+            "description": "A boolean.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Other: a number, array, dictionary, stream.",
+            "type": "string"
+          }
+        ]
+      },
+      "description": "The kind of the value of each read key of the trailer `/Info` (the key is as in\n`document_info`); `null` and unread mean there is no key; no `/Info` means empty. With no\n`Trapped` key, it is `Unknown` by ISO 32000-1 Table 317; there is no substitution of its\nown: the fact is what is in the file. PDF/X requires the name `True` or `False` (NPES PDF/X\nApplication Notes §2.17).",
+      "type": "object"
+    },
+    "file": {
+      "additionalProperties": false,
+      "description": "The file.",
+      "properties": {
+        "bytes": {
+          "description": "The length of the source bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "catalog_version": {
+          "description": "The catalog `/Version` if it is a name 'digits.digits'.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "description": "The header version, `\"1.7\"`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The trailer `/ID`: two strings, lower-case hex; `null` if it is not an array of two strings.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "repairs": {
+          "description": "The distinct repair codes `pdf.repair_*` that `info` received (opening, document, page and\n`/Contents` reads), in ascending order; `[]` means the input was not repaired.\nThere is no count and no set of kinds.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sha256": {
+          "description": "SHA-256 of the source bytes, lower-case hex.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The effective version: the greater of the header and the catalog `/Version`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bytes",
+        "sha256",
+        "header",
+        "version",
+        "catalog_version",
+        "id",
+        "repairs"
+      ],
+      "type": "object"
+    },
+    "fonts": {
+      "description": "The shown fonts: by name, object number and the other fields.",
+      "items": {
+        "additionalProperties": false,
+        "description": "A shown font.",
+        "properties": {
+          "cmap": {
+            "description": "The Type0 CMap: the name of a predefined one (as in `/Encoding`,\nincluding an unknown one), `Identity-H`, `Identity-V` or `stream` for a CMap stream. `null`\nfor simple fonts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contexts": {
+            "items": {
+              "description": "Where the drawing happens.",
+              "oneOf": [
+                {
+                  "const": "page",
+                  "description": "The page content.",
+                  "type": "string"
+                },
+                {
+                  "const": "annotation",
+                  "description": "The kind of a printed annotation.",
+                  "type": "string"
+                },
+                {
+                  "const": "smask",
+                  "description": "A soft mask group.",
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "descendant": {
+            "description": "The `/Subtype` of the Type0 descendant.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "embedded": {
+            "description": "The program is embedded; always for Type 3.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "`/BaseFont`, for Type 3 `/Name`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "description": "The object `\"N G\"`; a direct dictionary gives `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pages": {
+            "items": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "program": {
+            "description": "The program in the descriptor (for Type0, of the descendant): `Type1` (`FontFile`),\n`TrueType` (`FontFile2`) or the `/Subtype` of `FontFile3`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subset": {
+            "description": "The name has a subset tag: six capital Latin letters and `+` (§9.6.4).",
+            "type": "boolean"
+          },
+          "substitute": {
+            "description": "The engine substitution file for a font that is not embedded, the same choice as the render\nmakes: for a simple one by the name of the map or by the descriptor flags, for exactly\n`Symbol` and `ZapfDingbats` `PDFESymbol-Regular.pfa` and `PDFEDingbats-Regular.pfa`, for\nType0 with a descendant that is not embedded `PDFECJKSans-Regular.ttf`. `null` for an\nembedded font, Type 3 and Type0 with an unknown CMap.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtype": {
+            "description": "`/Subtype`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "object",
+          "name",
+          "subtype",
+          "descendant",
+          "cmap",
+          "program",
+          "embedded",
+          "subset",
+          "substitute",
+          "contexts",
+          "pages"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "images": {
+      "description": "The drawn image XObjects and their masks: by object number.",
+      "items": {
+        "additionalProperties": false,
+        "description": "An image XObject.",
+        "properties": {
+          "bits": {
+            "description": "`/BitsPerComponent`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "contexts": {
+            "items": {
+              "description": "Where the drawing happens.",
+              "oneOf": [
+                {
+                  "const": "page",
+                  "description": "The page content.",
+                  "type": "string"
+                },
+                {
+                  "const": "annotation",
+                  "description": "The kind of a printed annotation.",
+                  "type": "string"
+                },
+                {
+                  "const": "smask",
+                  "description": "A soft mask group.",
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "height": {
+            "description": "`/Height`, an integer from the dictionary.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "image_mask": {
+            "description": "`/ImageMask true`.",
+            "type": "boolean"
+          },
+          "object": {
+            "description": "The object `\"N G\"`.",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "description": "The role of an image object.",
+              "oneOf": [
+                {
+                  "const": "image",
+                  "description": "A drawn image.",
+                  "type": "string"
+                },
+                {
+                  "const": "smask",
+                  "description": "The `/SMask` of a drawn image.",
+                  "type": "string"
+                },
+                {
+                  "const": "mask",
+                  "description": "The `/Mask` stream of a drawn image.",
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "space": {
+            "additionalProperties": false,
+            "description": "The colour space; a stencil mask and JPX without `/ColorSpace` give `null`.",
+            "properties": {
+              "colorants": {
+                "description": "The Separation and DeviceN names, including through an Indexed base.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "components": {
+                "description": "The component count; for a mask, only the `/N` of ICCBased.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "family": {
+                "description": "The top-level family; for a mask, the name or the first element of the `/ColorSpace` array.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "family",
+              "components",
+              "colorants"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "width": {
+            "description": "`/Width`, an integer from the dictionary.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "object",
+          "roles",
+          "width",
+          "height",
+          "bits",
+          "space",
+          "image_mask",
+          "contexts",
+          "pages"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "inks": {
+      "description": "Inks: by kind (`spot`, `process`, `all`), then by the bytes of the name.",
+      "items": {
+        "additionalProperties": false,
+        "description": "An ink.",
+        "properties": {
+          "definitions": {
+            "description": "The distinct ink definitions in order of first registration: the space of\nthe first registration on each page. Equal ones are by value (references resolved, streams\nby decompressed data). Empty for `process` and `all`.",
+            "items": {
+              "additionalProperties": false,
+              "description": "An ink definition: the alternate colour space and the tint function.",
+              "properties": {
+                "alternate": {
+                  "description": "The family of the alternate colour space, as `color_spaces[].family`.",
+                  "type": "string"
+                },
+                "components": {
+                  "description": "The component count of the alternate colour space.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "equivalent": {
+                  "description": "CMYK at tint 1 (for `devicen` the unit vector of the component), four numbers 0…1 to 4\ndecimal places: only for the alternates `DeviceCMYK` (the function values clamped to [0, 1])\nand `DeviceGray` (C = M = Y = 0, K = 1 − g, ISO 32000-1 §10.3.3). For other alternates (the\nanswer depends on the profile), on a function error and without a function evaluator in the\noperation it is `null`.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 4,
+                  "minItems": 4,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "function": {
+                  "description": "The type of the tint function (`/FunctionType` 0, 2, 3, 4); `null` if it is not a function\nor was not parsed.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "pages": {
+                  "description": "The pages where the ink was first registered on the page by this definition.",
+                  "items": {
+                    "items": {
+                      "format": "uint32",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "source": {
+                  "description": "Where the ink definition comes from.",
+                  "oneOf": [
+                    {
+                      "const": "separation",
+                      "description": "A Separation with this name (including the base of an Indexed and a Pattern).",
+                      "type": "string"
+                    },
+                    {
+                      "const": "devicen",
+                      "description": "A DeviceN component without a `/Colorants` entry: the DeviceN function with a unit vector.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "colorants",
+                      "description": "A `/Colorants` entry of a DeviceN or NChannel (the Separation of this ink).",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "source",
+                "alternate",
+                "components",
+                "function",
+                "equivalent",
+                "pages"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "dropped": {
+            "description": "The pages where a spot ink beyond the Ghostscript plate capacity is dropped.",
+            "items": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "The ink kind.",
+            "oneOf": [
+              {
+                "const": "spot",
+                "description": "A spot ink.",
+                "type": "string"
+              },
+              {
+                "const": "process",
+                "description": "`Cyan`, `Magenta`, `Yellow`, `Black` drawn through Separation or DeviceN.",
+                "type": "string"
+              },
+              {
+                "const": "all",
+                "description": "Separation `All` or a DeviceN of a single `All`.",
+                "type": "string"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "order": {
+            "description": "The plate order of the document: `Cyan` 1, `Magenta` 2, `Yellow` 3,\n`Black` 4; spot inks from 5 by first registration, page by page (within a page, in\nregistration order); spot inks without a registration (only `dropped` or `painted`) after\nthem, by the bytes of the name; `All` last. The `inks` array is sorted by kind and name:\nonly this field gives the order.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "painted": {
+            "description": "The pages with visible drawing in a space with this name: not under a switched-off layer,\nnot in a soft mask group, not in a Type 3 glyph shown in `Tr 3`/`Tr 7`.",
+            "items": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "plates": {
+            "description": "The pages where the ink has a `separate` plate with `annotations: print` (`tiffsep`): the\nspace is set, not necessarily drawn: `cs` without drawing and in a hidden `BDC` also give a\nplate. For `process` it is `null`: process plates always exist.",
+            "items": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "plates",
+          "painted",
+          "dropped",
+          "order",
+          "definitions"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "layers": {
+      "description": "The layers (`/OCProperties /OCGs`) in order; no `/OCProperties` means empty.",
+      "items": {
+        "additionalProperties": false,
+        "description": "A layer (OCG).",
+        "properties": {
+          "default": {
+            "description": "The default state: `/D` and the standard (§8.11.4.5), without `/AS`.",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "`/Name` as text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "print": {
+            "description": "The state when printing by the Ghostscript rule, with `/AS`.",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "default",
+          "print"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "description": "The properties of the XMP packet of the catalog. The values are what the file declares, not\na check of conformance to a standard.",
+      "properties": {
+        "gts_pdfx_version": {
+          "description": "`GTS_PDFXVersion` of the namespace `http://www.npes.org/pdfx/ns/id/` (`pdfxid`): a claim of\nthe PDF/X part, not conformance.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read": {
+          "description": "The packet is decompressed, passed the limits and parsed as XML; otherwise `false`, the\nvalues are `null`, the reason is in the note (no `/Metadata` means no note).",
+          "type": "boolean"
+        },
+        "trapped": {
+          "description": "`Trapped` of the namespace `http://ns.adobe.com/pdf/1.3/` (`pdf:Trapped`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "read",
+        "gts_pdfx_version",
+        "trapped"
+      ],
+      "type": "object"
+    },
+    "output_intents": {
+      "description": "The elements of the catalog `/OutputIntents`, in order.",
+      "items": {
+        "additionalProperties": false,
+        "description": "Output intent.",
+        "properties": {
+          "condition": {
+            "description": "`/OutputCondition`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "condition_identifier": {
+            "description": "`/OutputConditionIdentifier`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "info": {
+            "description": "`/Info`, a text string.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "additionalProperties": false,
+            "description": "The embedded profile `/DestOutputProfile`: no key, a decompression error or the profile\ncount limit gives `null`.",
+            "properties": {
+              "bytes": {
+                "description": "The length of the decompressed bytes.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "class": {
+                "description": "The class (bytes 12–15): a signature of printable ASCII as text without trailing spaces,\notherwise `\"0x\"` and 8 hex digits.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "description": "The description is the first `desc` tag: ASCII (`desc`, ICC v2) or the first `mluc` record\n(ICC v4); not longer than 1 024 characters.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "description": "Bytes 84–99 as is, lower-case hex; all zeros give `null`. The Profile ID (MD5) exists only\nin ICC v4 (ICC.1:2022 §7.2.18); in v2 these bytes are reserved (ICC.1:2001-04, Table 9), and\nsome programs fill them.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pcs": {
+                "description": "The profile connection space, PCS (bytes 20–23), as `class`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "description": "SHA-256 of the decompressed bytes, lower-case hex.",
+                "type": "string"
+              },
+              "space": {
+                "description": "The data space (bytes 16–19), as `class`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "description": "The version `\"M.m.b\"`: byte 8 is M, byte 9 is m and b by nibble. A profile shorter than the\nheader (128 bytes) gives `null` for all header fields.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "bytes",
+              "sha256",
+              "version",
+              "class",
+              "space",
+              "pcs",
+              "id",
+              "description"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "profile_components": {
+            "description": "`/N` of the `/DestOutputProfile` stream.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "profile_ref": {
+            "description": "The key `/DestOutputProfileRef` is present (a reference to an external profile, PDF/X-4p);\nits content is not read.",
+            "type": "boolean"
+          },
+          "registry_name": {
+            "description": "`/RegistryName`, a text string (the URI of the printing condition registry).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtype": {
+            "description": "`/S`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "subtype",
+          "condition_identifier",
+          "condition",
+          "profile_components",
+          "registry_name",
+          "info",
+          "profile_ref",
+          "profile"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "page_count": {
+      "description": "The number of pages of the document (above `u32::MAX` it is `u32::MAX`); equal to the sum of\nthe lengths of the groups `pages[].numbers`.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "pages": {
+      "description": "Pages: equal information is one entry with a group of numbers, taken from the first page.",
+      "items": {
+        "additionalProperties": false,
+        "description": "A page or a group of pages with equal information; what was not read is `null`.",
+        "properties": {
+          "annotations": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "description": "The annotations of one subtype on the page.",
+              "properties": {
+                "count": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "printed": {
+                  "description": "Printed by the Ghostscript rule (`Annotation::printed`).",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "count",
+                "printed"
+              ],
+              "type": "object"
+            },
+            "description": "Annotations by subtype.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "boxes": {
+            "additionalProperties": false,
+            "description": "The effective boxes `[left, bottom, right, top]` in user space, without `/UserUnit` and\nrotation; everything except MediaBox is clamped to MediaBox.",
+            "properties": {
+              "art": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "bleed": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "crop": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "media": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "trim": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              }
+            },
+            "required": [
+              "media",
+              "crop",
+              "bleed",
+              "trim",
+              "art"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "declared": {
+            "description": "The given boxes: MediaBox always, CropBox its own or inherited.",
+            "items": {
+              "description": "The box name.",
+              "enum": [
+                "MediaBox",
+                "CropBox",
+                "BleedBox",
+                "TrimBox",
+                "ArtBox"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "declared_boxes": {
+            "additionalProperties": false,
+            "description": "The given boxes as in the file: corners in ascending order, not clamped to MediaBox, without\n`/UserUnit` and rotation. MediaBox is `boxes.media`.",
+            "properties": {
+              "art": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "bleed": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "crop": {
+                "description": "CropBox: its own or inherited.",
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "trim": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "crop",
+              "bleed",
+              "trim",
+              "art"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "error": {
+            "additionalProperties": false,
+            "description": "A page read error: the page is not part of the document lists.",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "text"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "features": {
+            "description": "The interpreter census features, in order.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "numbers": {
+            "description": "The page numbers.",
+            "items": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "overprint": {
+            "description": "An ExtGState with overprint (`/OP`, `/op`) was executed.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "rotate": {
+            "description": "`/Rotate`: 0, 90, 180 or 270.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "The effective CropBox × `/UserUnit`, with the sides swapped at 90 and 270; `null` if not\nfinite.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "transparency": {
+            "description": "There is transparent drawing: a form group, a soft mask, an image mask, alpha, a blend mode,\nan annotation opacity. The page group itself does not count.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "user_unit": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "numbers",
+          "size",
+          "rotate",
+          "user_unit",
+          "boxes",
+          "declared",
+          "declared_boxes",
+          "annotations",
+          "transparency",
+          "overprint",
+          "features",
+          "error"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "description": "The data schema number.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "unread": {
+      "description": "The pages whose information is not in the lists `inks`, `color_spaces`, `fonts`, `images`:\nthe numbers of the `pages` entries with `error` (the core does not read the page, or the\ncall limit was hit, `info.limit`). Empty means the lists are complete. Judge the\ncompleteness of the lists by `unread`, not by the report status.",
+      "items": {
+        "items": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+      },
+      "type": "array"
+    },
+    "xmp": {
+      "description": "The catalog has `/Metadata`, a stream (XMP).",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema",
+    "file",
+    "page_count",
+    "unread",
+    "document_info",
+    "document_info_kinds",
+    "xmp",
+    "metadata",
+    "output_intents",
+    "layers",
+    "pages",
+    "inks",
+    "color_spaces",
+    "fonts",
+    "images"
+  ],
+  "title": "Data",
+  "type": "object"
+}

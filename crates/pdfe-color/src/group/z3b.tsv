@@ -1,0 +1,253 @@
+# S1-20 шаг 3, З3 (дополнение). Источник — gs 10.08.0, `docs/tasks/S1-20/method/m_z3b.py`
+# (зерно 30302), команда: gs -dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=tiffsep -dTIFFDateTime=false -dPrintSpotCMYK=true -dMaxSpots=60 -dMaxBitmap=1000000000000000 -sCompression=none -sDefaultGrayProfile=sGrey-v4.icc -sDefaultRGBProfile=sRGB.icc -sDefaultCMYKProfile=ISOcoated_v2_bas.ICC -sOutputICCProfile=ISOcoated_v2_bas.ICC -sOutputFile=out.tif in.pdf
+# контейнер	объект	намерение	компоненты	C M Y K [SpotA SpotB]	жалобы gs
+sepCS	rgb	RelativeColorimetric	1 0 0	122 98 97 49 0 0	—
+sepCS	rgb	RelativeColorimetric	0 1 0	40 28 31 0 0 0	—
+sepCS	rgb	RelativeColorimetric	0 0 1	162 137 132 136 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5 0.5 0.5	125 100 99 52 0 0	—
+sepCS	rgb	RelativeColorimetric	1 1 1	0 0 0 0 0 0	—
+sepCS	rgb	RelativeColorimetric	0 0 0	219 200 169 236 0 0	—
+sepCS	rgb	RelativeColorimetric	0.7879 0.8663 0.1246	51 37 40 1 0 0	—
+sepCS	rgb	RelativeColorimetric	0.0693 0.2615 0.1084	170 145 139 157 0 0	—
+sepCS	rgb	RelativeColorimetric	0.8366 0.8354 0.9366	47 33 36 1 0 0	—
+sepCS	rgb	RelativeColorimetric	0.3118 0.2026 0.9778	150 124 122 104 0 0	—
+sepCS	rgb	RelativeColorimetric	0.4869 0.1712 0.9025	147 122 119 98 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5557 0.7645 0.34	82 62 64 11 0 0	—
+sepCS	rgb	RelativeColorimetric	0.0167 0.0014 0.7398	175 151 143 170 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5152 0.6064 0.8586	103 81 81 26 0 0	—
+sepCS	rgb	RelativeColorimetric	0.4382 0.5548 0.446	119 95 95 45 0 0	—
+sepCS	rgb	RelativeColorimetric	0.2878 0.5257 0.7573	123 99 98 50 0 0	—
+sepCS	rgb	RelativeColorimetric	0.9026 0.2126 0.659	122 97 97 48 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5476 0.4618 0.928	119 95 95 45 0 0	—
+sepCS	rgb	RelativeColorimetric	0.7041 0.7426 0.5714	78 58 60 8 0 0	—
+sepCS	rgb	RelativeColorimetric	0.9215 0.7277 0.8645	63 46 48 3 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5678 0.8792 0.3491	59 43 45 3 0 0	—
+sepCS	rgb	RelativeColorimetric	0.6086 0.7357 0.8382	80 60 62 9 0 0	—
+sepCS	rgb	RelativeColorimetric	0.754 0.1341 0.1138	142 117 115 86 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5234 0.6478 0.5326	102 79 80 25 0 0	—
+sepCS	rgb	RelativeColorimetric	0.1948 0.2666 0.7755	155 129 126 117 0 0	—
+sepCS	rgb	RelativeColorimetric	0.7329 0.7493 0.7884	72 53 56 6 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5613 0.9259 0.879	42 30 33 0 0 0	—
+sepCS	rgb	RelativeColorimetric	0.9246 0.4213 0.3669	108 85 85 31 0 0	—
+sepCS	rgb	RelativeColorimetric	0.2794 0.76 0.6088	87 67 68 14 0 0	—
+sepCS	rgb	RelativeColorimetric	0.8394 0.213 0.7177	126 101 100 55 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5925 0.088 0.6994	149 124 121 102 0 0	—
+sepCS	rgb	RelativeColorimetric	0.8405 0.7062 0.7796	73 54 56 6 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5634 0.1853 0.3971	152 127 124 110 0 0	—
+sepCS	rgb	RelativeColorimetric	0.2949 0.4787 0.2117	136 110 109 72 0 0	—
+sepCS	rgb	RelativeColorimetric	0.4661 0.0436 0.3702	166 141 136 147 0 0	—
+sepCS	rgb	RelativeColorimetric	0.427 0.1292 0.1245	168 143 137 152 0 0	—
+sepCS	rgb	RelativeColorimetric	0.4846 0.7936 0.0018	80 60 62 9 0 0	—
+sepCS	rgb	RelativeColorimetric	0.9009 0.5825 0.3498	92 70 72 17 0 0	—
+sepCS	rgb	RelativeColorimetric	0.9304 0.6301 0.7112	80 60 62 9 0 0	—
+sepCS	rgb	RelativeColorimetric	0.8023 0.4943 0.5451	108 85 85 31 0 0	—
+sepCS	rgb	RelativeColorimetric	0.9094 0.1157 0.2581	129 104 103 59 0 0	—
+sepCS	rgb	RelativeColorimetric	0.8596 0.3788 0.1263	119 95 94 44 0 0	—
+sepCS	rgb	RelativeColorimetric	0.0191 0.6407 0.5958	111 88 88 34 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5284 0.2605 0.4431	149 124 121 102 0 0	—
+sepCS	rgb	RelativeColorimetric	0.474 0.1941 0.4547	157 132 128 123 0 0	—
+sepCS	rgb	RelativeColorimetric	0.8299 0.5387 0.1226	103 81 81 26 0 0	—
+sepCS	rgb	RelativeColorimetric	0.9328 0.1845 0.074	125 100 99 52 0 0	—
+sepCS	rgb	RelativeColorimetric	0.2292 0.6633 0.0784	109 86 86 32 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5772 0.3981 0.6646	130 105 104 62 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5879 0.2855 0.5538	142 117 115 86 0 0	—
+sepCS	rgb	RelativeColorimetric	0.8918 0.7399 0.5916	66 49 51 4 0 0	—
+sepCS	rgb	RelativeColorimetric	0.4972 0.0653 0.0673	165 140 135 145 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5888 0.1177 0.8057	146 121 118 95 0 0	—
+sepCS	rgb	RelativeColorimetric	0.5662 0.9313 0.6051	45 32 35 1 0 0	—
+sepCS	gray	RelativeColorimetric	0	219 200 169 236 0 0	—
+sepCS	gray	RelativeColorimetric	0.25	166 141 136 147 0 0	—
+sepCS	gray	RelativeColorimetric	0.5	125 100 99 52 0 0	—
+sepCS	gray	RelativeColorimetric	0.75	72 53 56 6 0 0	—
+sepCS	gray	RelativeColorimetric	1	0 0 0 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.6505	94 73 74 18 0 0	—
+sepCS	gray	RelativeColorimetric	0.2647	163 138 134 140 0 0	—
+sepCS	gray	RelativeColorimetric	0.9346	19 13 15 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.0427	211 190 165 228 0 0	—
+sepCS	gray	RelativeColorimetric	0.6943	85 64 66 12 0 0	—
+sepCS	gray	RelativeColorimetric	0.6731	89 68 70 15 0 0	—
+sepCS	gray	RelativeColorimetric	0.0686	203 181 161 220 0 0	—
+sepCS	gray	RelativeColorimetric	0.8662	40 28 31 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.4639	131 106 105 63 0 0	—
+sepCS	gray	RelativeColorimetric	0.453	133 108 106 67 0 0	—
+sepCS	gray	RelativeColorimetric	0.7999	59 43 45 3 0 0	—
+sepCS	gray	RelativeColorimetric	0.9251	22 16 18 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.142	185 161 150 192 0 0	—
+sepCS	gray	RelativeColorimetric	0.4526	133 108 106 67 0 0	—
+sepCS	gray	RelativeColorimetric	0.2066	173 149 141 165 0 0	—
+sepCS	gray	RelativeColorimetric	0.1805	177 153 145 175 0 0	—
+sepCS	gray	RelativeColorimetric	0.1916	175 151 143 170 0 0	—
+sepCS	gray	RelativeColorimetric	0.9776	6 4 5 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.9275	21 15 17 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.7436	73 54 56 6 0 0	—
+sepCS	gray	RelativeColorimetric	0.3673	147 121 119 96 0 0	—
+sepCS	gray	RelativeColorimetric	0.6339	98 76 77 21 0 0	—
+sepCS	gray	RelativeColorimetric	0.9677	9 7 8 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.9774	6 4 5 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.2163	171 147 140 160 0 0	—
+sepCS	gray	RelativeColorimetric	0.3684	147 121 119 96 0 0	—
+sepCS	gray	RelativeColorimetric	0.1454	184 160 150 190 0 0	—
+sepCS	gray	RelativeColorimetric	0.4202	138 113 111 77 0 0	—
+sepCS	gray	RelativeColorimetric	0.8521	44 31 34 0 0 0	—
+sepCS	gray	RelativeColorimetric	0.8093	56 40 43 2 0 0	—
+sepCS	gray	RelativeColorimetric	0.3648	147 122 119 98 0 0	—
+sepCS	gray	RelativeColorimetric	0.2495	166 141 136 147 0 0	—
+sepCS	sep	RelativeColorimetric	0	0 0 0 0 0 0	—
+sepCS	sep	RelativeColorimetric	0.25098	0 0 0 0 64 0	—
+sepCS	sep	RelativeColorimetric	0.501961	0 0 0 0 128 0	—
+sepCS	sep	RelativeColorimetric	0.74902	0 0 0 0 191 0	—
+sepCS	sep	RelativeColorimetric	1	0 0 0 0 255 0	—
+sepCS	sep	RelativeColorimetric	0.8769	0 0 0 0 224 0	—
+sepCS	sep	RelativeColorimetric	0.1579	0 0 0 0 40 0	—
+sepCS	sep	RelativeColorimetric	0.8724	0 0 0 0 223 0	—
+sepCS	sep	RelativeColorimetric	0.8169	0 0 0 0 209 0	—
+sepCS	sep	RelativeColorimetric	0.1524	0 0 0 0 39 0	—
+sepCS	sep	RelativeColorimetric	0.7312	0 0 0 0 187 0	—
+sepCS	sep	RelativeColorimetric	0.8971	0 0 0 0 229 0	—
+sepCS	sep	RelativeColorimetric	0.6733	0 0 0 0 172 0	—
+sepCS	sep	RelativeColorimetric	0.4697	0 0 0 0 120 0	—
+sepCS	sep	RelativeColorimetric	0.4047	0 0 0 0 103 0	—
+sepCS	sep	RelativeColorimetric	0.7919	0 0 0 0 202 0	—
+sepCS	sep	RelativeColorimetric	0.3631	0 0 0 0 92 0	—
+sepCS	sep	RelativeColorimetric	0.3494	0 0 0 0 89 0	—
+sepCS	sep	RelativeColorimetric	0.387	0 0 0 0 99 0	—
+sepCS	sep	RelativeColorimetric	0.0973	0 0 0 0 24 0	—
+sepCS	sep	RelativeColorimetric	0.2145	0 0 0 0 54 0	—
+sepCS	sep	RelativeColorimetric	0.3418	0 0 0 0 87 0	—
+sepCS	sep	RelativeColorimetric	0.7343	0 0 0 0 187 0	—
+sepCS	sep	RelativeColorimetric	0.5306	0 0 0 0 135 0	—
+sepCS	sep	RelativeColorimetric	0.5804	0 0 0 0 148 0	—
+sepCS	sep	RelativeColorimetric	0.3366	0 0 0 0 86 0	—
+sepCS	sep	RelativeColorimetric	0.8997	0 0 0 0 230 0	—
+sepCS	sep	RelativeColorimetric	0.8337	0 0 0 0 213 0	—
+sepCS	sep	RelativeColorimetric	0.2553	0 0 0 0 65 0	—
+sepCS	sep	RelativeColorimetric	0.6393	0 0 0 0 163 0	—
+sepCS	sep	RelativeColorimetric	0.9975	0 0 0 0 255 0	—
+sepCS	sep	RelativeColorimetric	0.6523	0 0 0 0 166 0	—
+sepCS	devn	RelativeColorimetric	0.5328 0.5125	0 0 0 0 136 131	—
+sepCS	devn	RelativeColorimetric	0.2997 0.0521	0 0 0 0 76 13	—
+sepCS	devn	RelativeColorimetric	0.2265 0.1713	0 0 0 0 57 43	—
+sepCS	devn	RelativeColorimetric	0.3087 0.565	0 0 0 0 79 144	—
+sepCS	devn	RelativeColorimetric	0.6794 0.6968	0 0 0 0 173 178	—
+sepCS	devn	RelativeColorimetric	0.3044 0.4596	0 0 0 0 77 117	—
+sepCS	devn	RelativeColorimetric	0.5917 0.5882	0 0 0 0 151 150	—
+sepCS	devn	RelativeColorimetric	0.6388 0.3213	0 0 0 0 163 82	—
+sepCS	devn	RelativeColorimetric	0.1824 0.6657	0 0 0 0 46 170	—
+sepCS	devn	RelativeColorimetric	0.3176 0.1653	0 0 0 0 81 42	—
+sepCS	devn	RelativeColorimetric	0.9662 0.807	0 0 0 0 247 206	—
+sepCS	devn	RelativeColorimetric	0.8243 0.6897	0 0 0 0 211 176	—
+sepCS	devn	RelativeColorimetric	0.1755 0.7549	0 0 0 0 44 193	—
+sepCS	devn	RelativeColorimetric	0.017 0.0824	0 0 0 0 4 21	—
+sepCS	devn	RelativeColorimetric	0.662 0.621	0 0 0 0 169 158	—
+sepCS	devn	RelativeColorimetric	0.3398 0.1396	0 0 0 0 86 35	—
+cmykGrayPerc	gray	Perceptual	0	192 172 160 209	—
+cmykGrayPerc	gray	Perceptual	0.25	143 118 118 89	—
+cmykGrayPerc	gray	Perceptual	0.5	102 79 80 25	—
+cmykGrayPerc	gray	Perceptual	0.75	53 38 43 2	—
+cmykGrayPerc	gray	Perceptual	1	0 0 0 0	—
+cmykGrayPerc	gray	Perceptual	0.5704	89 68 70 15	—
+cmykGrayPerc	gray	Perceptual	0.1445	160 137 131 133	—
+cmykGrayPerc	gray	Perceptual	0.2767	139 113 114 79	—
+cmykGrayPerc	gray	Perceptual	0.4542	110 86 88 33	—
+cmykGrayPerc	gray	Perceptual	0.3786	122 98 97 49	—
+cmykGrayPerc	gray	Perceptual	0.6513	74 55 57 7	—
+cmykGrayPerc	gray	Perceptual	0.5348	95 73 76 19	—
+cmykGrayPerc	gray	Perceptual	0.898	22 16 18 0	—
+cmykGrayPerc	gray	Perceptual	0.0462	178 154 153 182	—
+cmykGrayPerc	gray	Perceptual	0.0649	175 150 146 171	—
+cmykGrayPerc	gray	Perceptual	0.6082	81 63 64 11	—
+cmykGrayPerc	gray	Perceptual	0.0375	181 157 151 186	—
+cmykGrayPerc	gray	Perceptual	0.4633	107 85 85 30	—
+cmykGrayPerc	gray	Perceptual	0.0485	178 154 149 179	—
+cmykGrayPerc	gray	Perceptual	0.619	80 60 62 10	—
+cmykGrayPerc	gray	Perceptual	0.1439	160 137 131 133	—
+cmykGrayPerc	gray	Perceptual	0.4497	110 87 87 33	—
+cmykGrayPerc	gray	Perceptual	0.7247	60 44 46 3	—
+cmykGrayPerc	gray	Perceptual	0.5531	93 71 73 17	—
+cmykGrayPerc	gray	Perceptual	0.4961	102 80 81 25	—
+cmykGrayPerc	gray	Perceptual	0.3348	129 104 105 61	—
+cmykGrayPerc	gray	Perceptual	0.7275	59 43 45 3	—
+cmykGrayPerc	gray	Perceptual	0.927	15 11 12 0	—
+cmykGrayPerc	gray	Perceptual	0.6576	73 54 56 6	—
+cmykGrayPerc	gray	Perceptual	0.3731	123 99 98 50	—
+cmykGrayPerc	gray	Perceptual	0.3897	120 96 97 46	—
+cmykGrayPerc	gray	Perceptual	0.1851	153 128 127 114	—
+cmykGrayPerc	gray	Perceptual	0.681	68 50 54 5	—
+cmykGrayPerc	gray	Perceptual	0.4173	116 92 92 40	—
+cmykGrayPerc	gray	Perceptual	0.6966	65 47 52 4	—
+cmykGrayPerc	gray	Perceptual	0.0413	179 157 151 184	—
+cmykGrayPerc	gray	Perceptual	0.8293	37 26 29 0	—
+iccPGray	gray	RelativeColorimetric	0	169 168 177 197	—
+iccPGray	gray	RelativeColorimetric	0.25	142 123 125 98	—
+iccPGray	gray	RelativeColorimetric	0.5	108 88 89 33	—
+iccPGray	gray	RelativeColorimetric	0.75	61 46 49 3	—
+iccPGray	gray	RelativeColorimetric	1	0 0 0 0	—
+iccPGray	gray	RelativeColorimetric	0.8515	38 28 31 0	—
+iccPGray	gray	RelativeColorimetric	0.4129	121 101 102 53	—
+iccPGray	gray	RelativeColorimetric	0.1598	153 137 139 131	—
+iccPGray	gray	RelativeColorimetric	0.4538	115 95 96 43	—
+iccPGray	gray	RelativeColorimetric	0.4668	113 93 95 40	—
+iccPGray	gray	RelativeColorimetric	0.2905	137 118 119 85	—
+iccPGray	gray	RelativeColorimetric	0.4682	113 93 95 40	—
+iccPGray	gray	RelativeColorimetric	0.565	97 78 80 22	—
+iccPGray	gray	RelativeColorimetric	0.1131	158 144 146 148	—
+iccPGray	gray	RelativeColorimetric	0.0772	161 150 153 162	—
+iccPGray	gray	RelativeColorimetric	0.7673	58 43 46 3	—
+iccPGray	gray	RelativeColorimetric	0.1849	150 133 135 121	—
+iccPGray	gray	RelativeColorimetric	0.1736	151 134 136 125	—
+iccPGray	gray	RelativeColorimetric	0.6956	73 56 59 7	—
+iccPGray	gray	RelativeColorimetric	0.3628	128 108 110 65	—
+iccPGray	gray	RelativeColorimetric	0.8231	45 33 36 1	—
+iccPGray	gray	RelativeColorimetric	0.6557	81 63 66 11	—
+iccPGray	gray	RelativeColorimetric	0.7521	61 46 49 3	—
+iccPGray	gray	RelativeColorimetric	0.5721	96 77 79 21	—
+iccPGray	gray	RelativeColorimetric	0.2516	142 123 125 98	—
+iccPGray	gray	RelativeColorimetric	0.9529	12 9 10 0	—
+iccPGray	gray	RelativeColorimetric	0.681	76 58 62 8	—
+iccPGray	gray	RelativeColorimetric	0.2505	142 123 125 98	—
+iccPGray	gray	RelativeColorimetric	0.326	133 113 114 75	—
+iccPGray	gray	RelativeColorimetric	0.2789	139 119 121 89	—
+iccPGray	gray	RelativeColorimetric	0.2422	143 124 126 101	—
+iccPGray	gray	RelativeColorimetric	0.7138	70 53 56 6	—
+iccPGray	gray	RelativeColorimetric	0.963	9 7 8 0	—
+iccPGray	gray	RelativeColorimetric	0.8035	50 37 40 1	—
+iccPGray	gray	RelativeColorimetric	0.5598	98 78 81 23	—
+iccPGray	gray	RelativeColorimetric	0.0962	159 146 149 154	—
+iccPGray	gray	RelativeColorimetric	0.047	164 155 160 174	—
+iccPGray	gray	Perceptual	0	169 168 177 197	—
+iccPGray	gray	Perceptual	0.25	142 123 125 98	—
+iccPGray	gray	Perceptual	0.5	108 88 89 33	—
+iccPGray	gray	Perceptual	0.75	61 46 49 3	—
+iccPGray	gray	Perceptual	1	0 0 0 0	—
+iccPGray	gray	Perceptual	0.0336	165 158 164 179	—
+iccPGray	gray	Perceptual	0.6768	77 59 62 9	—
+iccPGray	gray	Perceptual	0.8864	28 21 23 0	—
+iccPGray	gray	Perceptual	0.6332	85 66 69 13	—
+iccPGray	gray	Perceptual	0.0509	164 154 159 172	—
+iccPGray	gray	Perceptual	0.8638	34 25 28 0	—
+iccPGray	gray	Perceptual	0.6643	79 61 64 10	—
+iccPGray	gray	Perceptual	0.9071	23 17 19 0	—
+iccPGray	gray	Perceptual	0.4457	116 96 97 44	—
+iccPGray	gray	Perceptual	0.1088	158 144 146 148	—
+iccPGray	gray	Perceptual	0.4673	112 92 94 39	—
+iccPGray	gray	Perceptual	0.8056	49 36 39 1	—
+iccPGray	gray	Perceptual	0.136	155 139 142 137	—
+iccPGray	gray	Perceptual	0.0774	161 149 153 160	—
+iccPGray	gray	Perceptual	0.6163	87 69 72 15	—
+iccPGray	gray	Perceptual	0.267	140 121 122 91	—
+iccPGray	gray	Perceptual	0.629	85 67 70 14	—
+iccPGray	gray	Perceptual	0.3574	128 108 110 65	—
+iccPGray	gray	Perceptual	0.9127	22 16 19 0	—
+iccPGray	gray	Perceptual	0.2102	147 129 131 111	—
+iccPGray	gray	Perceptual	0.1155	157 142 145 145	—
+iccPGray	gray	Perceptual	0.6525	81 63 66 11	—
+iccPGray	gray	Perceptual	0.3299	132 112 113 73	—
+iccPGray	gray	Perceptual	0.1267	155 140 143 140	—
+iccPGray	gray	Perceptual	0.0727	161 150 153 162	—
+iccPGray	gray	Perceptual	0.3648	128 108 109 64	—
+iccPGray	gray	Perceptual	0.345	130 110 112 70	—
+iccPGray	gray	Perceptual	0.6333	85 66 69 13	—
+iccPGray	gray	Perceptual	0.5388	101 82 84 26	—
+iccPGray	gray	Perceptual	0.9811	4 3 3 0	—
+iccPGray	gray	Perceptual	0.0399	164 156 161 175	—
+iccPGray	gray	Perceptual	0.2577	141 122 124 95	—

@@ -1,0 +1,788 @@
+//! Facade of LittleCMS 2.19.1 (brief S1-23): ICC transforms by the Ghostscript path (`research/23`
+//! §4.1) — 16-bit input and output, rendering intents 0–3, BPC, `HIGHRESPRECALC`, Lab in the ICC v4
+//! encoding.
+//!
+//! The library is embedded as an archive slice (`vendor/`) and built by `build.rs` with the
+//! settings of the reference Homebrew build; its types do not leak out. The pixels match the
+//! Homebrew LittleCMS that the reference gs is linked with (brief, Z4, A4).
+//!
+//! Each transform has its own lcms2 context: both profiles are opened in it, the transform is built
+//! and the profiles are closed. One context is one memory budget and one error buffer. [`Profile`]
+//! holds only checked bytes and the parsed header.
+#![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
+use std::ffi::c_int;
+use std::fmt;
+use std::sync::Arc;
+
+#[allow(unsafe_code)]
+mod ffi;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod vendor_check;
+
+/// The name and version of the embedded library — from `vendor/UPSTREAM`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Library {
+    /// The name of the Homebrew formula, as in the gs reference manifest.
+    pub name: &'static str,
+    pub version: &'static str,
+}
+
+/// The embedded LittleCMS: `little-cms2` 2.19.1. Only reports.
+pub fn library() -> Library {
+    Library {
+        name: env!("PDFE_ICC_LIBRARY_NAME"),
+        version: env!("PDFE_ICC_LIBRARY_VERSION"),
+    }
+}
+
+/// The kind of a facade error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ErrorKind {
+    /// The profile is broken or lcms2 refused without a clear reason.
+    Malformed,
+    /// lcms2 cannot do such a transform or such a tag type.
+    Unsupported,
+    /// A limit is exceeded: the profile size or the memory budget of the context.
+    Limit,
+    /// A wrong call: the model disagrees with the profile, buffer lengths, limits.
+    Usage,
+}
+
+/// A facade error: the kind and the text (for lcms2 errors — its message).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error {
+    pub kind: ErrorKind,
+    pub message: String,
+}
+
+impl Error {
+    fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Error {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    fn from_failure(failure: ffi::Failure, budget: usize) -> Self {
+        match failure {
+            ffi::Failure::Limit => Error::new(
+                ErrorKind::Limit,
+                format!("lcms2 context memory budget exceeded ({budget} bytes)"),
+            ),
+            ffi::Failure::Usage => {
+                Error::new(ErrorKind::Usage, "invalid arguments to the lcms2 shim")
+            }
+            ffi::Failure::Lcms { code, text } => {
+                // Коды lcms2.h: 8 — cmsERROR_UNKNOWN_EXTENSION, 9 —
+                // cmsERROR_COLORSPACE_CHECK, 13 — cmsERROR_NOT_SUITABLE.
+                let kind = match code {
+                    9 => ErrorKind::Usage,
+                    8 | 13 => ErrorKind::Unsupported,
+                    _ => ErrorKind::Malformed,
+                };
+                let message = if text.is_empty() {
+                    "lcms2 failed without a message".to_string()
+                } else {
+                    format!("lcms2: {text}")
+                };
+                Error::new(kind, message)
+            }
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.kind, self.message)
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Limits. Defaults (brief, item 12): a profile up to 64 MiB, the lcms2 context budget 256 MiB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The largest profile length in bytes; more gives [`ErrorKind::Limit`] before lcms2.
+    pub max_profile_bytes: usize,
+    /// The memory budget of one lcms2 context: both a single allocation and the sum of live ones.
+    /// Going over the budget is always [`ErrorKind::Limit`]; small blocks (up to 4 KiB) still get
+    /// up to 1 MiB beyond the budget, so that lcms2 does not crash where it does not check for
+    /// failure (`csrc/shim.c`).
+    pub max_memory: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_profile_bytes: 64 << 20,
+            max_memory: 256 << 20,
+        }
+    }
+}
+
+impl Limits {
+    fn check_memory(&self) -> Result<(), Error> {
+        if self.max_memory == 0 {
+            return Err(Error::new(ErrorKind::Usage, "lcms2 memory budget is zero"));
+        }
+        Ok(())
+    }
+}
+
+/// The colour space of a profile (data or PCS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColorSpace {
+    Gray,
+    Rgb,
+    Cmyk,
+    Lab,
+    Xyz,
+    /// Other — an ICC signature.
+    Other(u32),
+}
+
+impl ColorSpace {
+    fn from_signature(sig: u32) -> Self {
+        match &sig.to_be_bytes() {
+            b"GRAY" => ColorSpace::Gray,
+            b"RGB " => ColorSpace::Rgb,
+            b"CMYK" => ColorSpace::Cmyk,
+            b"Lab " => ColorSpace::Lab,
+            b"XYZ " => ColorSpace::Xyz,
+            _ => ColorSpace::Other(sig),
+        }
+    }
+}
+
+/// The profile class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Class {
+    Input,
+    Display,
+    Output,
+    Link,
+    Abstract,
+    ColorSpace,
+    NamedColor,
+    /// Other — an ICC signature.
+    Other(u32),
+}
+
+impl Class {
+    fn from_signature(sig: u32) -> Self {
+        match &sig.to_be_bytes() {
+            b"scnr" => Class::Input,
+            b"mntr" => Class::Display,
+            b"prtr" => Class::Output,
+            b"link" => Class::Link,
+            b"abst" => Class::Abstract,
+            b"spac" => Class::ColorSpace,
+            b"nmcl" => Class::NamedColor,
+            _ => Class::Other(sig),
+        }
+    }
+}
+
+/// Разобранный заголовок профиля.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Header {
+    color_space: ColorSpace,
+    pcs: ColorSpace,
+    class: Class,
+    channels: Option<u8>,
+}
+
+impl Header {
+    fn from_info(info: &ffi::Info) -> Self {
+        Header {
+            color_space: ColorSpace::from_signature(info.color_space),
+            pcs: ColorSpace::from_signature(info.pcs),
+            class: Class::from_signature(info.device_class),
+            channels: u8::try_from(info.channels).ok(),
+        }
+    }
+}
+
+/// Заголовок встроенного Lab D50 — как его ставит `cmsCreateLab4Profile`
+/// (`cmsvirt.c`; сверяет модульный тест).
+const LAB_D50_HEADER: Header = Header {
+    color_space: ColorSpace::Lab,
+    pcs: ColorSpace::Lab,
+    class: Class::Abstract,
+    channels: Some(3),
+};
+
+#[derive(Clone)]
+enum Kind {
+    Bytes(Arc<[u8]>),
+    LabD50,
+}
+
+/// An ICC profile: checked bytes or the built-in Lab D50, and the parsed header. It holds no lcms2
+/// objects of its own; `Send + Sync`.
+#[derive(Clone)]
+pub struct Profile {
+    kind: Kind,
+    header: Header,
+}
+
+impl fmt::Debug for Profile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let source = match &self.kind {
+            Kind::Bytes(bytes) => format!("{} bytes", bytes.len()),
+            Kind::LabD50 => "built-in Lab D50".to_string(),
+        };
+        f.debug_struct("Profile")
+            .field("source", &source)
+            .field("header", &self.header)
+            .finish()
+    }
+}
+
+impl Profile {
+    /// A profile from bytes. The header and the tag table are read by lcms2 in a temporary context
+    /// with the budget `limits.max_memory`.
+    pub fn from_bytes(bytes: &[u8], limits: &Limits) -> Result<Profile, Error> {
+        limits.check_memory()?;
+        if bytes.len() > limits.max_profile_bytes || u32::try_from(bytes.len()).is_err() {
+            return Err(Error::new(
+                ErrorKind::Limit,
+                format!(
+                    "profile of {} bytes exceeds the limit of {} bytes",
+                    bytes.len(),
+                    limits.max_profile_bytes.min(u32::MAX as usize)
+                ),
+            ));
+        }
+        let info = ffi::profile_info(ffi::Source::Bytes(bytes), limits.max_memory)
+            .map_err(|f| Error::from_failure(f, limits.max_memory))?;
+        Ok(Profile {
+            kind: Kind::Bytes(Arc::from(bytes)),
+            header: Header::from_info(&info),
+        })
+    }
+
+    /// The built-in Lab D50 (ICC v4): in [`Transform::new`] it is `cmsCreateLab4Profile` with the
+    /// D50 white point (`research/23` §4.3).
+    pub fn lab_d50() -> Profile {
+        Profile {
+            kind: Kind::LabD50,
+            header: LAB_D50_HEADER,
+        }
+    }
+
+    pub fn color_space(&self) -> ColorSpace {
+        self.header.color_space
+    }
+
+    pub fn pcs(&self) -> ColorSpace {
+        self.header.pcs
+    }
+
+    pub fn class(&self) -> Class {
+        self.header.class
+    }
+
+    /// The number of channels of the data space; `None` — lcms2 does not know it.
+    pub fn channels(&self) -> Option<u8> {
+        self.header.channels
+    }
+
+    /// Profile memory: the byte length and the size of the parsed header; for the built-in one,
+    /// only the header. For counting caches (brief, item 9).
+    pub fn memory(&self) -> usize {
+        let bytes = match &self.kind {
+            Kind::Bytes(bytes) => bytes.len(),
+            Kind::LabD50 => 0,
+        };
+        bytes + std::mem::size_of::<Header>()
+    }
+
+    fn source(&self) -> ffi::Source<'_> {
+        match &self.kind {
+            Kind::Bytes(bytes) => ffi::Source::Bytes(bytes),
+            Kind::LabD50 => ffi::Source::LabD50,
+        }
+    }
+}
+
+/// The data model of a transform; always 16 bits per channel: `TYPE_GRAY_16`, `TYPE_RGB_16`,
+/// `TYPE_CMYK_16`, `TYPE_Lab_16` (Lab in the ICC v4 encoding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Model {
+    Gray,
+    Rgb,
+    Cmyk,
+    Lab,
+}
+
+impl Model {
+    /// The number of channels per pixel.
+    pub fn channels(self) -> usize {
+        match self {
+            Model::Gray => 1,
+            Model::Rgb | Model::Lab => 3,
+            Model::Cmyk => 4,
+        }
+    }
+
+    /// The model number in the shim (`model_format` in `csrc/shim.c`).
+    fn code(self) -> c_int {
+        match self {
+            Model::Gray => 0,
+            Model::Rgb => 1,
+            Model::Cmyk => 2,
+            Model::Lab => 3,
+        }
+    }
+}
+
+/// An ICC rendering intent 0–3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Intent {
+    Perceptual,
+    RelativeColorimetric,
+    Saturation,
+    AbsoluteColorimetric,
+}
+
+impl Intent {
+    fn code(self) -> c_int {
+        match self {
+            Intent::Perceptual => 0,
+            Intent::RelativeColorimetric => 1,
+            Intent::Saturation => 2,
+            Intent::AbsoluteColorimetric => 3,
+        }
+    }
+}
+
+/// 'Keep black' of lcms2 in a CMYK → CMYK link (brief S1-54 Ch1a): the intent code of
+/// `include/lcms2.h` — K only 10, 11, 12 and K plane 13, 14, 15 for Perceptual, Relative and
+/// Saturation. For Absolute lcms2 has no such intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlackPreservation {
+    /// `INTENT_PRESERVE_K_ONLY_*`: K without C, M, Y stays a single K (the tint follows the lcms2
+    /// curve).
+    KOnly,
+    /// `INTENT_PRESERVE_K_PLANE_*`: the K plane is preserved, C, M, Y are fitted.
+    KPlane,
+}
+
+impl BlackPreservation {
+    /// Код намерения lcms2; у Absolute — `None`.
+    fn code(self, intent: Intent) -> Option<c_int> {
+        let base = match self {
+            BlackPreservation::KOnly => 10,
+            BlackPreservation::KPlane => 13,
+        };
+        match intent {
+            Intent::Perceptual => Some(base),
+            Intent::RelativeColorimetric => Some(base + 1),
+            Intent::Saturation => Some(base + 2),
+            Intent::AbsoluteColorimetric => None,
+        }
+    }
+}
+
+/// Black point compensation mode of a link (S1-50 landing 8; ISO 32000-2 §8.6.5.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BpcMode {
+    /// No compensation, also none of what lcms2 forces on a version 4 destination at
+    /// Perceptual and Saturation; at Perceptual from a version 2 source to a version 4
+    /// destination on tables, the ICC.1:2022 §6.3.4.3 correction.
+    None,
+    /// The lcms2 flag `cmsFLAGS_BLACKPOINTCOMPENSATION` (the gs rule).
+    Lcms,
+    /// ISO 18619: the lcms2 flag at Relative; at Perceptual and Saturation the black points
+    /// and mapping of ISO 18619 (§4.2.3–§4.2.6), the lcms2 link when the two matrices agree
+    /// within 1e-6 ([`Transform::differs_from_lcms`] tells the other case).
+    Iso18619,
+}
+
+impl BpcMode {
+    fn code(self) -> c_int {
+        match self {
+            BpcMode::None => 0,
+            BpcMode::Lcms => 1,
+            BpcMode::Iso18619 => 2,
+        }
+    }
+}
+
+/// The precalculation accuracy of lcms2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Precalc {
+    /// `cmsFLAGS_HIGHRESPRECALC`.
+    High,
+    /// Without accuracy flags.
+    Default,
+    /// No precalculation (`cmsFLAGS_NOOPTIMIZE`): the pipeline of the profiles
+    /// is applied as it is, so the tables of a device link are used unchanged.
+    Off,
+}
+
+impl Precalc {
+    /// The code of the shim (`precalc_flags` in `csrc/shim.c`).
+    fn code(self) -> c_int {
+        match self {
+            Precalc::Default => 0,
+            Precalc::High => 1,
+            Precalc::Off => 2,
+        }
+    }
+}
+
+/// Transform parameters. The default is the gs flags (`research/23` §4.1): `HIGHRESPRECALC |
+/// BLACKPOINTCOMPENSATION`, intent 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Options {
+    pub intent: Intent,
+    /// `true`: [`BpcMode::Lcms`]; `false`: [`BpcMode::None`] (no compensation, also none
+    /// forced by lcms2 on a version 4 destination at Perceptual and Saturation).
+    pub black_point_compensation: bool,
+    pub precalc: Precalc,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            intent: Intent::RelativeColorimetric,
+            black_point_compensation: true,
+            precalc: Precalc::High,
+        }
+    }
+}
+
+/// An lcms2 transform with its own context. `Send + Sync`: `apply` takes `&self`, one transform can
+/// be shared between threads.
+pub struct Transform {
+    handle: ffi::Handle,
+    src_model: Model,
+    dst_model: Model,
+    /// The 'Keep black' mode, if the link was built with it.
+    black: Option<BlackPreservation>,
+    /// The ISO 18619 link uses its own matrix, not the lcms2 one.
+    not_lcms: bool,
+}
+
+impl fmt::Debug for Transform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Transform")
+            .field("src_model", &self.src_model)
+            .field("dst_model", &self.dst_model)
+            .field("memory", &self.memory())
+            .finish()
+    }
+}
+
+impl Transform {
+    /// Builds a transform in a new lcms2 context with the budget `limits.max_memory`. If the memory
+    /// plugin refused even once — [`ErrorKind::Limit`], even when lcms2 returned an object: on a
+    /// memory failure lcms2 silently builds a transform with a different output (brief, Z9).
+    pub fn new(
+        src: &Profile,
+        src_model: Model,
+        dst: &Profile,
+        dst_model: Model,
+        options: &Options,
+        limits: &Limits,
+    ) -> Result<Transform, Error> {
+        Transform::build(
+            src,
+            src_model,
+            dst,
+            dst_model,
+            options,
+            options.intent.code(),
+            limits,
+        )
+    }
+
+    /// Builds a link with the black point compensation `mode`; `options.black_point_compensation`
+    /// is not read. [`Transform::new`] is this call with [`BpcMode::Lcms`] for `true` and
+    /// [`BpcMode::None`] for `false`.
+    pub fn with_bpc(
+        src: &Profile,
+        src_model: Model,
+        dst: &Profile,
+        dst_model: Model,
+        options: &Options,
+        mode: BpcMode,
+        limits: &Limits,
+    ) -> Result<Transform, Error> {
+        Transform::build_mode(
+            src,
+            src_model,
+            dst,
+            dst_model,
+            options,
+            options.intent.code(),
+            mode,
+            limits,
+        )
+    }
+
+    /// The link is in [`BpcMode::Iso18619`] or [`BpcMode::Lcms`] at Perceptual or
+    /// Saturation and the ISO 18619 matrix of its pair differs from the one lcms2 applies with
+    /// its flag (in [`BpcMode::Lcms`] the link is the lcms2 one; the mark is the standard
+    /// rule's, for kind C12 of S1-50 under the gs rule).
+    pub fn differs_from_lcms(&self) -> bool {
+        self.not_lcms
+    }
+
+    /// The same link, marked as differing from lcms2 when `differs` is set (the mark is kept
+    /// when it is already there): a link built from another one through
+    /// [`Transform::freeze`] carries the mark of its first leg (S1-50 C12, proof links).
+    #[must_use]
+    pub fn marked(mut self, differs: bool) -> Transform {
+        self.not_lcms |= differs;
+        self
+    }
+
+    /// Builds a link with 'Keep black' `mode` (brief S1-54 Ch1a): the lcms2 intent code from
+    /// [`Options::intent`] (K only 10–12, K plane 13–15), flags as in [`Transform::new`]. An
+    /// ordinary link — exactly [`Transform::new`] — is built if the intent is Absolute, the source
+    /// or destination model is not CMYK, the destination class is not [`Class::Output`] (a check
+    /// before lcms2: there K only is not built and K plane gives the identity), or lcms2 refused
+    /// for a reason other than a limit. A memory refusal ([`ErrorKind::Limit`]) is an error,
+    /// without an ordinary link.
+    pub fn new_preserving_black(
+        src: &Profile,
+        src_model: Model,
+        dst: &Profile,
+        dst_model: Model,
+        options: &Options,
+        mode: BlackPreservation,
+        limits: &Limits,
+    ) -> Result<Transform, Error> {
+        let code = match mode.code(options.intent) {
+            Some(code)
+                if src_model == Model::Cmyk
+                    && dst_model == Model::Cmyk
+                    && dst.class() == Class::Output =>
+            {
+                code
+            }
+            _ => return Transform::new(src, src_model, dst, dst_model, options, limits),
+        };
+        match Transform::build(src, src_model, dst, dst_model, options, code, limits) {
+            Ok(mut transform) => {
+                transform.black = Some(mode);
+                Ok(transform)
+            }
+            Err(error) if error.kind == ErrorKind::Limit => Err(error),
+            Err(_) => Transform::new(src, src_model, dst, dst_model, options, limits),
+        }
+    }
+
+    /// The longest chain [`Transform::chain`] takes (`PDFE_ICC_CHAIN_MAX` in
+    /// `csrc/shim.c`).
+    pub const CHAIN_MAX: usize = 8;
+
+    /// Builds one transform over `profiles` in a row: the multi-profile call of
+    /// lcms2 (`cmsCreateMultiprofileTransformTHR`) with the one intent and the
+    /// one black point compensation of `options` for every entry. A profile in
+    /// the middle of a conversion is listed twice: as output, then as input.
+    /// Black point compensation is defined per source/destination pair (S1-50 ruling of
+    /// 2026-12-07): two profiles at an intent other than a black preserving one are the
+    /// link of [`Transform::new`] ([`BpcMode::Lcms`] or [`BpcMode::None`] by `options`);
+    /// three and more take the lcms2 flag at every step when compensation is on and plain
+    /// lcms2 when it is off (without the bypass of [`BpcMode::None`] at Perceptual and
+    /// Saturation); with compensation on at Perceptual or Saturation they carry the
+    /// [`Transform::differs_from_lcms`] mark (kind C12).
+    /// `src_model` is the data model of the first profile, `dst_model` of the
+    /// last; a chain of one [`Class::Link`] profile is that device link. One to
+    /// [`Transform::CHAIN_MAX`] profiles, else [`ErrorKind::Usage`]; limits and
+    /// other errors as [`Transform::new`].
+    pub fn chain(
+        profiles: &[&Profile],
+        src_model: Model,
+        dst_model: Model,
+        options: &Options,
+        limits: &Limits,
+    ) -> Result<Transform, Error> {
+        limits.check_memory()?;
+        let mode = if options.black_point_compensation {
+            BpcMode::Lcms
+        } else {
+            BpcMode::None
+        };
+        let sources: Vec<ffi::Source<'_>> = profiles.iter().map(|p| p.source()).collect();
+        let first = match sources.first() {
+            Some(&first) if sources.len() <= Transform::CHAIN_MAX => first,
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::Usage,
+                    format!(
+                        "a chain of {} profiles, 1 to {} are taken",
+                        profiles.len(),
+                        Transform::CHAIN_MAX
+                    ),
+                ));
+            }
+        };
+        let side = |model: Model| ffi::Side {
+            source: first,
+            model: model.code(),
+            channels: model.channels(),
+        };
+        let handle = ffi::Handle::chain(
+            &sources,
+            &side(src_model),
+            &side(dst_model),
+            options.intent.code(),
+            options.precalc.code(),
+            mode.code(),
+            limits.max_memory,
+        )
+        .map_err(|f| Error::from_failure(f, limits.max_memory))?;
+        let not_lcms = handle.not_lcms();
+        Ok(Transform {
+            handle,
+            src_model,
+            dst_model,
+            black: None,
+            not_lcms,
+        })
+    }
+
+    /// The transform as a device-link profile: the "transform to device link"
+    /// call of lcms2 (`cmsTransform2DeviceLink`), profile version 3.4, the flags
+    /// the transform was built with; the result is a 16-bit table sampled from
+    /// the transform. The link is built in the context of the transform, within
+    /// its memory budget: once that is exceeded this call fails with
+    /// [`ErrorKind::Limit`], now and later. `limits` bound the profile returned
+    /// as in [`Profile::from_bytes`].
+    pub fn freeze(&self, limits: &Limits) -> Result<Profile, Error> {
+        let budget = limits.max_memory;
+        let bytes = self
+            .handle
+            .freeze()
+            .map_err(|f| Error::from_failure(f, budget))?;
+        Profile::from_bytes(&bytes, limits)
+    }
+
+    /// The 'Keep black' mode of the link; `None` — an ordinary link.
+    pub fn black_preservation(&self) -> Option<BlackPreservation> {
+        self.black
+    }
+
+    fn build(
+        src: &Profile,
+        src_model: Model,
+        dst: &Profile,
+        dst_model: Model,
+        options: &Options,
+        intent: c_int,
+        limits: &Limits,
+    ) -> Result<Transform, Error> {
+        let mode = if options.black_point_compensation {
+            BpcMode::Lcms
+        } else {
+            BpcMode::None
+        };
+        Transform::build_mode(
+            src, src_model, dst, dst_model, options, intent, mode, limits,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_mode(
+        src: &Profile,
+        src_model: Model,
+        dst: &Profile,
+        dst_model: Model,
+        options: &Options,
+        intent: c_int,
+        mode: BpcMode,
+        limits: &Limits,
+    ) -> Result<Transform, Error> {
+        limits.check_memory()?;
+        let src_side = ffi::Side {
+            source: src.source(),
+            model: src_model.code(),
+            channels: src_model.channels(),
+        };
+        let dst_side = ffi::Side {
+            source: dst.source(),
+            model: dst_model.code(),
+            channels: dst_model.channels(),
+        };
+        let handle = ffi::Handle::new(
+            &src_side,
+            &dst_side,
+            intent,
+            options.precalc.code(),
+            mode.code(),
+            limits.max_memory,
+        )
+        .map_err(|f| Error::from_failure(f, limits.max_memory))?;
+        let not_lcms = handle.not_lcms();
+        Ok(Transform {
+            handle,
+            src_model,
+            dst_model,
+            black: None,
+            not_lcms,
+        })
+    }
+
+    /// Converts pixels: `input` — the channels of the input model in a row, `output` — of the
+    /// output one. Lengths are multiples of the channel count, the pixel count is the same,
+    /// otherwise [`ErrorKind::Usage`]. More than `u32::MAX` pixels go in parts.
+    pub fn apply(&self, input: &[u16], output: &mut [u16]) -> Result<(), Error> {
+        let in_ch = self.src_model.channels();
+        let out_ch = self.dst_model.channels();
+        if !input.len().is_multiple_of(in_ch)
+            || !output.len().is_multiple_of(out_ch)
+            || input.len() / in_ch != output.len() / out_ch
+        {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                format!(
+                    "buffer lengths {} and {} do not match the models {:?} and {:?}",
+                    input.len(),
+                    output.len(),
+                    self.src_model,
+                    self.dst_model
+                ),
+            ));
+        }
+        let step = u32::MAX as usize;
+        for (src, dst) in input
+            .chunks(step * in_ch)
+            .zip(output.chunks_mut(step * out_ch))
+        {
+            let pixels = u32::try_from(src.len() / in_ch)
+                .map_err(|_| Error::new(ErrorKind::Usage, "chunk longer than u32::MAX pixels"))?;
+            if !self.handle.apply(src, dst, pixels) {
+                return Err(Error::new(ErrorKind::Usage, "chunk lengths do not match"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Live bytes of the transform context pool by the memory plugin counter. The structure of the
+    /// context itself bypasses the plugin and is not counted; the profiles are closed by this
+    /// moment (brief, item 9).
+    pub fn memory(&self) -> usize {
+        self.handle.memory()
+    }
+}

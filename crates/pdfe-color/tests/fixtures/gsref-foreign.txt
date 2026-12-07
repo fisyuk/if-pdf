@@ -1,0 +1,4 @@
+gray ../../profiles/sGrey-v4.icc
+rgb ../../profiles/sRGB.icc
+cmyk CGATS001Compat-v2-micro.icc
+output ../../profiles/ISOcoated_v2_bas.ICC

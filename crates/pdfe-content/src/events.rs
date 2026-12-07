@@ -1,0 +1,325 @@
+//! События прогона: приёмник, операторы, рисование, области и span.
+use std::sync::Arc;
+
+use pdfe_model::{Annotation, Category, ObjId, Object, Rect, Resources, Value};
+
+use crate::color::ColorSpace;
+use crate::font::{Font, Glyph};
+use crate::image::Image;
+use crate::matrix::Matrix;
+use crate::state::{Alpha, Clip, FillRule, GState, Group, Overprint, Path, SoftMask};
+
+/// The stream that holds the place (brief S1-12, item 6): part `i` of the `/Contents` array with
+/// its object, or the stream of an object: a form, a cell, a glyph, `/AP`, a mask group.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum StreamRef {
+    Contents { part: u32, id: ObjId },
+    Object(ObjId),
+}
+
+impl StreamRef {
+    /// The object of the stream.
+    pub fn id(&self) -> ObjId {
+        match self {
+            StreamRef::Contents { id, .. } | StreamRef::Object(id) => *id,
+        }
+    }
+}
+
+/// The place in the decompressed stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct Pos {
+    pub stream: StreamRef,
+    pub offset: u64,
+}
+
+/// A segment: from `from` inclusive to `to` exclusive. The ends may lie in different `/Contents`
+/// parts: the parts are split only at tokens (Table 30, §7.7.3.3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct Span {
+    pub from: Pos,
+    pub to: Pos,
+}
+
+/// The answer of the sink.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Flow {
+    Continue,
+    /// Only for `enter`: the region is not executed; `leave` still arrives.
+    Skip,
+    /// The run ends; the result is what was collected up to this place.
+    Stop,
+}
+
+/// The sink of the events of a page run.
+pub trait Sink {
+    fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        let _ = op;
+        Flow::Continue
+    }
+    fn paint(&mut self, paint: &Paint<'_>) -> Flow {
+        let _ = paint;
+        Flow::Continue
+    }
+    fn enter(&mut self, scope: &Scope<'_>) -> Flow {
+        let _ = scope;
+        Flow::Continue
+    }
+    fn leave(&mut self, scope: &Scope<'_>) {
+        let _ = scope;
+    }
+    /// The outcome of a resource search by name (brief S1-44, the coordinator's decisions on the
+    /// resource search): the interpreter reports every search, successful and refused.
+    fn lookup(&mut self, lookup: &Lookup<'_>) {
+        let _ = lookup;
+    }
+    /// The width of the code `code` from the font program (brief S1-18, R7; `research/25` §13,
+    /// §12.4), where the PDF has no widths or they are dropped: `w0` in thousandths of the text
+    /// unit, like `/Widths`. `None` means no answer: the positions up to the new line are unknown.
+    /// `hidden` is a glyph of hidden content (§8.11.3.1): a model refusal in the program is not a
+    /// page error but `None`, the position does not move (short repeated review, N2).
+    fn width(&mut self, font: &Arc<Font>, code: u32, hidden: bool) -> Option<f64> {
+        let _ = (font, code, hidden);
+        None
+    }
+
+    /// FontMatrix·(1, 0) of a Type 1 or CFF program of a simple font (a, b as `f32`): for such
+    /// programs gs carries the `/Widths` width through k = 0.001/|FontMatrix·(1, 0)|, and
+    /// FontMatrix is the length of the vector, both components (`research/25` §13, §26.1;
+    /// measurement S1-18, step 6). `None`: the program is not Type 1 or CFF, or unknown: the width
+    /// is W·0.001.
+    fn font_matrix(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
+        let _ = font;
+        None
+    }
+
+    /// The matrix M = FD × CIDFont (the linear part xx, xy, yx, yy as `f32`) of the glyph of the
+    /// code `code` of a Type0 with a CIDFontType0 (CFF) program: gs carries the `/W` width back
+    /// through M⁻¹ and forward by the symbol matrix M × S (`research/25` §25.1). `None`:
+    /// CIDFontType2, the program is unknown or not CFF: the width is W/1000 through S (§12.4).
+    fn cid_matrix(&mut self, font: &Arc<Font>, code: u32) -> Option<[f32; 4]> {
+        let _ = (font, code);
+        None
+    }
+    /// The tiles of the cell of a tiling pattern after drawing (brief S1-49, part 3, rule 1): the
+    /// sink (the device) knows the grid and answers with the number of tiles in drawing order; each
+    /// is then given by [`Sink::tile`], without a list in memory (at the limit of 2²⁴ tiles the
+    /// list would take more than a gigabyte). `None`: one execution of the cell with the CTM of the
+    /// pattern and the `BBox` clip, as without tiles.
+    fn tiles(&mut self, tiling: &Tiling<'_>) -> Option<usize> {
+        let _ = tiling;
+        None
+    }
+    /// The tile `index` of the last answer of [`Sink::tiles`] (the numbers ascend, once each): the
+    /// initial CTM of the cell and the integer offset. `None`: the tile is not executed.
+    fn tile(&mut self, index: usize) -> Option<Tile> {
+        let _ = index;
+        None
+    }
+    /// After the last tile of the answer of [`Sink::tiles`] (or of the previous `tiles_again`):
+    /// more tiles of the same cell, the numbers again from 0; `None` or 0 means the cell is over.
+    /// So the sink, having executed the sample of the cell once (brief S1-49, part 3, rule 7), can
+    /// go on to the tiles one by one; the number goes into the `tiles` limit, as with
+    /// [`Sink::tiles`].
+    fn tiles_again(&mut self) -> Option<usize> {
+        None
+    }
+}
+
+/// A tiling pattern after drawing: what the sink needs for the grid (ISO 32000-1 §8.7.3.1, Table
+/// 75).
+#[derive(Debug)]
+pub struct Tiling<'r> {
+    pub pattern: &'r Value,
+    /// The pattern matrix × the base matrix of the parent stream: pattern space → device.
+    pub matrix: Matrix,
+    /// `/BBox` (normalised) and the steps are numbers as gs reads them (`f32`).
+    pub bbox: Rect,
+    pub xstep: f64,
+    pub ystep: f64,
+    /// `/TilingType` 1–3 (otherwise 1) and `/PaintType` 2.
+    pub tiling_type: u8,
+    pub uncolored: bool,
+    /// A stroke cell (`S`, `B`, `b`), not a fill cell.
+    pub stroke: bool,
+    /// Transparency in the pattern resources.
+    pub transparency: CellTransparency,
+    /// A cell of a fill `B`, `b` or of text `Tr` 2, 6: the stroke of the same operator goes after
+    /// the tiles (under transparency the fill and the stroke are one implicit group, ISO 32000-2
+    /// §11.7.4.4).
+    pub then_stroke: bool,
+}
+
+/// Transparency in the pattern resources, whether the cell uses them or not (brief S1-49, part 3,
+/// step 0, item 4: `docs/tasks/S1-49/measurements.md`, 'Predicate').
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellTransparency {
+    /// Class A: none (empty, `op`, `/BM /Normal /ca 1`, a nested pattern).
+    None,
+    /// Class B: an ExtGState with `ca` or `CA` < 1 or `/SMask` (not `/None`), an image with
+    /// `/SMask`, a form with `/Group`.
+    Alpha,
+    /// Class C: of transparency only `/BM` other than `/Normal`.
+    Blend,
+}
+
+/// A tile: the initial CTM of the cell and the integer offset in device pixels (rule 3: for an
+/// axis-aligned M the geometry of the cell is in the frame of the tile, the tile is an offset by a
+/// whole number of pixels, `pdfe_raster::Path::with_offset`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub ctm: Matrix,
+    pub offset: (i32, i32),
+    /// The `BBox` clip by the interpreter (a non-axis-aligned M); for an axis-aligned one the sink
+    /// clips the tile.
+    pub bbox_clip: bool,
+    /// The initial `ca`, `CA` of the cell; `None` is 1 (ISO 32000-2 §11.6.7: the cell does not
+    /// inherit the transparency parameters). Otherwise only by the gs mode rule (brief S1-49, part
+    /// 3, the `tiling_inherit_alpha` entry).
+    pub alpha: Option<(f64, f64)>,
+}
+
+/// The place of the tile in the list [`Sink::tiles`]: the number, the total, the offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileAt {
+    pub index: usize,
+    pub count: usize,
+    pub offset: (i32, i32),
+}
+
+/// A sink that does nothing.
+pub struct NoSink;
+
+impl Sink for NoSink {}
+
+/// An executed operator: the operands, the span and the state after it.
+#[derive(Debug)]
+pub struct Operator<'r> {
+    pub name: &'r [u8],
+    pub operands: &'r [Object],
+    pub span: Span,
+    pub state: &'r GState<'r>,
+    pub visible: bool,
+    /// Inside `BX…EX`.
+    pub compat: bool,
+}
+
+/// A resource search by name (§7.8.3) as the interpreter searches: the own resources of the frame,
+/// for a bound frame the page, then the callers. It is sent on every outcome of the search,
+/// including a refused one; there is none for names that the interpreter does not look up in
+/// resources (families, `/I` and the array of `BI`, `BDC` without `/OC`, `DP`). The interpreter has
+/// no other accesses to resources by name: the resource memory is reachable only by a search with
+/// an event.
+#[derive(Debug)]
+pub struct Lookup<'r> {
+    pub category: Category,
+    pub name: &'r [u8],
+    /// The value found (a reference to an object, or a direct value at the holder) and the resource
+    /// dictionary where it was found; `None` means not found.
+    pub found: Option<(&'r Value, &'r Resources<'r>)>,
+    /// The number of the frame of the find counted from the page (0 is the page frame): for the
+    /// own-resources step, the top frame; for the callers step, the frame whose context gave the
+    /// name; for the page step and for 'not found', 0. A search in one dictionary (`/DefaultRGB`,
+    /// `/DefaultGray`, `/DefaultCMYK` of the stream at every substitution, at entry and in the gs
+    /// chain, and the `/DA` font of a widget at the page) sends the frame of that dictionary also
+    /// on a miss: the result does not depend on the callers (fourth review of the edits of part 1a,
+    /// C2).
+    pub frame: usize,
+}
+
+/// Drawing.
+#[derive(Debug)]
+pub struct Paint<'r> {
+    pub kind: PaintKind<'r>,
+    pub state: &'r GState<'r>,
+    pub visible: bool,
+    /// The span of the operators: for a path, the construction, `W`/`W*` and the painting; for the
+    /// rest, one.
+    pub spans: &'r [Span],
+    pub resources: &'r Resources<'r>,
+}
+
+/// What is drawn.
+#[derive(Debug)]
+pub enum PaintKind<'r> {
+    /// The path in user coordinates; `state.ctm` translates it at the moment of drawing.
+    Path {
+        path: &'r Path,
+        fill: Option<FillRule>,
+        stroke: bool,
+        clip: Option<FillRule>,
+    },
+    /// A batch of the glyphs of one showing, at most 65 536 (brief S1-12, item 2).
+    Text {
+        font: &'r Arc<Font>,
+        glyphs: &'r [Glyph],
+    },
+    Image(&'r Image),
+    Shading {
+        shading: &'r Value,
+        space: &'r ColorSpace,
+    },
+}
+
+/// The execution region.
+#[derive(Debug)]
+pub enum Scope<'r> {
+    Page {
+        group: Option<&'r Group>,
+    },
+    Form {
+        form: &'r Value,
+        matrix: Matrix,
+        bbox: Rect,
+        group: Option<&'r Group>,
+        /// The state of the caller at the moment of `Do`: for a form with a transparency group
+        /// inside, `ca`, `CA` are 1, `/BM` is Normal, there is no mask (§11.6.6), and the opacity,
+        /// the mode and the mask of the group come from here.
+        caller: &'r Caller,
+    },
+    /// A pattern cell, at every drawing (and for every tile, if the sink gave tiles: `tile`).
+    Pattern {
+        pattern: &'r Value,
+        matrix: Matrix,
+        tile: Option<TileAt>,
+    },
+    /// A Type 3 glyph, at every showing of a glyph. `render` is the `Tr` mode of the showing: in
+    /// mode 3 the renderer skips the glyph (`research/25` §11.3; brief S1-18, R10).
+    Glyph {
+        font: &'r Value,
+        code: u32,
+        render: u8,
+    },
+    /// A soft mask group, at `gs`.
+    SoftMask {
+        /// The mask of the state: the same `Arc` as [`GState::soft_mask`] of the drawings after
+        /// `gs` (by it the painter finds the built mask and learns that no one holds it any more;
+        /// brief S1-20, R8, R12).
+        mask: &'r Arc<SoftMask>,
+        /// The matrix of the mask form × the CTM at the moment of `gs`, and the `/BBox` of the
+        /// form: the frame of the mask (§8.2 `research/27`).
+        matrix: Matrix,
+        bbox: Rect,
+        /// The clip of the caller at the moment of `gs`: the frame of the mask is `BBox` ∩ it (§8.2
+        /// `research/27`).
+        clip: &'r Arc<Clip>,
+        /// The `/Group` of the mask form; if absent, gs does not build the mask (R8 of brief
+        /// S1-20).
+        group: Option<&'r Group>,
+    },
+    Annotation {
+        annotation: &'r Annotation,
+        matrix: Matrix,
+    },
+}
+
+/// The state of the caller at the moment of `Do` of the form (R3 item 2 of brief S1-20).
+#[derive(Clone, Debug)]
+pub struct Caller {
+    /// `ca`, `CA`, `AIS`.
+    pub alpha: Alpha,
+    /// `/BM` as in the file.
+    pub blend: Arc<Object>,
+    pub soft_mask: Option<Arc<SoftMask>>,
+    pub overprint: Overprint,
+}

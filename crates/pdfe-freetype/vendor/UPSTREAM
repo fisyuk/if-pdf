@@ -1,0 +1,14 @@
+# Источник среза vendor/freetype-2.15.0 (бриф S1-18, Р2). Срез побайтно равен
+# файлам архива: LICENSE.TXT, docs/FTL.TXT (берём FreeType по FTL; docs/GPLv2.TXT
+# в срез не входит), шаблон include/freetype/config/ftoption.h, компилируемые
+# .c и замыкание их включений (clang -MM). Суммы файлов — SHA256SUMS (пути от
+# корня архива). Правка среза запрещена: исправление ошибки C — заплатка в
+# vendor/patches (бриф S1-23, п. 3; бриф S1-18, Р2).
+formula freetype
+version 2.15.0
+url https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz
+sha256 93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+size 2716928
+dir freetype-2.15.0
+date 2026-11-28
+# Заплатки в порядке наложения: «patch <sha256> <имя в vendor/patches>». Пока нет.

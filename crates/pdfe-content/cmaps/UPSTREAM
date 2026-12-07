@@ -1,0 +1,11 @@
+Предопределённые CMap — Adobe cmap-resources (BSD-3-Clause, LICENSE.txt этого выпуска побайтно).
+Источник: https://github.com/adobe-type-tools/cmap-resources
+Выпуск: тег 20171205, коммит 727f4119d16016d34dca031cb9bff81c98396ea7
+Архив: https://codeload.github.com/adobe-type-tools/cmap-resources/tar.gz/727f4119d16016d34dca031cb9bff81c98396ea7
+SHA-256 архива: 8a0b5309f9291005184475f59ef9f3c287f3ba78fa2da34b392b7aa74f7f92a8
+Загружен: 2026-12-02
+Почему этот выпуск: таблицы gs 10.08.0 совпали с ним целиком, с 20231115 — нет (бриф S1-41, Р4;
+docs/tasks/S1-41/measurements.md, «Шаг 2.1»).
+Состав: Adobe-{CNS1-7,GB1-5,Japan1-6,Korea1-2}/CMap/* без файлов Adobe-<ROS>-<N> — 141 файл,
+5 958 510 байт; суммы файлов — index.txt.
+Сборка: python3 -I make.py <распакованный архив> .  (brotli 1.2.1: brotli -q 11 -w 24)
