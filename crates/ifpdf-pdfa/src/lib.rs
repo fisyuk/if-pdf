@@ -1,0 +1,132 @@
+//! PDF/A (ISO 19005-1, -2, -3, level B): the check by the set `"pdfa"` of the shared mechanism
+//! `ifpdf-conform` (brief S1-60).
+//!
+//! Every rule has a part, a clause and a check number, as in the veraPDF 1.30.4 profiles:
+//! id `pdfa<part>:<clause>-<number>` (`pdfa2:6.2.4.3-2`); own rules with no pair in a profile
+//! have the same form (`pdfa1:5.1-1`). The table of rules is [`RULES`]: the conversion class,
+//! the task part and the row of `docs/tasks/S1-60/requirements.md`. The check does not render
+//! (engine principle 2): bytes and objects, the walk of the content, font programs, ICC
+//! headers, XMP.
+//!
+//! The conversion ([`convert()`], then [`write()`] or [`write_with()`]) is `-dPDFA` of the command
+//! line.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use ifpdf_model::{Bytes, Document, Limits};
+//! use ifpdf_pdfa::{PdfaTarget, Policy};
+//!
+//! let bytes = std::fs::read("input.pdf")?;
+//! let mut doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+//! let target = PdfaTarget {
+//!     part: &ifpdf_pdfa::A2B,
+//!     policy: Policy::Keep,
+//!     output_intent: None,
+//!     device_defaults: None,
+//!     date: None,
+//!     flatten: None,
+//!     fonts: None,
+//! };
+//! let limits = ifpdf_conform::Limits::default();
+//! let converted = ifpdf_pdfa::convert(&mut doc, &target, &limits)?;
+//! let written = ifpdf_pdfa::write(&mut doc, &converted, &limits)?;
+//! std::fs::write("output.pdf", &*written.saved.bytes)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+#![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
+mod checks;
+mod claim;
+mod convert;
+mod parts;
+mod predefined;
+mod rules;
+mod set;
+mod table;
+mod value_type;
+mod write;
+mod xmp_lists;
+
+use ifpdf_conform::{Error, Finding, Level, Options, Place, Report, SCHEMA, Verdict};
+use ifpdf_cos::{Bytes, ErrorKind};
+use ifpdf_model::Document;
+
+pub use claim::PDFAID;
+pub use convert::{
+    CANNOT_CONFORM, Converted, DeviceDefaults, FIELD, FIXED, Item, KEPT, LEVEL_CHANGED, NO_CLAIM,
+    OTHER_CLAIM, PART_CHANGED, PdfaIntent, PdfaTarget, Policy, REMOVED, SIGNED, Step, TARGET,
+    VERSION, convert,
+};
+pub use parts::{A1A, A1B, A2A, A2B, A2U, A3A, A3B, A3U, A4, A4E, A4F};
+pub use rules::{Class, Entry, Field, entry};
+pub use set::{Pdfa, SET};
+pub use table::RULES;
+pub use write::{write, write_with};
+
+/// Время прохода содержимого по страницам и правил П3а-1б по его итогу — для стенда
+/// `pdfa_stand content-times` (бриф П3а-1а и П3а-1б, проверка 5). Не API.
+#[doc(hidden)]
+pub use checks::{ContentTimes, PageTime, times as content_times};
+
+/// Check the document by the part `options.part`, otherwise by the claim of the file
+/// (`ifpdf_conform::check` with the set [`SET`]).
+pub fn check(doc: &Document, options: &Options) -> Result<Report, Error> {
+    ifpdf_conform::check(doc, &SET, options)
+}
+
+/// Check the bytes of a file (T4). `Document::open` does not open an encrypted input: with a
+/// given part 1–3 the report has one finding of the `/Encrypt` rule (6.1.3-2), the other rules
+/// do not run, the verdict is `Fails`; without a part, `Err(pdf.encrypted)`: the claim cannot be
+/// read.
+pub fn check_bytes(bytes: Bytes, options: &Options) -> Result<Report, Error> {
+    match Document::open(bytes, &ifpdf_model::Limits::default()) {
+        Ok(doc) => check(&doc, options),
+        Err(error) if error.kind == ErrorKind::Encrypted => {
+            let Some(part) = options.part else {
+                return Err(error.into());
+            };
+            let Some(number) = parts::number(part) else {
+                return Err(error.into());
+            };
+            let id = format!("pdfa{number}:6.1.3-2");
+            let Some(entry) = entry(&id) else {
+                return Err(error.into());
+            };
+            let finding = Finding {
+                rule: entry.rule.id,
+                clause: "6.1.3",
+                level: Level::Error,
+                place: Place {
+                    key: Some("Encrypt".to_owned()),
+                    ..Place::default()
+                },
+                text: "trailer has /Encrypt".to_owned(),
+            };
+            Ok(Report {
+                schema: SCHEMA,
+                set: "pdfa",
+                claims: Vec::new(),
+                part: Some(part),
+                verdict: Verdict::Fails,
+                findings: vec![finding],
+                unchecked: Vec::new(),
+                not_checked: Vec::new(),
+                notes: Vec::new(),
+            })
+        }
+        Err(error) => Err(error.into()),
+    }
+}

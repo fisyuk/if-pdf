@@ -1,0 +1,27 @@
+[package]
+name = "ifpdf-flatten"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Document transparency flattening: detection by ISO 32000-2 Annex Q, neutralising residual keys, page rasters (brief S1-59)"
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+ifpdf-blend = { path = "../ifpdf-blend" }
+ifpdf-content = { path = "../ifpdf-content" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-render = { path = "../ifpdf-render" }
+
+[dev-dependencies]
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
+ifpdf-color = { path = "../ifpdf-color" }
+ifpdf-info = { path = "../ifpdf-info" }
+
+# Thread CPU clock of the linearity tests (`ifpdf-cos/tests/cpu_time`, brief S1-81-P3).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }

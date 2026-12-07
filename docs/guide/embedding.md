@@ -1,6 +1,6 @@
 # Using the engine as a library
 
-The `if-pdf-engine` program is a thin layer over library crates. A Rust program can call
+The `ifpdf` program is a thin layer over library crates. A Rust program can call
 the same crates directly: open a file, read its information, make plates, convert it and
 check it, without starting a process.
 
@@ -11,8 +11,8 @@ address, pinned to a release `tag` or to a `rev`:
 
 ```toml
 [dependencies]
-pdfe-model = { git = "https://github.com/fisyuk/if-pdf-engine", rev = "<commit>" }
-pdfe-info = { git = "https://github.com/fisyuk/if-pdf-engine", rev = "<commit>" }
+ifpdf-model = { git = "https://github.com/fisyuk/if-pdf", rev = "<commit>" }
+ifpdf-info = { git = "https://github.com/fisyuk/if-pdf", rev = "<commit>" }
 ```
 
 Every crate comes from the same `tag` or `rev`; crates of two revisions do not mix. The
@@ -38,33 +38,33 @@ and a report of its own; the rustdoc of the crate gives them.
 
 | Task | Crate | Entry function |
 |---|---|---|
-| Open and save | `pdfe-model` | `Document::open`, `Document::open_with` (with repair), `Document::save` |
-| File information | `pdfe-info` | `info` |
-| Plates | `pdfe-separate` | `Separate::run`, with `pdfe_host::Resources` and an output sink (`pdfe_host::MemorySink`) |
-| Plates | `pdfe-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
-| Preview | `pdfe-preview` | `preview_max_k`, `device_max_k`, `gray_from_composite` |
-| Colour profiles | `pdfe-color` | `Profiles::builtin`, `Profiles::new`, `proof_chains` |
-| Conversion | `pdfe-transform` | `run` with a `Plan`: colour, black, inks, transparency flattening, annotations |
-| Conversion | `pdfe-downsample` | `run`: image resolution and compression |
-| Conversion | `pdfe-text-paths` | `run`: text to outlines |
-| Conversion | `pdfe-version` | `lower` with `Limits::for_dpi`: the PDF version lowered to 1.3–1.6 |
-| Conversion | `pdfe-pdfx` | `convert`, then `write`: PDF/X-1a, PDF/X-3 and PDF/X-4 |
-| Conversion | `pdfe-pdfa` | `convert`, then `write` or `write_with` (the cross-reference layout): PDF/A |
-| Conformance checks | `pdfe-conform` | `check` with `pdfe_pdfx::SET` or `pdfe_pdfa::SET`; `Guard::begin` before edits and `Guard::save` after them check the PDF/X and PDF/A claims of a file again when it is written |
+| Open and save | `ifpdf-model` | `Document::open`, `Document::open_with` (with repair), `Document::save` |
+| File information | `ifpdf-info` | `info` |
+| Plates | `ifpdf-separate` | `Separate::run`, with `ifpdf_host::Resources` and an output sink (`ifpdf_host::MemorySink`) |
+| Plates | `ifpdf-render` | `Options::new`, `geometry` (page geometry by render options), `device_link` |
+| Preview | `ifpdf-preview` | `preview_max_k`, `device_max_k`, `gray_from_composite` |
+| Colour profiles | `ifpdf-color` | `Profiles::builtin`, `Profiles::new`, `proof_chains` |
+| Conversion | `ifpdf-transform` | `run` with a `Plan`: colour, black, inks, transparency flattening, annotations |
+| Conversion | `ifpdf-downsample` | `run`: image resolution and compression |
+| Conversion | `ifpdf-text-paths` | `run`: text to outlines |
+| Conversion | `ifpdf-version` | `lower` with `Limits::for_dpi`: the PDF version lowered to 1.3–1.6 |
+| Conversion | `ifpdf-pdfx` | `convert`, then `write`: PDF/X-1a, PDF/X-3 and PDF/X-4 |
+| Conversion | `ifpdf-pdfa` | `convert`, then `write` or `write_with` (the cross-reference layout): PDF/A |
+| Conformance checks | `ifpdf-conform` | `check` with `ifpdf_pdfx::SET` or `ifpdf_pdfa::SET`; `Guard::begin` before edits and `Guard::save` after them check the PDF/X and PDF/A claims of a file again when it is written |
 
 The examples below compile with the engine's own tests, so they follow the current API.
 
 ### Open, read information, save
 
 ```rust,no_run
-use pdfe_model::{Bytes, Document, Limits, SaveOptions};
+use ifpdf_model::{Bytes, Document, Limits, SaveOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read("input.pdf")?;
     let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
     println!("{} pages", doc.page_count());
 
-    let report = pdfe_info::info(&doc, &pdfe_info::Limits::default())?;
+    let report = ifpdf_info::info(&doc, &ifpdf_info::Limits::default())?;
     println!("{}", serde_json::to_string_pretty(&report.data)?);
     for note in &report.notes {
         eprintln!("Warning: {}: {}", note.code, note.text);
@@ -79,9 +79,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ### Plates
 
 ```rust,no_run
-use pdfe_host::{MemorySink, Resources};
-use pdfe_model::{Bytes, Document, Limits};
-use pdfe_separate::{Options, Separate};
+use ifpdf_host::{MemorySink, Resources};
+use ifpdf_model::{Bytes, Document, Limits};
+use ifpdf_separate::{Options, Separate};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read("input.pdf")?;
@@ -110,9 +110,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```rust,no_run
 use std::sync::Arc;
 
-use pdfe_color::{Profiles, transform_api};
-use pdfe_model::{Bytes, Document, Limits, SaveOptions};
-use pdfe_transform::{ColorTarget, Plan, Sources};
+use ifpdf_color::{Profiles, transform_api};
+use ifpdf_model::{Bytes, Document, Limits, SaveOptions};
+use ifpdf_transform::{ColorTarget, Plan, Sources};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read("input.pdf")?;
@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let destination: Arc<[u8]> = Arc::from(std::fs::read("press.icc")?);
     let mut plan = Plan::default();
     plan.colors = Some(ColorTarget::new(destination, sources));
-    let report = pdfe_transform::run(&mut doc, &plan, &pdfe_transform::Limits::default())?;
+    let report = ifpdf_transform::run(&mut doc, &plan, &ifpdf_transform::Limits::default())?;
     for warning in &report.warnings {
         eprintln!("Warning: {}: {}", warning.code, warning.message);
     }
@@ -139,13 +139,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ### Conformance check
 
 ```rust,no_run
-use pdfe_conform::{Options, check};
-use pdfe_model::{Bytes, Document, Limits};
+use ifpdf_conform::{Options, check};
+use ifpdf_model::{Bytes, Document, Limits};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read("input.pdf")?;
     let doc = Document::open(Bytes::from(bytes), &Limits::default())?;
-    let report = check(&doc, &pdfe_pdfx::SET, &Options::default())?;
+    let report = check(&doc, &ifpdf_pdfx::SET, &Options::default())?;
     println!("{:?}", report.verdict);
     for finding in &report.findings {
         println!("{} ({}): {}", finding.rule, finding.clause, finding.text);
@@ -174,7 +174,7 @@ change the output.
 
 ## Threads
 
-Functions that take `pdfe_host::Resources` use its `threads` and its memory limit of
+Functions that take `ifpdf_host::Resources` use its `threads` and its memory limit of
 page rendering. `Resources::default()` is one thread and 4 GiB;
 `Resources::for_machine` takes the number of cores and the physical memory and gives
 all cores and ¾ of the memory, as the command line does.

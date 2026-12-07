@@ -1,0 +1,36 @@
+Профили движка по умолчанию (бриф S1-15, Р13) — «эталонные профили» research/23:
+с ними сняты числа §10 и замеры S1-15. Встраиваются в ifpdf-color через include_bytes!;
+тест profiles_match_readme сверяет SHA-256 ниже.
+
+Источник: архив Debian icc-profiles-free_2.4.tar.xz
+https://deb.debian.org/debian/pool/main/i/icc-profiles-free/icc-profiles-free_2.4.tar.xz
+SHA-256 архива: 334241ba6fc3e21b20c17cb99cee85914d5bf04a57adaa7798c981e991f156da
+Файлы лежат без правок.
+
+Вид     Файл                       Путь в архиве (от icc-profiles-free-2.4/)                         Байт      SHA-256
+gray    sGrey-v4.icc               Compact-ICC-Profiles/profiles/sGrey-v4.icc                         360       65a74c76616e4cb8e59bcabed698f85ebfbef65b25203ffc49c6f16c5bfe2d1e
+rgb     sRGB.icc                   icc-profiles-openicc/default_profiles/base/sRGB.icc               6922      bfb1c597bf5bf922bca57de556b972695e2ff60de305b43dc98c91f4d4154497
+cmyk    ISOcoated_v2_bas.ICC       icc-profiles-basiccolor-printing2009/default_profiles/printing/   1052608   7cdd1a643a1703fe62c30cd0cd2aba0fb01ae8d5a1ac985c8f8964ff73e4fae0
+output  ISOcoated_v2_bas.ICC       то же (FOGRA39)
+
+Лицензии — файлы архива без правок:
+Файл                         Путь в архиве                                                     SHA-256
+LICENSE-CC0                  Compact-ICC-Profiles/license                                      469d87b5fa48f8aaf69e25f4fcac3a309c97dbb7d561b917638abdb640e004d9
+COPYING-OpenICC-base         icc-profiles-openicc/default_profiles/base/COPYING                ebbde11191f1acd101c6d14c230923f3f9eb6d09c23ee4955aa7e3dd7810a99a
+LICENSE-OpenICC-base         icc-profiles-openicc/default_profiles/base/LICENSE                e63f8edef927a9da67e1070efd8c2f75c1ca45167deec546fba1400f6897f7f0
+LICENSE-ZLIB-OpenICC-base    icc-profiles-openicc/default_profiles/base/LICENSE-ZLIB           9539c8c9d7cfef5c7bb002da86301150831dcb76e8357f0a1799812f5e783c22
+LICENSE-ZLIB-bICC            icc-profiles-basiccolor-printing2009/default_profiles/printing/LICENSE-ZLIB-bICC   5fb00845e419b9a456d8febbb3977a369e01959f56e62004b3b95307384e2452
+
+sGrey-v4.icc — CC0 (LICENSE-CC0).
+ISOcoated_v2_bas.ICC — Zlib, basICColor (LICENSE-ZLIB-bICC).
+sRGB.icc — цитаты из архива как есть:
+  COPYING-OpenICC-base: «Group A
+    sRGB, LCMSLAB.ICM, LCMSXYZ.ICM, the compatibleWithAdobeRGB.icc and the
+    Gray.icc, CineonLog_M*.icc, CineLogCurve.icc profiles are all zlib licensed.»
+  LICENSE-OpenICC-base — отказ от гарантий («NO WARRANTY … provided "AS IS"»).
+  LICENSE-ZLIB-OpenICC-base: «The zlib/libpng License / Copyright (c) 2008 Kai-Uwe Behrmann».
+  README каталога base: «Included are profiles created by Marti Maria (littleCMS) … # sRGB».
+  Тег cprt профиля: «no copyright, use freely».
+
+gsref.txt — набор для `gsref --profiles` (относительные пути — от папки файла).
+Профили Ghostscript (AGPL) сюда не берутся.

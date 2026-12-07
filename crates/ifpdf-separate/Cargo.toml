@@ -1,0 +1,42 @@
+[package]
+name = "ifpdf-separate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Separation: PDF page plates by ink into a folder of TIFF, PNG or JPEG files and the CMYK composite by the Ghostscript tiffsep rules"
+
+[dependencies]
+ifpdf-content = { path = "../ifpdf-content" }
+ifpdf-host = { path = "../ifpdf-host" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-plates = { path = "../ifpdf-plates" }
+ifpdf-render = { path = "../ifpdf-render" }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+gsref = { path = "../gsref" }
+ifpdf-color = { path = "../ifpdf-color" }
+ifpdf-cos = { path = "../ifpdf-cos" }
+ifpdf-jpeg = { path = "../ifpdf-jpeg" }
+png = "0.18"
+serde_json = "1"
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p ifpdf-separate --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "bombs"
+required-features = ["probes"]
+
+[[test]]
+name = "speed"
+required-features = ["probes"]

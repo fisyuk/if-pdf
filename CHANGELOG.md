@@ -8,10 +8,19 @@ published.
 ## Versioning
 
 Versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). The
-public interface is the command line of `if-pdf-engine` (subcommands, devices, switches,
+public interface is the command line of `ifpdf` (subcommands, devices, switches,
 exit codes and the diagnostic codes of [Diagnostic codes](docs/guide/codes.md)) and the
 public API of the library crates. While the major version is 0, anything may change at
 any time (Semantic Versioning, item 4).
+
+## [Unreleased]
+
+### Changed
+
+- The program and its command are `ifpdf`; release 0.1.0 named them `if-pdf-engine`.
+  The repository is `fisyuk/if-pdf` (was `fisyuk/if-pdf-engine`, which redirects), and
+  the release archives are `if-pdf-<version>-<target>`. The crates are `ifpdf-*` (were
+  `pdfe-*`), the command-line crate is `ifpdf`.
 
 ## [0.1.0] - 2026-12-07
 

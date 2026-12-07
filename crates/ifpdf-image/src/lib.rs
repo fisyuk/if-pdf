@@ -1,0 +1,258 @@
+//! A PDF image down to device pixels, with no raster and no colour (brief S1-17, R1): the
+//! dictionary (`research/24` §8), the data and codecs (§6, §7), the samples and numbers (§3), the
+//! `Indexed` index (§3.7), the colour key (§5.3), the smoothing enlargement of the mask (§4.3), the
+//! scan of the JBIG2 segments (R12).
+//!
+//! The defect rule has four cases (R3): G is [`Error::Repair`] or [`Notes::repairs`]; 2 is
+//! [`Notes::warnings`] (`pdf.image`); not repeated is [`Error::NotReady`] or [`Notes::not_ready`]
+//! with the text 'R7+ (S1-17): …'. The rows are delivered as gs draws them ('draft'): whether to
+//! draw at G is for the caller to decide. Drawing by the standard where gs contradicts it (decision
+//! 2026-11-29 'the standard outranks gs') is recorded as [`Notes::standard`] (`pdf.by_standard`).
+//!
+//! The output of any codec is a byte stream for gs: the image cuts it by its own rows; too little
+//! is G, the excess has no effect (measurement M2).
+#![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
+mod ccitt;
+mod data;
+mod dct;
+mod dict;
+pub mod encode;
+mod image_mask_upscale;
+mod jbig2;
+mod jpx;
+mod key;
+mod numbers;
+pub mod resample;
+pub mod smask;
+
+use ifpdf_content::Image;
+use ifpdf_cos::filter::Work;
+use ifpdf_model::Document;
+
+pub use data::Opened;
+pub use dct::color_of as dct_color;
+pub use image_mask_upscale::{kernel, table_text, upscale_mask};
+pub use jbig2::{Scan, scan};
+pub use key::ColorKey;
+pub use numbers::{Decode, DecodeKind, Rules, index};
+
+/// Limits of one image (R13); inclusive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+    /// The data or the codec output of one image, in bytes.
+    pub image_bytes: u64,
+    /// The codec memory: OpenJPEG, the libjpeg coefficient buffer, the JBIG2 raster, the CCITT
+    /// rows.
+    /// For JPX and CCITT the estimate from the header ([`Layout::codec_memory`]: the JPX i32
+    /// planes,
+    /// the CCITT rows) is checked against the limit at open, before the page memory is counted.
+    pub codec_memory: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            image_bytes: 1 << 30,
+            codec_memory: 1 << 30,
+        }
+    }
+}
+
+/// A refusal of the image.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Error {
+    /// The R13 limit, before allocation.
+    Limit {
+        what: &'static str,
+        need: u64,
+        limit: u64,
+    },
+    /// An error reading objects.
+    Pdf(ifpdf_model::Error),
+    /// G: gs complains; the image is not drawn by gs either.
+    Repair(String),
+    /// R7+: not measured or not repeated.
+    NotReady(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Limit { what, need, limit } => {
+                write!(f, "limit {what}: need {need}, allowed {limit}")
+            }
+            Error::Pdf(error) => write!(f, "{error}"),
+            Error::Repair(text) | Error::NotReady(text) => f.write_str(text),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<ifpdf_model::Error> for Error {
+    fn from(error: ifpdf_model::Error) -> Self {
+        Error::Pdf(error)
+    }
+}
+
+/// R7+ с текстом вида.
+pub(crate) fn not_ready(kind: impl std::fmt::Display) -> Error {
+    Error::NotReady(format!("R7+ (S1-17): {kind}"))
+}
+
+/// Г с текстом вида.
+pub(crate) fn repair(kind: impl Into<String>) -> Error {
+    Error::Repair(kind.into())
+}
+
+pub(crate) fn limit(what: &'static str, need: u64, limit: u64) -> Error {
+    Error::Limit { what, need, limit }
+}
+
+/// The kinds in the course of the pass (R3, R16).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Notes {
+    /// Class 2: gs is silent, we draw as gs does (`pdf.image`).
+    pub warnings: Vec<String>,
+    /// G: gs complains; the rows are delivered as gs draws them.
+    pub repairs: Vec<String>,
+    /// R7+: the rows are delivered as they came out, but the image is not ready.
+    pub not_ready: Vec<String>,
+    /// By the standard, where gs differs: a known discrepancy (`pdf.by_standard`).
+    pub standard: Vec<String>,
+}
+
+impl Notes {
+    pub(crate) fn warn(&mut self, text: impl Into<String>) {
+        push_once(&mut self.warnings, text.into());
+    }
+    pub(crate) fn repair(&mut self, text: impl Into<String>) {
+        push_once(&mut self.repairs, text.into());
+    }
+    pub(crate) fn not_ready(&mut self, kind: impl std::fmt::Display) {
+        push_once(&mut self.not_ready, format!("R7+ (S1-17): {kind}"));
+    }
+    pub(crate) fn by_standard(&mut self, text: impl Into<String>) {
+        push_once(&mut self.standard, text.into());
+    }
+    pub(crate) fn extend(&mut self, other: Notes) {
+        for text in other.warnings {
+            self.warn(text);
+        }
+        for text in other.repairs {
+            self.repair(text);
+        }
+        for text in other.not_ready {
+            push_once(&mut self.not_ready, text);
+        }
+        for text in other.standard {
+            self.by_standard(text);
+        }
+    }
+}
+
+fn push_once(list: &mut Vec<String>, text: String) {
+    if !list.contains(&text) {
+        list.push(text);
+    }
+}
+
+/// The gs branch (§2.8): the boundary rule along the row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Branch {
+    /// 1 component up to 8 bits and masks: [a, b).
+    Mono,
+    /// 2+ components up to 8 bits: (a, b] along the row.
+    Color,
+    /// 16 bits: (a, b] in portrait, [a, b) in landscape.
+    Frac,
+}
+
+/// The codec at the end of the filter chain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Codec {
+    None,
+    Dct,
+    Jpx,
+    Jbig2,
+    Ccitt,
+}
+
+/// The JPX space without `/ColorSpace`, by its own parse of `colr` (R11, M4).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum JpxColor {
+    /// `colr` 12.
+    Cmyk,
+    /// `colr` 18.
+    Rgb,
+    /// `colr` 16: ICCBased with the sRGB of the recipe (after S1-15).
+    SRgb,
+    /// `colr` 17: the black-box table (after S1-15, R11).
+    SGray,
+    /// The ICC of the file (`colr` method 2): ICCBased from it (after S1-15).
+    Icc(Vec<u8>),
+}
+
+/// The placement of the samples in the rows of [`Opened::rows`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Layout {
+    pub width: u32,
+    pub height: u32,
+    /// Samples per pixel in a row.
+    pub components: u8,
+    /// Bits per sample after the codec: 1, 2, 4, 8, 16.
+    pub bits: u8,
+    pub row_bytes: usize,
+    pub stencil: bool,
+    pub branch: Branch,
+    pub codec: Codec,
+    /// The JPX space without `/ColorSpace`.
+    pub jpx: Option<JpxColor>,
+    /// The codec memory beyond the output `row_bytes · height`, in bytes, by the headers before
+    /// decompression: the JPX i32 samples, the `hayro-jbig2` rasters, the CCITT rows; 0 for DCT
+    /// (libjpeg
+    /// is outside the Rust heap; the `codec_memory` limit).
+    pub codec_memory: u64,
+}
+
+/// Opens the image of an event: the dictionary, codec, header, JBIG2 segments. There is no data
+/// yet, except the codec headers. `inline` is the data of an inline image
+/// (`Image::inline_data`). `work` is the page's `image_work` counter, the same as for
+/// [`Opened::rows`]: the JPX and JBIG2 input (and `/JBIG2Globals`) is read here, from its
+/// remainder,
+/// and is charged to it (re-review of the part 1 edits, finding 4).
+pub fn open<'a>(
+    doc: &'a Document,
+    image: &'a Image,
+    inline: Option<&'a [u8]>,
+    limits: &Limits,
+    work: &mut Work,
+) -> Result<Opened<'a>, Error> {
+    data::open(doc, image, inline, limits, work)
+}
+
+/// Opens a `/Mask` stream mask (`research/24` §5.2): a one-bit image with its own `/Width`,
+/// `/Height`, `/Decode` and filters; `src` is the mask stream. As for `ImageMask`, a sample opens
+/// the
+/// image if its number by `/Decode` is 0. `work` is the page's `image_work` counter.
+pub fn open_mask<'a>(
+    doc: &'a Document,
+    src: &'a ifpdf_content::Src,
+    limits: &Limits,
+    work: &mut Work,
+) -> Result<Opened<'a>, Error> {
+    data::open_mask(doc, src, limits, work)
+}

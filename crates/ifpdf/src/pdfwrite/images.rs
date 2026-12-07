@@ -1,0 +1,212 @@
+//! The 'images' step of the `pdfwrite` pipeline (brief S1-56, P3; 'Junction', items 2, 6): the
+//! assembly of
+//! `ImagePlan` from the gs keys and defaults, and the call of `ifpdf_downsample::run`.
+//!
+//! The defaults are the gs set `/default` (`research/24` §10.13.4: without `-dPDFSETTINGS` gs
+//! applies it): downsampling is off; type C — Bicubic, G — Subsample, M — Subsample;
+//! target 150, 150, 300; threshold 1.5. The table of sets is [`preset`]; `-dPDFSETTINGS` itself is
+//! a
+//! refusal (the brief, 'Junction', item 5), the set is taken from it when the key row lets it pass.
+//! A threshold outside [1, 10] is replaced by gs: for C by 1.5, for G and M by 2.0; a target less
+//! than 1 — as 1
+//! (`research/24` §10.2). The last value of a key is stronger than the earlier ones, a key is
+//! stronger than a set
+//! (§8 of the S1-56 measurements).
+
+use ifpdf_downsample::{
+    ClassEncode, ClassRule, Dct, Downsample, ImagePlan, Kind, Limits, MonoDownsample, MonoEncode,
+    MonoRule, Recompress, Reencode, Subsampling,
+};
+use ifpdf_model::Document;
+
+use crate::CliError;
+use crate::gs::parse::{Switch, Value};
+
+/// ACS-словарь и ImageDict gs по умолчанию: s = 90, `[2 1 1 2]` (бриф, «Ключи», прим. 7).
+const DCT: Dct = Dct {
+    scale: 90,
+    sampling: Subsampling::S420,
+    transform: None,
+};
+
+/// The defaults of the `-dPDFSETTINGS` set (`research/24` §10.13.4): whether downsampling is on,
+/// the type of C and G, the target of C, G, M.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Preset {
+    pub downsample: bool,
+    pub kind: [Kind; 2],
+    pub target: [f64; 3],
+}
+
+/// The set by name; `None` and `/default` — the set without a key.
+pub fn preset(name: Option<&str>) -> Preset {
+    let (downsample, kind, target) = match name {
+        Some("screen") => (true, Kind::Average, [72.0, 72.0, 300.0]),
+        Some("ebook") => (true, Kind::Average, [150.0, 150.0, 300.0]),
+        Some("printer") => (true, Kind::Average, [300.0, 300.0, 1200.0]),
+        Some("prepress") => (true, Kind::Bicubic, [300.0, 300.0, 1200.0]),
+        _ => {
+            return Preset {
+                downsample: false,
+                kind: [Kind::Bicubic, Kind::Subsample],
+                target: [150.0, 150.0, 300.0],
+            };
+        }
+    };
+    Preset {
+        downsample,
+        kind: [kind, kind],
+        target,
+    }
+}
+
+/// Последнее значение ключа `name`.
+fn last<'s>(switches: &'s [Switch], name: &str) -> Option<&'s Value> {
+    switches
+        .iter()
+        .rev()
+        .find(|s| s.name == name)
+        .map(|s| &s.value)
+}
+
+fn flag(switches: &[Switch], name: &str) -> Option<bool> {
+    match last(switches, name)? {
+        Value::Bool(b) => Some(*b),
+        _ => None,
+    }
+}
+
+fn number(switches: &[Switch], name: &str) -> Option<f64> {
+    match last(switches, name)? {
+        Value::Int(n) => Some(*n as f64),
+        Value::Real(r) => Some(*r),
+        _ => None,
+    }
+}
+
+fn name<'s>(switches: &'s [Switch], key: &str) -> Option<&'s str> {
+    last(switches, key)?.text()
+}
+
+/// Цель (целое, меньше 1 — 1) и порог (вне [1, 10] — `fallback`) класса `class`.
+fn target_threshold(switches: &[Switch], class: &str, target: f64, fallback: f64) -> (f64, f64) {
+    let target = last(switches, &format!("{class}ImageResolution"))
+        .and_then(Value::int)
+        .map_or(target, |n| n.max(1) as f64);
+    let threshold =
+        number(switches, &format!("{class}ImageDownsampleThreshold")).map_or(1.5, |t| {
+            if (1.0..=10.0).contains(&t) {
+                t
+            } else {
+                fallback
+            }
+        });
+    (target, threshold)
+}
+
+/// Правило класса C (`class` = `Color`) или G (`Gray`).
+fn class_rule(switches: &[Switch], class: &str, set: &Preset, i: usize) -> ClassRule {
+    let downsample = flag(switches, &format!("Downsample{class}Images"))
+        .unwrap_or(set.downsample)
+        .then(|| {
+            let fallback = if i == 0 { 1.5 } else { 2.0 };
+            let (target, threshold) = target_threshold(switches, class, set.target[i], fallback);
+            let kind = match name(switches, &format!("{class}ImageDownsampleType")) {
+                Some("Subsample") => Kind::Subsample,
+                Some("Average") => Kind::Average,
+                Some("Bicubic") => Kind::Bicubic,
+                _ => set.kind[i],
+            };
+            Downsample {
+                target,
+                threshold,
+                kind,
+            }
+        });
+    let (mut encode, mut recompress) = match flag(switches, &format!("AutoFilter{class}Images")) {
+        None => (ClassEncode::Auto(DCT), Recompress::Off),
+        Some(true) => (ClassEncode::Auto(DCT), Recompress::Auto),
+        Some(false) => match name(switches, &format!("{class}ImageFilter")) {
+            Some("FlateEncode" | "LZWEncode") => (ClassEncode::Flate, Recompress::Off),
+            _ => (ClassEncode::Dct(DCT), Recompress::Lossy),
+        },
+    };
+    if flag(switches, &format!("Encode{class}Images")) == Some(false) {
+        (encode, recompress) = (ClassEncode::Plain, Recompress::Off);
+    }
+    let depth = last(switches, &format!("{class}ImageDepth"))
+        .and_then(Value::int)
+        .filter(|n| [1, 2, 4, 8].contains(n))
+        .map(|n| n as u8);
+    ClassRule {
+        downsample,
+        encode,
+        depth,
+        recompress,
+    }
+}
+
+/// `ImagePlan` from the keys; `None` — the keys ask for nothing (the document is not touched).
+pub fn plan(switches: &[Switch]) -> Option<ImagePlan> {
+    let set = preset(name(switches, "PDFSETTINGS"));
+    let color = class_rule(switches, "Color", &set, 0);
+    let gray = class_rule(switches, "Gray", &set, 1);
+    let mono = MonoRule {
+        downsample: flag(switches, "DownsampleMonoImages")
+            .unwrap_or(set.downsample)
+            .then(|| {
+                let (target, threshold) = target_threshold(switches, "Mono", set.target[2], 2.0);
+                MonoDownsample { target, threshold }
+            }),
+        encode: if flag(switches, "EncodeMonoImages") == Some(false) {
+            MonoEncode::Plain
+        } else {
+            match name(switches, "MonoImageFilter") {
+                Some("FlateEncode" | "RunLengthEncode" | "LZWEncode") => MonoEncode::Flate,
+                _ => MonoEncode::Ccitt,
+            }
+        },
+    };
+    let reencode_dct = match flag(switches, "PassThroughJPEGImages") {
+        None => Reencode::Off,
+        Some(true) => Reencode::Masked,
+        Some(false) => Reencode::All,
+    };
+    let reencode_jpx = flag(switches, "PassThroughJPXImages") == Some(false);
+    let asked = |r: &ClassRule| r.downsample.is_some() || r.recompress != Recompress::Off;
+    (asked(&color)
+        || asked(&gray)
+        || mono.downsample.is_some()
+        || reencode_dct != Reencode::Off
+        || reencode_jpx)
+        .then(|| ImagePlan {
+            color,
+            gray,
+            mono,
+            reencode_dct,
+            reencode_jpx,
+            skip: Default::default(),
+        })
+}
+
+/// The pipeline step: `ifpdf_downsample::run` by the plan of the keys; an error — its code
+/// (`transform.*`).
+pub fn run(doc: &mut Document, switches: &[Switch]) -> Result<(), CliError> {
+    // Цель — целое: `72.0` gs не берёт (rangecheck), а разбор даёт ему `int` (бриф,
+    // «Ключи»; строка `keys.rs` дробное с ненулевой частью отвергает сама).
+    if let Some(s) = switches
+        .iter()
+        .find(|s| s.name.ends_with("ImageResolution") && matches!(s.value, Value::Real(_)))
+    {
+        return Err(CliError::new(
+            "switch.unsupported",
+            format!("{}: rangecheck: an integer is required, as gs", s.raw),
+        ));
+    }
+    let Some(plan) = plan(switches) else {
+        return Ok(());
+    };
+    ifpdf_downsample::run(doc, &plan, &Limits::default())
+        .map(|_| ())
+        .map_err(|e| CliError::new(e.code, e.text))
+}

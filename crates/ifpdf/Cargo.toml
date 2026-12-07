@@ -1,0 +1,48 @@
+[package]
+name = "ifpdf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The engine command line `ifpdf`: its own subcommands and a mode compatible with the Ghostscript command line (brief S1-47)"
+
+[[bin]]
+name = "ifpdf"
+path = "src/main.rs"
+
+[dependencies]
+ifpdf-color = { path = "../ifpdf-color" }
+ifpdf-conform = { path = "../ifpdf-conform" }
+ifpdf-content = { path = "../ifpdf-content" }
+ifpdf-downsample = { path = "../ifpdf-downsample" }
+ifpdf-flatten = { path = "../ifpdf-flatten" }
+ifpdf-font = { path = "../ifpdf-font" }
+ifpdf-host = { path = "../ifpdf-host" }
+ifpdf-info = { path = "../ifpdf-info" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-pdfa = { path = "../ifpdf-pdfa" }
+ifpdf-pdfx = { path = "../ifpdf-pdfx" }
+ifpdf-version = { path = "../ifpdf-version" }
+ifpdf-preview = { path = "../ifpdf-preview" }
+ifpdf-render = { path = "../ifpdf-render" }
+ifpdf-separate = { path = "../ifpdf-separate" }
+ifpdf-text-paths = { path = "../ifpdf-text-paths" }
+ifpdf-transform = { path = "../ifpdf-transform" }
+serde_json = "1"
+
+[dev-dependencies]
+gsref = { path = "../gsref" }
+ifpdf-conform = { path = "../ifpdf-conform", features = ["testing"] }
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
+ifpdf-draw = { path = "../ifpdf-draw" }
+ifpdf-flatten = { path = "../ifpdf-flatten" }
+ifpdf-freetype = { path = "../ifpdf-freetype" }
+ifpdf-icc = { path = "../ifpdf-icc" }
+ifpdf-image = { path = "../ifpdf-image" }
+ifpdf-inks = { path = "../ifpdf-inks" }
+ifpdf-jpeg = { path = "../ifpdf-jpeg" }
+ifpdf-jpx = { path = "../ifpdf-jpx" }
+ifpdf-raster = { path = "../ifpdf-raster" }
+ifpdf-xmp = { path = "../ifpdf-xmp" }
+serde_json = "1"

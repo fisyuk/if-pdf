@@ -1,0 +1,31 @@
+[package]
+name = "ifpdf-jpx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "Apache-2.0 AND BSD-2-Clause"
+description = "OpenJPEG 2.5.4 facade with two reference patches: JPEG 2000 decompression and own parsing of jp2h boxes"
+links = "openjp2"
+build = "build.rs"
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+hayro-jpeg2000 = { version = "0.5.0", default-features = false, features = ["std"] }
+sha2 = "0.11"
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p ifpdf-jpx --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "hayro"
+required-features = ["probes"]

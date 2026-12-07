@@ -1,0 +1,203 @@
+//! Правка на месте (бриф S1-53, П1а, «Проверки»): выход = вход, где заменены (удалены)
+//! только байты `span` (`whole`); повторный разбор даёт новое значение, прочие свойства —
+//! те же значения. Пакеты UTF-8 (с меткой и без), UTF-16BE, UTF-16LE.
+use ifpdf_xmp::{ErrorKind, Form, Packet, Property, Value, parse, remove, set_text};
+
+const PDF: &str = "http://ns.adobe.com/pdf/1.3/";
+const XMP: &str = "http://ns.adobe.com/xap/1.0/";
+const DC: &str = "http://purl.org/dc/elements/1.1/";
+
+/// Пакет с обёрткой и заполнителем: свойство-атрибут `pdf:Trapped`, элементы
+/// `xmp:ModifyDate`, `xmp:CreateDate` (не ASCII рядом — проверка смещений UTF-16),
+/// массив `dc:title`, пустой элемент `xmp:Label`.
+fn packet_text() -> String {
+    format!(
+        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+         <x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+         <rdf:Description rdf:about=\"\" xmlns:pdf=\"{PDF}\" xmlns:xmp=\"{XMP}\" xmlns:dc=\"{DC}\"\n   pdf:Trapped='False' pdf:Producer=\"Ж𝄞 writer\">\n\
+         <xmp:ModifyDate>2020-01-02T03:04:05+01:00</xmp:ModifyDate>\n\
+         <xmp:CreateDate><!--c-->2019-12-31T23:59:59Z</xmp:CreateDate>\n\
+         <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Заголовок 𝄞</rdf:li></rdf:Alt></dc:title>\n\
+         <xmp:Label/>\n\
+         </rdf:Description></rdf:RDF></x:xmpmeta>\n{}\n<?xpacket end=\"w\"?>",
+        " ".repeat(100)
+    )
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Enc {
+    Utf8,
+    Utf8Bom,
+    Be,
+    Le,
+}
+
+const ENCODINGS: [Enc; 4] = [Enc::Utf8, Enc::Utf8Bom, Enc::Be, Enc::Le];
+
+fn encode(text: &str, enc: Enc) -> Vec<u8> {
+    match enc {
+        Enc::Utf8 => text.as_bytes().to_vec(),
+        Enc::Utf8Bom => [&[0xEF, 0xBB, 0xBF][..], text.as_bytes()].concat(),
+        Enc::Be => [0xFE, 0xFF]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+            .collect(),
+        Enc::Le => [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect(),
+    }
+}
+
+/// Байты входа в кодировке `enc` — текстом.
+fn decode(bytes: &[u8], enc: Enc) -> String {
+    match enc {
+        Enc::Utf8 | Enc::Utf8Bom => String::from_utf8(bytes.to_vec()).unwrap(),
+        Enc::Be | Enc::Le => {
+            let units: Vec<u16> = bytes
+                .chunks(2)
+                .map(|pair| match enc {
+                    Enc::Be => u16::from_be_bytes([pair[0], pair[1]]),
+                    _ => u16::from_le_bytes([pair[0], pair[1]]),
+                })
+                .collect();
+            String::from_utf16(&units).unwrap()
+        }
+    }
+}
+
+fn get<'a>(packet: &'a Packet, uri: &str, name: &str) -> &'a Property {
+    packet.get(uri, name).unwrap_or_else(|| panic!("{name}"))
+}
+
+/// Значения всех верхних свойств, кроме (`uri`, `name`).
+fn others(packet: &Packet, uri: &str, name: &str) -> Vec<(String, String, Value)> {
+    packet
+        .properties()
+        .iter()
+        .filter(|p| !(p.uri == uri && p.name == name))
+        .map(|p| (p.uri.clone(), p.name.clone(), p.value.clone()))
+        .collect()
+}
+
+/// Выход отличается от входа только на месте `range`: голова и хвост — те же байты.
+fn only_changed(before: &[u8], after: &[u8], range: &std::ops::Range<usize>) {
+    assert_eq!(after[..range.start], before[..range.start], "голова");
+    let tail = before.len() - range.end;
+    assert!(after.len() >= range.start + tail);
+    assert_eq!(after[after.len() - tail..], before[range.end..], "хвост");
+}
+
+#[test]
+fn span_is_value_text_in_every_encoding() {
+    for enc in ENCODINGS {
+        let bytes = encode(&packet_text(), enc);
+        let packet = parse(&bytes).unwrap();
+        let trapped = get(&packet, PDF, "Trapped");
+        assert_eq!(trapped.form, Form::Attribute);
+        assert_eq!(trapped.prefix, "pdf");
+        assert_eq!(
+            decode(&bytes[trapped.span.clone()], enc),
+            "False",
+            "{enc:?}"
+        );
+        assert_eq!(
+            decode(&bytes[trapped.whole.clone()], enc),
+            "\n   pdf:Trapped='False'",
+            "{enc:?}"
+        );
+        let producer = get(&packet, PDF, "Producer");
+        assert_eq!(decode(&bytes[producer.span.clone()], enc), "Ж𝄞 writer");
+        let modify = get(&packet, XMP, "ModifyDate");
+        assert_eq!(modify.form, Form::Element);
+        assert_eq!(
+            decode(&bytes[modify.span.clone()], enc),
+            "2020-01-02T03:04:05+01:00"
+        );
+        assert_eq!(
+            decode(&bytes[modify.whole.clone()], enc),
+            "<xmp:ModifyDate>2020-01-02T03:04:05+01:00</xmp:ModifyDate>"
+        );
+        let create = get(&packet, XMP, "CreateDate");
+        assert_eq!(create.value, Value::Text("2019-12-31T23:59:59Z".into()));
+        assert_eq!(
+            decode(&bytes[create.span.clone()], enc),
+            "<!--c-->2019-12-31T23:59:59Z"
+        );
+        let label = get(&packet, XMP, "Label");
+        assert!(label.span.is_empty());
+        assert_eq!(decode(&bytes[label.whole.clone()], enc), "<xmp:Label/>");
+    }
+}
+
+#[test]
+fn set_text_changes_only_span() {
+    let new = "a<b&c>\"d'\te";
+    for enc in ENCODINGS {
+        let bytes = encode(&packet_text(), enc);
+        let packet = parse(&bytes).unwrap();
+        for (uri, name) in [(PDF, "Trapped"), (XMP, "ModifyDate"), (PDF, "Producer")] {
+            let property = get(&packet, uri, name);
+            let out = set_text(&bytes, &packet, property, new).unwrap();
+            only_changed(&bytes, &out, &property.span);
+            let middle = &out[property.span.start..out.len() - (bytes.len() - property.span.end)];
+            let middle = decode(middle, enc);
+            assert!(!middle.contains('<'), "{enc:?} {name}: {middle}");
+            let again = parse(&out).unwrap();
+            assert_eq!(
+                get(&again, uri, name).value,
+                Value::Text(new.into()),
+                "{enc:?} {name}"
+            );
+            assert_eq!(others(&again, uri, name), others(&packet, uri, name));
+            assert_eq!(again.header(), packet.header());
+        }
+    }
+}
+
+#[test]
+fn remove_drops_only_whole() {
+    for enc in ENCODINGS {
+        let bytes = encode(&packet_text(), enc);
+        let packet = parse(&bytes).unwrap();
+        for (uri, name) in [
+            (PDF, "Trapped"),
+            (PDF, "Producer"),
+            (XMP, "ModifyDate"),
+            (DC, "title"),
+            (XMP, "Label"),
+        ] {
+            let property = get(&packet, uri, name);
+            let out = remove(&bytes, &packet, property).unwrap();
+            assert_eq!(
+                out,
+                [&bytes[..property.whole.start], &bytes[property.whole.end..]].concat()
+            );
+            let again = parse(&out).unwrap();
+            assert!(again.get(uri, name).is_none(), "{enc:?} {name}");
+            assert_eq!(others(&again, uri, name), others(&packet, uri, name));
+        }
+    }
+}
+
+#[test]
+fn set_text_refuses_non_text_and_empty_tag() {
+    let bytes = encode(&packet_text(), Enc::Utf8);
+    let packet = parse(&bytes).unwrap();
+    let title = get(&packet, DC, "title");
+    assert!(matches!(title.value, Value::Alt(_)));
+    let error = set_text(&bytes, &packet, title, "x").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    let label = get(&packet, XMP, "Label");
+    assert_eq!(label.value, Value::Text(String::new()));
+    let error = set_text(&bytes, &packet, label, "x").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    let error = set_text(&bytes, &packet, get(&packet, PDF, "Trapped"), "\u{1}").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    // Свойство не из этих байтов: место вне входа.
+    let short = &bytes[..10];
+    let error = set_text(short, &packet, get(&packet, XMP, "ModifyDate"), "x").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Argument);
+    let error = remove(short, &packet, get(&packet, XMP, "ModifyDate")).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Argument);
+}

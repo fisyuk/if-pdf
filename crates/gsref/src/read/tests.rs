@@ -54,7 +54,7 @@ pub(crate) fn write_tiff(spec: TiffSpec, values: &[u16]) -> Vec<u8> {
     let mut strips = Vec::new();
     for chunk in raw.chunks(row * rows_per_strip as usize) {
         strips.push(if lzw {
-            pdfe_cos::testing::lzw_encode(chunk, true, 0).bytes
+            ifpdf_cos::testing::lzw_encode(chunk, true, 0).bytes
         } else {
             chunk.to_vec()
         });
@@ -575,7 +575,7 @@ pub(crate) fn write_composite(
         .chunks(row * rows_per_strip as usize)
         .map(|chunk| {
             if lzw {
-                pdfe_cos::testing::lzw_encode(chunk, true, 0).bytes
+                ifpdf_cos::testing::lzw_encode(chunk, true, 0).bytes
             } else {
                 chunk.to_vec()
             }
@@ -683,7 +683,7 @@ fn composite_variants() {
             }
         }
     }
-    // InkSet 1 (CMYK) — как пишет `pdfe_plates`: читается так же.
+    // InkSet 1 (CMYK) — как пишет `ifpdf_plates`: читается так же.
     let file = write_composite(false, w, h, true, 4, &cmyk, &[(332, 3, 1, [1, 0, 0, 0])]);
     assert_eq!(tiff_composite(&file, MAX).unwrap().2, cmyk);
 }

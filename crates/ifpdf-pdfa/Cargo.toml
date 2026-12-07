@@ -1,0 +1,32 @@
+[package]
+name = "ifpdf-pdfa"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "PDF/A (ISO 19005-1, -2, -3, level B): checking by a set of ifpdf-conform rules and conversion"
+
+[dependencies]
+ifpdf-conform = { path = "../ifpdf-conform" }
+ifpdf-content = { path = "../ifpdf-content" }
+ifpdf-cos = { path = "../ifpdf-cos" }
+ifpdf-draw = { path = "../ifpdf-draw" }
+ifpdf-flatten = { path = "../ifpdf-flatten" }
+ifpdf-font = { path = "../ifpdf-font" }
+ifpdf-info = { path = "../ifpdf-info" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-pdfx = { path = "../ifpdf-pdfx" }
+ifpdf-xmp = { path = "../ifpdf-xmp" }
+
+[dev-dependencies]
+ifpdf-conform = { path = "../ifpdf-conform", features = ["testing"] }
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
+ifpdf-render = { path = "../ifpdf-render" }
+
+# Thread CPU clock of the linearity tests (`ifpdf-cos/tests/cpu_time`, brief S1-81-P3).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }

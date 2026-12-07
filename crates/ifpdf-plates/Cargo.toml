@@ -1,0 +1,17 @@
+[package]
+name = "ifpdf-plates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Plate files without knowledge of PDF: TIFF with LZW, PNG, CMYK composite, size estimates"
+
+[dependencies]
+ifpdf-jpeg = { path = "../ifpdf-jpeg" }
+fdeflate = "0.3"
+png = "0.18"
+
+[dev-dependencies]
+gsref = { path = "../gsref" }
+ifpdf-cos = { path = "../ifpdf-cos" }

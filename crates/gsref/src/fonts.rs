@@ -1,5 +1,5 @@
 //! Карта невстроенных шрифтов в рецепте (бриф S1-18, Р13): та же таблица
-//! `crates/pdfe-font/fonts/fontmap.txt`, что у движка, и те же TTF Liberation 2.1.5.
+//! `crates/ifpdf-font/fonts/fontmap.txt`, что у движка, и те же TTF Liberation 2.1.5.
 //!
 //! Каждый TTF карты лежит в кеше эталонов как `fonts/<sha256>.ttf`; сумма сверяется
 //! перед каждым запуском gs. Карта в синтаксисе Fontmap (`/Имя (путь) ;`) указывает
@@ -30,13 +30,13 @@ use std::sync::{Arc, OnceLock};
 use crate::{Error, hex, sha256};
 
 /// Текст карты движка: строки «имя файл», `#` — комментарий.
-pub const FONTMAP: &str = include_str!("../../pdfe-font/fonts/fontmap.txt");
+pub const FONTMAP: &str = include_str!("../../ifpdf-font/fonts/fontmap.txt");
 
 macro_rules! file {
     ($name:literal) => {
         (
             $name,
-            include_bytes!(concat!("../../pdfe-font/fonts/liberation-2.1.5/", $name)),
+            include_bytes!(concat!("../../ifpdf-font/fonts/liberation-2.1.5/", $name)),
         )
     };
 }

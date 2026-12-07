@@ -1,0 +1,1443 @@
+//! S1-52 П1б, шаг 1: Indexed и `[/Pattern база]` (бриф П1б, пп. 1–3, 5, 6, 7) — объект
+//! пространства правится, операторы тонов и индексов — нет; равенство пластин («Принцип»
+//! (а)), таблица против lcms (`tests/data/s152_consts.txt`, `p1b_idx_srgb`), тождество
+//! ICC = P, невмешательство, контекст (Т9), `/DefaultRGB` у базы, общий с маской объект.
+//!
+//! Catches: a converted colour space whose plates differ from the source, an edit outside the
+//! space object, a tint function not reused; axes: space kind (Indexed, Pattern base,
+//! Separation, DeviceN) — the conversion path of each.
+use std::sync::Arc;
+
+use ifpdf_color::quant::{path_c, unit};
+use ifpdf_content::edit::{OpTarget, operators, resolve};
+use ifpdf_model::{Bytes, Dict, Document, Limits as OpenLimits, Name, ObjId, Object, SaveOptions};
+use ifpdf_transform::{ColorTarget, Limits, Model, Plan, Report, Sources, code, run};
+
+fn profile(rel: &str) -> Arc<[u8]> {
+    let path = format!("{}/../{rel}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path)
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+        .into()
+}
+
+const P: &str = "ifpdf-color/profiles/ISOcoated_v2_bas.ICC";
+const WIDE: &str = "ifpdf-color/src/group/WideGamutCompat-v4.icc";
+
+fn plan() -> Plan {
+    let sources = Sources::new(
+        profile("ifpdf-color/profiles/sGrey-v4.icc"),
+        profile("ifpdf-color/profiles/sRGB.icc"),
+        profile(P),
+    );
+    let mut plan = Plan::default();
+    plan.colors = Some(ColorTarget::new(profile(P), sources));
+    plan
+}
+
+fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    [
+        format!("<< /Length {} {dict} >>\nstream\n", data.len()).as_bytes(),
+        data,
+        b"\nendstream",
+    ]
+    .concat()
+}
+
+fn icc(rel: &str, n: u8) -> Vec<u8> {
+    stream(&format!("/N {n}"), &profile(rel))
+}
+
+/// Объекты 1…: 1 — каталог, 2 — страницы, 3 — страница (`page` — лишние ключи),
+/// 4 — содержимое, далее `rest` с номера 5.
+fn doc(page: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 8 8] /Contents 4 0 R {page} >>")
+            .into_bytes(),
+        stream("", content),
+    ];
+    objects.extend(rest);
+    let bytes = ifpdf_cos::testing::document(&objects);
+    Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
+}
+
+fn saved(doc: &Document) -> Vec<u8> {
+    doc.save(&SaveOptions::default())
+        .expect("save")
+        .bytes
+        .to_vec()
+}
+
+fn object(doc: &Document, num: u32) -> Object {
+    resolve(doc, &Object::Ref(ObjId { num, r#gen: 0 }))
+        .expect("resolve")
+        .expect("object")
+}
+
+/// Запись `/ColorSpace` ресурсов страницы (ссылка — как есть).
+fn entry(doc: &Document, name: &[u8]) -> Object {
+    let page = object(doc, 3);
+    let resources = page
+        .as_dict()
+        .and_then(|d| d.get(b"Resources"))
+        .and_then(Object::as_dict)
+        .expect("Resources");
+    let spaces = resources
+        .get(b"ColorSpace")
+        .and_then(Object::as_dict)
+        .expect("ColorSpace");
+    spaces.get(name).cloned().expect("entry")
+}
+
+/// Операторы страницы — байты лексем без пробелов в порядке потока.
+fn ops(doc: &Document) -> Vec<String> {
+    let page = doc.page(1).expect("page").expect("page");
+    operators(doc, OpTarget::Page(&page))
+        .expect("operators")
+        .iter()
+        .map(|r| {
+            let mut parts: Vec<String> = r.operands.iter().map(|o| format!("{o:?}")).collect();
+            parts.push(String::from_utf8_lossy(&r.name).into_owned());
+            parts.join(" ")
+        })
+        .collect()
+}
+
+/// Пластины страницы 1: рендер на P с профилями `sources`.
+fn plates(doc: &Document, plan: &Plan, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
+    let target = plan.colors.as_ref().expect("colors");
+    let mut options = ifpdf_render::Options::new(72);
+    options.bits = bits;
+    options.bpc = target.bpc;
+    options.profiles = ifpdf_render::Profiles::new(
+        target.sources.gray.clone(),
+        target.sources.rgb.clone(),
+        target.destination.clone(),
+        target.destination.clone(),
+    );
+    let page = doc.page(1).expect("page").expect("page");
+    let rendered = ifpdf_render::render(doc, &page, &options).expect("render");
+    rendered
+        .plates
+        .planes
+        .iter()
+        .map(|plane| match &plane.samples {
+            ifpdf_render::Samples::U8(s) => s.iter().map(|v| u16::from(*v)).collect(),
+            ifpdf_render::Samples::U16(s) => s.clone(),
+        })
+        .collect()
+}
+
+/// Перевод `make()`: равенство пластин ±1 при `bits`, «осталось не CMYK» своим обходом — 0.
+fn converted(name: &str, make: &dyn Fn() -> Document, bits: &[ifpdf_render::Bits]) -> Report {
+    let plan = plan();
+    let mut after = make();
+    let report =
+        run(&mut after, &plan, &Limits::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    for bits in bits {
+        let a = plates(&make(), &plan, *bits);
+        let b = plates(&after, &plan, *bits);
+        assert_eq!(a.len(), b.len(), "{name}");
+        for (plane, (x, y)) in a.iter().zip(&b).enumerate() {
+            for (i, (u, v)) in x.iter().zip(y).enumerate() {
+                assert!(
+                    u.abs_diff(*v) <= 1,
+                    "{name} {bits:?} plane {plane} sample {i}: {u} vs {v}"
+                );
+            }
+        }
+    }
+    let leftover = not_cmyk(&after);
+    assert!(leftover.is_empty(), "{name}: {leftover:?}");
+    report
+}
+
+/// Пространства не CMYK в записях `/ColorSpace` страницы и вложенных массивах (база,
+/// ссылки разыменованы): своим обходом, не кодом движка.
+fn not_cmyk(doc: &Document) -> Vec<String> {
+    fn walk(doc: &Document, object: &Object, depth: usize, out: &mut Vec<String>) {
+        if depth > 8 {
+            return;
+        }
+        match object {
+            Object::Ref(_) => {
+                if let Ok(Some(resolved)) = resolve(doc, object)
+                    && !matches!(resolved, Object::Str(_))
+                {
+                    walk(doc, &resolved, depth + 1, out);
+                }
+            }
+            Object::Name(n) => {
+                let n = n.as_bytes();
+                if matches!(
+                    n,
+                    b"DeviceRGB" | b"ICCBased" | b"Lab" | b"CalRGB" | b"CalGray" | b"RGB"
+                ) {
+                    out.push(String::from_utf8_lossy(n).into_owned());
+                }
+            }
+            Object::Array(items) => items.iter().for_each(|i| walk(doc, i, depth + 1, out)),
+            // Атрибуты DeviceN: `/Colorants`, `/Process` (бриф П1б, «Синтетика»).
+            Object::Dict(dict) => dict.iter().for_each(|(_, v)| walk(doc, v, depth + 1, out)),
+            _ => {}
+        }
+    }
+    let page = object(doc, 3);
+    let mut out = Vec::new();
+    if let Some(spaces) = page
+        .as_dict()
+        .and_then(|d| d.get(b"Resources"))
+        .and_then(Object::as_dict)
+        .and_then(|r| r.get(b"ColorSpace"))
+        .and_then(Object::as_dict)
+    {
+        for (_, value) in spaces.iter() {
+            walk(doc, value, 0, &mut out);
+        }
+    }
+    out
+}
+
+/// Входы `p1b_idx_srgb` (байты записи) и CMYK 16 бит lcms.
+fn idx_constants() -> Vec<([u8; 3], [u16; 4])> {
+    include_str!("data/s152_consts.txt")
+        .lines()
+        .filter(|l| l.starts_with("p1b_idx_srgb\t"))
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let numbers = |s: &str| -> Vec<u16> {
+                s.split(' ')
+                    .map(|t| t.parse::<u16>().expect("число"))
+                    .collect()
+            };
+            let i = numbers(fields[1]);
+            let o = numbers(fields[2]);
+            (
+                [i[0] as u8, i[1] as u8, i[2] as u8],
+                [o[0], o[1], o[2], o[3]],
+            )
+        })
+        .collect()
+}
+
+/// Indexed над DeviceRGB с записями констант: каждая запись — своя полоса.
+fn indexed_doc(entry: &str, extra: Vec<Vec<u8>>) -> Document {
+    let rows = idx_constants();
+    let mut content = String::from("/CS0 cs ");
+    for i in 0..rows.len() {
+        content.push_str(&format!("{i} sc {i} 0 1 8 re f "));
+    }
+    doc(
+        &format!("/Resources << /ColorSpace << /CS0 {entry} >> >>"),
+        content.as_bytes(),
+        extra,
+    )
+}
+
+fn rgb_table() -> String {
+    idx_constants()
+        .iter()
+        .map(|(i, _)| format!("{:02X}{:02X}{:02X}", i[0], i[1], i[2]))
+        .collect()
+}
+
+/// Indexed над sRGB: равенство пластин (8 бит), операторы байт в байт, база `/DeviceCMYK`,
+/// таблица — ±1 на 8 битах против lcms по чтению рендера (путь C).
+#[test]
+fn indexed_over_rgb() {
+    let hival = idx_constants().len() - 1;
+    let space = format!("[/Indexed /DeviceRGB {hival} <{}>]", rgb_table());
+    let make = || indexed_doc(&space, vec![]);
+    let report = converted("Indexed", &make, &[ifpdf_render::Bits::Eight]);
+    assert_eq!(report.indexed_spaces, 1);
+    let mut after = make();
+    run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert_eq!(ops(&after), ops(&make()), "операторы индексов не меняются");
+    let Object::Array(items) = entry(&after, b"CS0") else {
+        panic!("массив");
+    };
+    assert_eq!(items[1], Object::Name(Name::new(&b"DeviceCMYK"[..])));
+    let Object::Str(table) = &items[3] else {
+        panic!("таблица строкой");
+    };
+    assert_eq!(table.len(), (hival + 1) * 4);
+    // ±1 на 8 битах: байт движка против байта, ближайшего к пластине lcms по чтению рендера.
+    let read = |b: u8| path_c(unit(f32::from(b) / 255.0));
+    for ((input, lcms), bytes) in idx_constants().iter().zip(table.chunks(4)) {
+        for (b, cv) in bytes.iter().zip(lcms) {
+            let want = (0..=255u8)
+                .min_by_key(|x| read(*x).abs_diff(path_c(*cv)))
+                .expect("байт");
+            assert!(
+                b.abs_diff(want) <= 1,
+                "{input:?}: байт {b}, по lcms {want} (lcms {cv})"
+            );
+        }
+    }
+}
+
+/// Косвенный массив Indexed — на месте тем же номером, запись ресурса — прежняя ссылка;
+/// поток таблицы — снятая ссылка.
+#[test]
+fn indexed_indirect_in_place() {
+    let hival = idx_constants().len() - 1;
+    let table = rgb_table();
+    let bytes: Vec<u8> = (0..table.len() / 2)
+        .map(|i| u8::from_str_radix(&table[2 * i..2 * i + 2], 16).expect("hex"))
+        .collect();
+    let make = || {
+        indexed_doc(
+            "5 0 R",
+            vec![
+                format!("[/Indexed /DeviceRGB {hival} 6 0 R]").into_bytes(),
+                stream("", &bytes),
+            ],
+        )
+    };
+    let report = converted("Indexed indirect", &make, &[ifpdf_render::Bits::Eight]);
+    assert_eq!(report.indexed_spaces, 1);
+    assert_eq!(report.removed_refs, 1, "поток таблицы");
+    let mut after = make();
+    run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert_eq!(
+        entry(&after, b"CS0"),
+        Object::Ref(ObjId { num: 5, r#gen: 0 })
+    );
+    let Object::Array(items) = object(&after, 5) else {
+        panic!("массив");
+    };
+    assert_eq!(items[1], Object::Name(Name::new(&b"DeviceCMYK"[..])));
+    assert!(matches!(items[3], Object::Str(_)));
+}
+
+/// База ICC = P — `/DeviceCMYK`, таблица байт в байт (Т3); база DeviceCMYK — документ прежний.
+#[test]
+fn indexed_identity_and_untouched() {
+    let make = || {
+        indexed_doc(
+            "[/Indexed [/ICCBased 5 0 R] 1 <00FF0080 FF000000>]",
+            vec![icc(P, 4)],
+        )
+    };
+    let mut after = make();
+    let report = run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert_eq!(report.indexed_spaces, 1);
+    let Object::Array(items) = entry(&after, b"CS0") else {
+        panic!("массив");
+    };
+    assert_eq!(items[1], Object::Name(Name::new(&b"DeviceCMYK"[..])));
+    assert_eq!(items[3], Object::Str(vec![0, 255, 0, 128, 255, 0, 0, 0]));
+    assert!(not_cmyk(&after).is_empty());
+
+    let make = || indexed_doc("[/Indexed /DeviceCMYK 1 <00FF0080 FF000000>]", vec![]);
+    let mut after = make();
+    let report = run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert_eq!(report, Report::default());
+    assert_eq!(saved(&after), saved(&make()));
+}
+
+fn pattern_cell() -> Vec<u8> {
+    stream(
+        "/Type /Pattern /PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 1 1] \
+         /XStep 1 /YStep 1 /Resources << >>",
+        b"0 0 1 1 re f",
+    )
+}
+
+/// `[/Pattern /DeviceRGB]`: пластины равны на 8 и 16 битах; `scn` — четыре числа и имя узора;
+/// база — `/DeviceCMYK`. `[/Pattern Indexed]` — Indexed правится, `scn` индекса прежний.
+#[test]
+fn pattern_with_base() {
+    let make = || {
+        doc(
+            "/Resources << /ColorSpace << /CS0 [/Pattern /DeviceRGB] >> /Pattern << /P#30 5 0 R >> >>",
+            b"/CS0 cs 0.9 0.2 0.1 /P#30 scn 0 0 8 8 re f",
+            vec![pattern_cell()],
+        )
+    };
+    let report = converted(
+        "Pattern RGB",
+        &make,
+        &[ifpdf_render::Bits::Eight, ifpdf_render::Bits::Sixteen],
+    );
+    assert_eq!((report.pattern_spaces, report.operators), (1, 1));
+    let mut after = make();
+    run(&mut after, &plan(), &Limits::default()).expect("run");
+    let page = after.page(1).expect("page").expect("page");
+    let records = operators(&after, OpTarget::Page(&page)).expect("operators");
+    let scn = records.iter().find(|r| r.name == b"scn").expect("scn");
+    assert_eq!(scn.operands.len(), 5, "{:?}", scn.operands);
+    assert_eq!(scn.operands[4], Object::Name(Name::new(&b"P0"[..])));
+    assert_eq!(
+        entry(&after, b"CS0"),
+        Object::Array(vec![
+            Object::Name(Name::new(&b"Pattern"[..])),
+            Object::Name(Name::new(&b"DeviceCMYK"[..]))
+        ])
+    );
+
+    let make = || {
+        doc(
+            "/Resources << /ColorSpace << /CS0 [/Pattern [/Indexed /DeviceRGB 1 <FF0000 0080FF>]] >> \
+             /Pattern << /P0 5 0 R >> >>",
+            b"/CS0 cs 1 /P0 scn 0 0 8 8 re f",
+            vec![pattern_cell()],
+        )
+    };
+    let report = converted("Pattern Indexed", &make, &[ifpdf_render::Bits::Eight]);
+    assert_eq!((report.pattern_spaces, report.indexed_spaces), (1, 1));
+    let mut after = make();
+    run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert_eq!(ops(&after), ops(&make()));
+}
+
+/// Форма с Indexed, вызванная с разными `ri`, — `transform.context`; с одинаковыми — одна
+/// таблица (Т9, бриф П1б, п. 6).
+#[test]
+fn indexed_context_by_intent() {
+    let make = |content: &[u8]| {
+        doc(
+            "/Resources << /XObject << /Fm0 5 0 R >> >>",
+            content,
+            vec![stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 8 8] /Resources << /ColorSpace \
+                 << /CS0 [/Indexed /DeviceRGB 0 <20C040>] >> >>",
+                b"/CS0 cs 0 sc 0 0 8 8 re f",
+            )],
+        )
+    };
+    let mut differ = make(b"/Perceptual ri /Fm0 Do /RelativeColorimetric ri /Fm0 Do");
+    let before = saved(&differ);
+    let error = run(&mut differ, &plan(), &Limits::default()).expect_err("context");
+    assert_eq!(error.code, code::CONTEXT, "{error}");
+    assert!(error.message.contains("Indexed"), "{error}");
+    assert_eq!(saved(&differ), before);
+
+    let mut same = make(b"/Perceptual ri /Fm0 Do /Perceptual ri /Fm0 Do");
+    let report = run(&mut same, &plan(), &Limits::default()).expect("run");
+    assert_eq!(report.indexed_spaces, 1);
+}
+
+/// Device-база Indexed берёт `/DefaultRGB` области (§8.6.5.6): пластины равны, запись
+/// `/DefaultRGB` снята (Т2).
+#[test]
+fn indexed_base_under_default_rgb() {
+    let make = || {
+        doc(
+            "/Resources << /ColorSpace << /DefaultRGB [/ICCBased 5 0 R] \
+             /CS0 [/Indexed /DeviceRGB 1 <FF0000 0080FF>] >> >>",
+            b"/CS0 cs 0 sc 0 0 4 8 re f 1 sc 4 0 4 8 re f",
+            vec![icc(WIDE, 3)],
+        )
+    };
+    let report = converted("Indexed /DefaultRGB", &make, &[ifpdf_render::Bits::Eight]);
+    assert_eq!((report.indexed_spaces, report.defaults_removed), (1, 1));
+}
+
+/// An indirect Indexed or Separation object shared by a soft mask and the page (brief П1б,
+/// п. 7; П1д, decision 3): the page's entry points at the copy 7, written in the model;
+/// the object 5 and the mask form 6 stay untouched. The Separation copy is 8: new tint
+/// functions are numbered first.
+#[test]
+fn spaces_shared_with_soft_mask_copied() {
+    for (name, space, tone, num) in [
+        ("Indexed", "[/Indexed /DeviceRGB 0 <FF8000>]", "0", 7),
+        ("Separation", SPOT_RGB, "1", 8),
+    ] {
+        let mut shared = doc(
+            "/Resources << /ColorSpace << /CS0 5 0 R >> /ExtGState << /G0 << /SMask << /S \
+             /Luminosity /G 6 0 R >> >> >> >>",
+            format!("/G0 gs /CS0 cs {tone} sc 0 0 8 8 re f").as_bytes(),
+            vec![
+                space.as_bytes().to_vec(),
+                stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 8 8] /Group << /S /Transparency \
+                     /CS /DeviceGray >> /Resources << /ColorSpace << /M0 5 0 R >> >>",
+                    format!("/M0 cs {tone} sc 0 0 8 8 re f").as_bytes(),
+                ),
+            ],
+        );
+        let report = run(&mut shared, &plan(), &Limits::default()).expect(name);
+        let changed: Vec<u32> = shared.store().changed().map(|id| id.num).collect();
+        assert!(
+            !changed.contains(&5) && !changed.contains(&6),
+            "{name}: {changed:?}"
+        );
+        let page = shared.page(1).expect("page").expect("page");
+        let cs0 = page
+            .dict()
+            .get(b"Resources")
+            .and_then(Object::as_dict)
+            .and_then(|r| r.get(b"ColorSpace"))
+            .and_then(Object::as_dict)
+            .and_then(|c| c.get(b"CS0"))
+            .cloned();
+        assert_eq!(cs0, Some(Object::Ref(ObjId { num, r#gen: 0 })), "{name}");
+        let copy = resolve(&shared, &Object::Ref(ObjId { num, r#gen: 0 }))
+            .expect("copy")
+            .expect("copy");
+        let Object::Array(items) = copy else {
+            panic!("{name}: copy is not an array");
+        };
+        let base = items.get(if name == "Indexed" { 1 } else { 2 }).cloned();
+        assert_eq!(
+            base,
+            Some(Object::Name(Name::new(&b"DeviceCMYK"[..]))),
+            "{name}"
+        );
+        assert_eq!(report.copy_kinds.get("color space"), Some(&1), "{name}");
+    }
+}
+
+/// `[/Pattern /DeviceRGB]` под `/DefaultRGB`: база берёт его (§8.6.5.6), пластины равны,
+/// запись снята (Т2).
+#[test]
+fn pattern_base_under_default_rgb() {
+    let make = || {
+        doc(
+            "/Resources << /ColorSpace << /DefaultRGB [/ICCBased 5 0 R] \
+             /CS0 [/Pattern /DeviceRGB] >> /Pattern << /P0 6 0 R >> >>",
+            b"/CS0 cs 0.1 0.7 0.3 /P0 scn 0 0 8 8 re f",
+            vec![icc(WIDE, 3), pattern_cell()],
+        )
+    };
+    let report = converted(
+        "Pattern /DefaultRGB",
+        &make,
+        &[ifpdf_render::Bits::Eight, ifpdf_render::Bits::Sixteen],
+    );
+    assert_eq!((report.pattern_spaces, report.defaults_removed), (1, 1));
+}
+
+/// Наложение (§8.6.7: `OPM` — только при текущем DeviceCMYK): Indexed и узор с базой под
+/// `OP` + `OPM 1`, у перевода — нулевой тон; пластины равны.
+#[test]
+fn overprint_mode_with_zero_tone() {
+    let gs = "/ExtGState << /GS0 << /OP true /op true /OPM 1 >> >>";
+    let make = || {
+        doc(
+            &format!(
+                "/Resources << /ColorSpace << /CS0 [/Indexed /DeviceRGB 0 <FF0000>] >> {gs} >>"
+            ),
+            b"0 0 0 1 k 0 0 8 8 re f /GS0 gs /CS0 cs 0 sc 0 0 8 8 re f",
+            vec![],
+        )
+    };
+    converted("Indexed OPM", &make, &[ifpdf_render::Bits::Eight]);
+    let make = || {
+        doc(
+            &format!(
+                "/Resources << /ColorSpace << /CS0 [/Pattern /DeviceRGB] >> \
+                 /Pattern << /P0 5 0 R >> {gs} >>"
+            ),
+            b"0 0 0 1 k 0 0 8 8 re f /GS0 gs /CS0 cs 1 0 0 /P0 scn 0 0 8 8 re f",
+            vec![pattern_cell()],
+        )
+    };
+    converted(
+        "Pattern OPM",
+        &make,
+        &[ifpdf_render::Bits::Eight, ifpdf_render::Bits::Sixteen],
+    );
+}
+
+/// Атрибуты DeviceN (бриф П1б, п. 4): запись `/Colorants` NChannel — как Separation (косвенная
+/// — на месте, общая с ресурсом Separation — одна новая функция), `/Process` ICC = P →
+/// `/DeviceCMYK`; своё запасное DeviceCMYK и функция — байт в байт; «осталось не CMYK» — 0.
+#[test]
+fn device_n_attributes() {
+    let tint = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>";
+    let page = format!(
+        "/Resources << /ColorSpace << /CS0 [/DeviceN [/Spot] /DeviceCMYK {tint} << /Subtype \
+         /NChannel /Colorants << /Spot 6 0 R >> /Process << /ColorSpace [/ICCBased 5 0 R] \
+         /Components [/Cyan /Magenta /Yellow /Black] >> >>] /CS1 6 0 R >> >>"
+    );
+    let make = || {
+        doc(
+            &page,
+            b"/CS0 cs 1 sc 0 0 4 4 re f /CS1 cs 0.5 sc 4 4 4 4 re f",
+            vec![
+                icc(P, 4),
+                b"[/Separation /Spot /DeviceRGB << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] \
+                   /C1 [0.8 0.2 0.1] /N 1 >>]"
+                    .to_vec(),
+            ],
+        )
+    };
+    let report = converted("device_n_attributes", &make, &[ifpdf_render::Bits::Eight]);
+    assert_eq!(report.colorants, 1, "{report}");
+    assert_eq!(report.device_n_spaces, 1, "{report}");
+    assert_eq!(report.functions.values().sum::<usize>(), 1, "{report}");
+    let mut after = make();
+    run(&mut after, &plan(), &Limits::default()).expect("run");
+    let Object::Array(items) = entry(&after, b"CS0") else {
+        panic!("массив");
+    };
+    let Object::Array(before) = entry(&make(), b"CS0") else {
+        panic!("массив");
+    };
+    assert_eq!(items[..4], before[..4]);
+    let process = items[4]
+        .as_dict()
+        .and_then(|d| d.get(b"Process"))
+        .and_then(Object::as_dict)
+        .and_then(|d| d.get(b"ColorSpace"))
+        .cloned();
+    assert_eq!(process, Some(Object::Name(Name::new(&b"DeviceCMYK"[..]))));
+    let Object::Array(spot) = object(&after, 6) else {
+        panic!("массив");
+    };
+    assert_eq!(spot[2], Object::Name(Name::new(&b"DeviceCMYK"[..])));
+    assert!(matches!(spot[3], Object::Ref(_)), "{spot:?}");
+    assert_eq!(
+        entry(&after, b"CS1"),
+        Object::Ref(ObjId { num: 6, r#gen: 0 })
+    );
+}
+
+/// `/Process` DeviceRGB у DeviceN (бриф П1б, п. 4: иное — `transform.not_ready`): отказ с
+/// местом, байты сохранения прежние.
+#[test]
+fn device_n_process_rgb_refused() {
+    let make = || {
+        doc(
+            "/Resources << /ColorSpace << /CS0 [/DeviceN [/Spot] /DeviceCMYK << /FunctionType 2 \
+             /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >> << /Process << /ColorSpace \
+             /DeviceRGB /Components [/R /G /B] >> >>] >> >>",
+            b"/CS0 cs 1 sc 0 0 4 4 re f",
+            vec![],
+        )
+    };
+    let mut after = make();
+    let error = run(&mut after, &plan(), &Limits::default()).expect_err("process");
+    assert_eq!(error.code, code::NOT_READY, "{error}");
+    assert!(error.to_string().contains("/Process"), "{error}");
+    assert_eq!(saved(&after), saved(&make()));
+}
+
+// ---- Шаг 2: Separation и DeviceN (бриф П1б, пп. 4, 7–9) ----
+
+/// Запасное DeviceRGB тип 2 `C1 [0 0.5 1]` (как §1 брифа П1б).
+const SPOT_RGB: &str = "[/Separation /Spot /DeviceRGB << /FunctionType 2 /Domain [0 1] \
+                        /C0 [1 1 1] /C1 [0 0.5 1] /N 1 >>]";
+
+/// Функция типа 4 n входов → RGB: n = 1 — серый, n = 2 — (a, b, (a + b)/2), n ≥ 3 — первые
+/// три входа.
+fn tint_fn(n: usize) -> Vec<u8> {
+    let domain = "0 1 ".repeat(n);
+    let body = match n {
+        1 => "dup dup ".into(),
+        2 => "2 copy add 0.5 mul ".into(),
+        _ => "pop ".repeat(n - 3),
+    };
+    stream(
+        &format!("/FunctionType 4 /Domain [{domain}] /Range [0 1 0 1 0 1]"),
+        format!("{{ {body}}}").as_bytes(),
+    )
+}
+
+/// DeviceN n красок с запасным DeviceRGB и функцией `5 0 R`.
+fn device_n(n: usize) -> String {
+    let names: Vec<String> = (0..n).map(|i| format!("/C{i}")).collect();
+    format!("[/DeviceN [{}] /DeviceRGB 5 0 R]", names.join(" "))
+}
+
+/// Массив Separation или DeviceN в объекте (и в базе Indexed или узора), ссылки разыменованы.
+fn tint_space(doc: &Document, object: &Object) -> Option<Vec<Object>> {
+    let object = match object {
+        Object::Ref(_) => resolve(doc, object).ok().flatten()?,
+        other => other.clone(),
+    };
+    let Object::Array(items) = object else {
+        return None;
+    };
+    if matches!(
+        items.first().and_then(Object::as_name),
+        Some(b"Separation" | b"DeviceN")
+    ) {
+        return Some(items);
+    }
+    items.iter().find_map(|i| tint_space(doc, i))
+}
+
+/// Отказ: код, место, байты сохранения после неудачного `run` — прежние.
+fn refused(name: &str, make: &dyn Fn() -> Document, limits: &Limits, code: &str, kind: &str) {
+    refused_by(name, make, &plan(), limits, code, kind);
+}
+
+/// [`refused`] с планом `plan`.
+fn refused_by(
+    name: &str,
+    make: &dyn Fn() -> Document,
+    plan: &Plan,
+    limits: &Limits,
+    code: &str,
+    kind: &str,
+) {
+    let mut after = make();
+    let error = run(&mut after, plan, limits).expect_err(name);
+    assert_eq!(error.code, code, "{name}: {error}");
+    if code != code::LIMIT {
+        assert!(!error.places.is_empty(), "{name}: {error}");
+    }
+    assert!(error.to_string().contains(kind), "{name}: {error}");
+    assert_eq!(saved(&after), saved(&make()), "{name}");
+}
+
+/// Separation (запасное ICC sRGB, DeviceRGB, Lab), DeviceN n = 2, Indexed и узор над
+/// Separation (бриф П1б, п. 4): пластины равны, «осталось не CMYK» — 0, операторы тонов и
+/// таблица Indexed байт в байт; запасное — `/DeviceCMYK`, функция — новая, ссылкой, Flate.
+#[test]
+fn tints_converted() {
+    let tones: &[u8] = b"/CS0 cs 0.3 sc 0 0 4 8 re f 1 sc 4 0 4 8 re f";
+    let lab = "[/Separation /Spot [/Lab << /WhitePoint [0.9642 1 0.8249] >>] << /FunctionType 2 \
+               /Domain [0 1] /C0 [100 0 0] /C1 [50 60 -20] /N 1 >>]";
+    type Case = (
+        &'static str,
+        String,
+        &'static [u8],
+        Vec<Vec<u8>>,
+        &'static str,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            "Separation ICC sRGB",
+            "[/Separation /Spot [/ICCBased 5 0 R] << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] \
+             /C1 [0 0.5 1] /N 1 >>]"
+                .into(),
+            tones,
+            vec![icc("ifpdf-color/profiles/sRGB.icc", 3)],
+            "",
+        ),
+        ("Separation DeviceRGB", SPOT_RGB.into(), tones, vec![], ""),
+        ("Separation Lab", lab.into(), tones, vec![], ""),
+        (
+            "DeviceN n = 2",
+            device_n(2),
+            b"/CS0 cs 0.2 0.9 sc 0 0 4 8 re f 1 0.5 sc 4 0 4 8 re f",
+            vec![tint_fn(2)],
+            "",
+        ),
+        (
+            "Indexed над Separation",
+            format!("[/Indexed {SPOT_RGB} 1 <30E0>]"),
+            b"/CS0 cs 0 sc 0 0 4 8 re f 1 sc 4 0 4 8 re f",
+            vec![],
+            "",
+        ),
+        (
+            "узор над Separation",
+            format!("[/Pattern {SPOT_RGB}]"),
+            b"/CS0 cs 0.7 /P0 scn 0 0 8 8 re f",
+            vec![pattern_cell()],
+            " /Pattern << /P0 5 0 R >>",
+        ),
+    ];
+    for (name, space, content, rest, extra) in cases {
+        let page = format!("/Resources << /ColorSpace << /CS0 {space} >>{extra} >>");
+        let make = || doc(&page, content, rest.clone());
+        let bits: &[ifpdf_render::Bits] = if extra.is_empty() {
+            &[ifpdf_render::Bits::Eight]
+        } else {
+            &[ifpdf_render::Bits::Eight, ifpdf_render::Bits::Sixteen]
+        };
+        let report = converted(name, &make, bits);
+        assert_eq!(
+            report.functions.values().sum::<usize>(),
+            1,
+            "{name}: {report}"
+        );
+        let mut after = make();
+        run(&mut after, &plan(), &Limits::default()).expect("run");
+        assert_eq!(ops(&after), ops(&make()), "{name}");
+        let items = tint_space(&after, &entry(&after, b"CS0")).expect(name);
+        assert_eq!(
+            items[2].as_name(),
+            Some(&b"DeviceCMYK"[..]),
+            "{name}: {items:?}"
+        );
+        assert!(matches!(items[3], Object::Ref(_)), "{name}: {items:?}");
+        // Новая функция — поток с `/Filter /FlateDecode` (решение координатора, рд4).
+        if let Object::Ref(id) = &items[3] {
+            let parsed = after.get(*id).expect("get").expect(name);
+            let ifpdf_model::Body::Stream(function) = &parsed.body else {
+                panic!("{name}: функция не поток");
+            };
+            assert_eq!(
+                function.dict.get(b"Filter").and_then(Object::as_name),
+                Some(&b"FlateDecode"[..]),
+                "{name}"
+            );
+            // Предиктор — без конструкций новее PDF 1.3: `BitsPerComponent` 1, 2, 4, 8
+            // (16 — с PDF 1.5, ISO 32000-2, табл. 8); заголовок transform не меняет (рд9).
+            if let Some(Object::Dict(parms)) = function.dict.get(b"DecodeParms") {
+                let bits = parms.get(b"BitsPerComponent");
+                assert!(
+                    matches!(bits, None | Some(Object::Int(1 | 2 | 4 | 8))),
+                    "{name}: {parms:?}"
+                );
+            }
+        }
+        if let (Object::Array(a), Object::Array(b)) =
+            (entry(&after, b"CS0"), entry(&make(), b"CS0"))
+            && a[0].as_name() == Some(&b"Indexed"[..])
+        {
+            assert_eq!((&a[2], &a[3]), (&b[2], &b[3]), "{name}: таблица");
+        }
+    }
+}
+
+/// A type 2 pattern holding a DeviceRGB shading directly, in a direct `/Pattern` entry:
+/// refused before П3 (ревью диффа П1б, рд12); since П3 step 2.1 the entry's shading is
+/// converted in place (`/ColorSpace /DeviceCMYK`, new `/Function`), its other keys and the
+/// pattern's keys byte for byte.
+#[test]
+fn pattern_shading_rgb_converted() {
+    let page = "/Resources << /Pattern << /P0 << /PatternType 2 /Shading << /ShadingType 2 \
+                /ColorSpace /DeviceRGB /Coords [0 0 1 0] /Function << /FunctionType 2 /Domain \
+                [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >> >> >> >>";
+    let make = || doc(page, b"/Pattern cs /P0 scn 0 0 8 8 re f", vec![]);
+    let mut after = make();
+    let report = run(&mut after, &plan(), &Limits::default()).expect("узор типа 2 DeviceRGB");
+    assert_eq!(report.shadings, 1, "{report}");
+    let (before, after) = (pattern_entry(&make()), pattern_entry(&after));
+    let shading = |d: &Dict| d.get(b"Shading").and_then(Object::as_dict).cloned();
+    let (Some(old), Some(new)) = (shading(&before), shading(&after)) else {
+        panic!("{after:?}");
+    };
+    assert_eq!(
+        new.get(b"ColorSpace").and_then(Object::as_name),
+        Some(&b"DeviceCMYK"[..])
+    );
+    assert_ne!(new.get(b"Function"), old.get(b"Function"));
+    assert_eq!(new.get(b"Coords"), old.get(b"Coords"));
+    assert_eq!(new.get(b"ShadingType"), old.get(b"ShadingType"));
+    assert_eq!(after.get(b"PatternType"), before.get(b"PatternType"));
+}
+
+/// The direct `/Pattern` entry `/P0` of page 1's resources.
+fn pattern_entry(doc: &Document) -> Dict {
+    object(doc, 3)
+        .as_dict()
+        .and_then(|d| d.get(b"Resources"))
+        .and_then(Object::as_dict)
+        .and_then(|r| r.get(b"Pattern"))
+        .and_then(Object::as_dict)
+        .and_then(|p| p.get(b"P0"))
+        .and_then(Object::as_dict)
+        .cloned()
+        .expect("/P0")
+}
+
+/// План модели `model` (S1-72 П1): P — sGrey-v4 у серого, sRGB у RGB.
+fn plan_for(model: Model) -> Plan {
+    let sources = Sources::new(
+        profile("ifpdf-color/profiles/sGrey-v4.icc"),
+        profile("ifpdf-color/profiles/sRGB.icc"),
+        profile(P),
+    );
+    let p = match model {
+        Model::Gray => profile("ifpdf-color/profiles/sGrey-v4.icc"),
+        Model::Rgb => profile("ifpdf-color/profiles/sRGB.icc"),
+        _ => profile(P),
+    };
+    let mut target = ColorTarget::new(p, sources);
+    target.model = model;
+    let mut plan = Plan::default();
+    plan.colors = Some(target);
+    plan
+}
+
+/// Рд1 (ревью диффа П1б, отклонение 11): цели серого и RGB (S1-72) при каждом виде П1б —
+/// Indexed, база узора, Separation, DeviceN, DeviceN только с переводимыми `/Colorants` —
+/// дают `transform.not_ready` своего вида с местом; байты сохранения прежние. База и
+/// запасное — пространство, переводимое при цели: DeviceRGB и DeviceCMYK у серого,
+/// DeviceCMYK у RGB. A type 2 pattern with a translatable shading (рд10), refused before П3,
+/// converts into the model's space since П3 step 2.1.
+#[test]
+fn p1b_kinds_refused_for_gray_and_rgb() {
+    let tint = |n: usize| {
+        format!(
+            "<< /FunctionType 2 /Domain [0 1] /C0 [{}] /C1 [{}] /N 1 >>",
+            vec!["0"; n].join(" "),
+            vec!["0.5"; n].join(" ")
+        )
+    };
+    let gray = "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
+    let models: [(Model, &[(&str, usize)]); 2] = [
+        (Model::Gray, &[("/DeviceRGB", 3), ("/DeviceCMYK", 4)]),
+        (Model::Rgb, &[("/DeviceCMYK", 4)]),
+    ];
+    for (model, bases) in models {
+        let plan = plan_for(model);
+        for &(base, n) in bases {
+            let f = tint(n);
+            let tone = "/CS0 cs 0.4 sc 0 0 8 8 re f".to_string();
+            let cases: [(&str, String, String, Vec<Vec<u8>>); 6] = [
+                (
+                    "Indexed",
+                    format!(
+                        "/ColorSpace << /CS0 [/Indexed {base} 1 <{}>] >>",
+                        "80".repeat(2 * n)
+                    ),
+                    "/CS0 cs 1 sc 0 0 8 8 re f".to_string(),
+                    vec![],
+                ),
+                (
+                    "Pattern base",
+                    format!("/ColorSpace << /CS0 [/Pattern {base}] >> /Pattern << /P0 5 0 R >>"),
+                    format!("/CS0 cs {} /P0 scn 0 0 8 8 re f", vec!["0.5"; n].join(" ")),
+                    vec![pattern_cell()],
+                ),
+                (
+                    "Separation",
+                    format!("/ColorSpace << /CS0 [/Separation /Spot {base} {f}] >>"),
+                    tone.clone(),
+                    vec![],
+                ),
+                (
+                    "DeviceN",
+                    format!("/ColorSpace << /CS0 [/DeviceN [/Spot] {base} {f}] >>"),
+                    tone.clone(),
+                    vec![],
+                ),
+                (
+                    "DeviceN /Colorants entry",
+                    format!(
+                        "/ColorSpace << /CS0 [/DeviceN [/Spot] /DeviceGray {gray} << /Colorants \
+                         << /Spot [/Separation /Spot {base} {f}] >> >>] >>"
+                    ),
+                    tone.clone(),
+                    vec![],
+                ),
+                (
+                    "shading",
+                    format!(
+                        "/Pattern << /P0 << /PatternType 2 /Shading << /ShadingType 2 \
+                         /ColorSpace {base} /Coords [0 0 1 0] /Function {f} >> >> >>"
+                    ),
+                    "/Pattern cs /P0 scn 0 0 8 8 re f".to_string(),
+                    vec![],
+                ),
+            ];
+            for (kind, resources, content, rest) in cases {
+                let page = format!("/Resources << {resources} >>");
+                let make = || doc(&page, content.as_bytes(), rest.clone());
+                if kind == "shading" {
+                    // П3 step 2.1: the entry's shading converts into the model's space.
+                    let mut after = make();
+                    let report = run(&mut after, &plan, &Limits::default())
+                        .unwrap_or_else(|e| panic!("{model:?} {base} {kind}: {e}"));
+                    assert_eq!(report.shadings, 1, "{model:?} {base}: {report}");
+                    let shading = pattern_entry(&after)
+                        .get(b"Shading")
+                        .and_then(Object::as_dict)
+                        .cloned()
+                        .expect("/Shading");
+                    assert_eq!(
+                        shading.get(b"ColorSpace").and_then(Object::as_name),
+                        Some(match model {
+                            Model::Gray => &b"DeviceGray"[..],
+                            _ => &b"DeviceRGB"[..],
+                        }),
+                        "{model:?} {base}"
+                    );
+                    continue;
+                }
+                refused_by(
+                    &format!("{model:?} {base} {kind}"),
+                    &make,
+                    &plan,
+                    &Limits::default(),
+                    code::NOT_READY,
+                    kind,
+                );
+            }
+        }
+    }
+}
+
+/// Тождество (Т3): запасное ICC = P — `/DeviceCMYK`, функция прежняя (та же ссылка, объект
+/// байт в байт). Невмешательство (Т2, Т4): запасное DeviceGray и DeviceCMYK без `/Default*` —
+/// документ прежний.
+#[test]
+fn tint_identity_and_untouched() {
+    let make = || {
+        doc(
+            "/Resources << /ColorSpace << /CS0 [/Separation /Spot [/ICCBased 5 0 R] 6 0 R] >> >>",
+            b"/CS0 cs 0.4 sc 0 0 8 8 re f",
+            vec![
+                icc(P, 4),
+                b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0.1 0.9 0 0.2] /N 1 >>"
+                    .to_vec(),
+            ],
+        )
+    };
+    let mut after = make();
+    let report = run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert!(report.functions.is_empty(), "{report}");
+    let Object::Array(items) = entry(&after, b"CS0") else {
+        panic!("массив");
+    };
+    assert_eq!(items[2], Object::Name(Name::new(&b"DeviceCMYK"[..])));
+    assert_eq!(items[3], Object::Ref(ObjId { num: 6, r#gen: 0 }));
+    assert_eq!(object(&after, 6), object(&make(), 6));
+    assert!(not_cmyk(&after).is_empty());
+
+    for alternate in [
+        "/DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.3] /N 1 >>",
+        "/DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0.6 1 0] /N 1 >>",
+    ] {
+        let page =
+            format!("/Resources << /ColorSpace << /CS0 [/Separation /Spot {alternate}] >> >>");
+        let make = || doc(&page, b"/CS0 cs 0.5 sc 0 0 8 8 re f", vec![]);
+        let mut after = make();
+        let report = run(&mut after, &plan(), &Limits::default()).expect("run");
+        assert_eq!(report, Report::default(), "{alternate}");
+        assert_eq!(saved(&after), saved(&make()), "{alternate}");
+    }
+}
+
+/// Контекст (Т9, бриф П1б, п. 6): форма с Separation (запасное RGB), вызванная с разными
+/// `ri`, — `transform.context`; с одинаковыми — одна функция; форма без своих ресурсов на двух
+/// страницах с разным `/DefaultRGB` — `transform.context`.
+#[test]
+fn tint_context() {
+    let make = |content: &'static [u8]| {
+        move || {
+            doc(
+                "/Resources << /XObject << /Fm0 5 0 R >> >>",
+                content,
+                vec![stream(
+                    &format!(
+                        "/Type /XObject /Subtype /Form /BBox [0 0 8 8] /Resources << /ColorSpace \
+                         << /CS0 {SPOT_RGB} >> >>"
+                    ),
+                    b"/CS0 cs 1 sc 0 0 8 8 re f",
+                )],
+            )
+        }
+    };
+    refused(
+        "ri",
+        &make(b"/Perceptual ri /Fm0 Do /RelativeColorimetric ri /Fm0 Do"),
+        &Limits::default(),
+        code::CONTEXT,
+        "",
+    );
+    let mut same = make(b"/Perceptual ri /Fm0 Do /Perceptual ri /Fm0 Do")();
+    let report = run(&mut same, &plan(), &Limits::default()).expect("run");
+    assert_eq!(report.functions.values().sum::<usize>(), 1, "{report}");
+
+    let two_pages = || {
+        let objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 8 8] /Contents 5 0 R /Resources \
+               << /XObject << /Fm0 6 0 R >> /ColorSpace << /DefaultRGB [/ICCBased 7 0 R] \
+               /CS0 8 0 R >> >> >>"
+                .to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 8 8] /Contents 5 0 R /Resources \
+               << /XObject << /Fm0 6 0 R >> /ColorSpace << /CS0 8 0 R >> >> >>"
+                .to_vec(),
+            stream("", b"/Fm0 Do"),
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 8 8]",
+                b"/CS0 cs 1 sc 0 0 8 8 re f",
+            ),
+            icc(WIDE, 3),
+            SPOT_RGB.as_bytes().to_vec(),
+        ];
+        let bytes = ifpdf_cos::testing::document(&objects);
+        Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
+    };
+    refused(
+        "/DefaultRGB",
+        &two_pages,
+        &Limits::default(),
+        code::CONTEXT,
+        "",
+    );
+}
+
+/// Наложение (§8.6.7: `OPM` — только при текущем DeviceCMYK): Separation с запасным RGB под
+/// `OP` + `OPM 1`, у перевода запасного — нулевой K; пластины равны.
+#[test]
+fn tint_overprint_mode() {
+    let make = || {
+        doc(
+            "/Resources << /ColorSpace << /CS0 [/Separation /Spot /DeviceRGB << /FunctionType 2 \
+             /Domain [0 1] /C0 [1 1 1] /C1 [1 0 0] /N 1 >>] >> /ExtGState << /GS0 << /OP true \
+             /op true /OPM 1 >> >> >>",
+            b"0 0 0 1 k 0 0 8 8 re f /GS0 gs /CS0 cs 1 sc 0 0 8 8 re f",
+            vec![],
+        )
+    };
+    converted("Separation OPM", &make, &[ifpdf_render::Bits::Eight]);
+}
+
+/// Отказы П1б, п. 7 и п. 4: изображение, `BI`, шейдинг с пространством П1б (since П2 and П3
+/// they convert: only the space changes, plates ±1); общий с маской
+/// объект; поток без вызовов; n > 20 — `transform.not_ready` с местом, документ прежний.
+/// `Model::Gray` в основе нет (`measurements.md`, «Посадка П1б»).
+#[test]
+fn tint_refusals() {
+    type Case = (
+        &'static str,
+        String,
+        &'static [u8],
+        Vec<Vec<u8>>,
+        &'static str,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            "изображение",
+            "/XObject << /Im0 5 0 R >>".into(),
+            b"/Im0 Do",
+            vec![stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace {SPOT_RGB} \
+                     /BitsPerComponent 8"
+                ),
+                b"\x80",
+            )],
+            "image",
+        ),
+        (
+            "BI",
+            format!("/ColorSpace << /CS0 {SPOT_RGB} >>"),
+            b"BI /W 1 /H 1 /CS /CS0 /BPC 8 ID \x80\nEI",
+            vec![],
+            "image",
+        ),
+        (
+            "шейдинг",
+            format!(
+                "/Shading << /Sh0 << /ShadingType 2 /ColorSpace {SPOT_RGB} /Coords [0 0 1 0] \
+                 /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >>"
+            ),
+            b"/Sh0 sh",
+            vec![],
+            "shading",
+        ),
+        (
+            "узор типа 2",
+            format!(
+                "/Pattern << /P0 << /PatternType 2 /Shading << /ShadingType 2 /ColorSpace \
+                 {SPOT_RGB} /Coords [0 0 1 0] /Function << /FunctionType 2 /Domain [0 1] \
+                 /C0 [0] /C1 [1] /N 1 >> >> >> >>"
+            ),
+            b"/Pattern cs /P0 scn 0 0 8 8 re f",
+            vec![],
+            "shading",
+        ),
+        (
+            "изображение Indexed",
+            "/XObject << /Im0 5 0 R >>".into(),
+            b"/Im0 Do",
+            vec![stream(
+                "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace [/Indexed \
+                 /DeviceRGB 0 <FF8000>] /BitsPerComponent 8",
+                b"\x00",
+            )],
+            "image",
+        ),
+        (
+            "поток без вызовов",
+            "/XObject << /Fm0 5 0 R >>".into(),
+            b"0 0 0 1 k 0 0 8 8 re f",
+            vec![stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 8 8] /Resources << /ColorSpace \
+                     << /CS0 {SPOT_RGB} >> >>"
+                ),
+                b"/CS0 cs 1 sc 0 0 8 8 re f",
+            )],
+            "",
+        ),
+        (
+            "n = 21",
+            format!("/ColorSpace << /CS0 {} >>", device_n(21)),
+            b"/CS0 cs 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 sc 0 0 8 8 re f",
+            vec![tint_fn(21)],
+            "DeviceN with more than 20 components",
+        ),
+    ];
+    for (name, resources, content, rest, kind) in cases {
+        let page = format!("/Resources << {resources} >>");
+        let make = || doc(&page, content, rest.clone());
+        if matches!(name, "шейдинг" | "узор типа 2") {
+            // П3 step 2.1 (brief П1д–П3, decision 2): a Separation shading written in a
+            // resource entry changes only its space; plates ±1.
+            let report = converted(name, &make, &[ifpdf_render::Bits::Eight]);
+            assert_eq!(
+                (report.shadings, report.shading_spaces),
+                (0, 1),
+                "{name}: {report}"
+            );
+            continue;
+        }
+        if matches!(name, "изображение" | "изображение Indexed" | "BI") {
+            // П2 (brief П1д–П3, decision 1): a Separation or Indexed image changes only its
+            // space, the data stays byte for byte; plates ±1. Inline (step 1.2): the
+            // resource follows, the content stream stays byte for byte.
+            let report = converted(name, &make, &[ifpdf_render::Bits::Eight]);
+            assert_eq!(
+                (report.images, report.image_spaces),
+                (0, 1),
+                "{name}: {report}"
+            );
+            let mut after = make();
+            run(&mut after, &plan(), &Limits::default()).expect(name);
+            let num = if name == "BI" { 4 } else { 5 };
+            let data = |d: &Document| {
+                let id = ObjId { num, r#gen: 0 };
+                let value = d.value(id).expect("value").expect("object");
+                value.stream().expect("stream").data.to_vec()
+            };
+            assert_eq!(data(&after), data(&make()), "{name}");
+            continue;
+        }
+        refused(name, &make, &Limits::default(), code::NOT_READY, kind);
+    }
+}
+
+/// n = 7: потолок ⌊2^(20/7)⌋ = 7 < 8 — выборка m = 7 и `transform.sampled` с местом (бриф
+/// П1б, п. 4); n = 20 (2²⁰ узлов) под малым `Limits::work` и функция под малым
+/// `Limits::memory` — `pdf.limit` до записи (п. 8).
+#[test]
+fn tint_sampled_and_limits() {
+    let make = || {
+        doc(
+            &format!("/Resources << /ColorSpace << /CS0 {} >> >>", device_n(7)),
+            b"/CS0 cs 0.1 0.2 0.3 0.4 0.5 0.6 0.7 sc 0 0 8 8 re f",
+            vec![tint_fn(7)],
+        )
+    };
+    let mut after = make();
+    let report = run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert_eq!(report.functions.get(&7), Some(&1), "{report}");
+    let warning = report
+        .warnings
+        .iter()
+        .find(|w| w.code == code::SAMPLED)
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(!warning.places.is_empty(), "{report}");
+
+    let n20 = || {
+        let zeros = "0 ".repeat(20);
+        doc(
+            &format!("/Resources << /ColorSpace << /CS0 {} >> >>", device_n(20)),
+            format!("/CS0 cs {zeros}sc 0 0 8 8 re f").as_bytes(),
+            vec![tint_fn(20)],
+        )
+    };
+    let mut small = Limits::default();
+    small.work = 100_000;
+    refused("n = 20, work", &n20, &small, code::LIMIT, "");
+    let spot = || {
+        doc(
+            &format!("/Resources << /ColorSpace << /CS0 {SPOT_RGB} >> >>"),
+            b"/CS0 cs 1 sc 0 0 8 8 re f",
+            vec![],
+        )
+    };
+    let mut small = Limits::default();
+    small.memory = 1_000;
+    refused("memory", &spot, &small, code::LIMIT, "");
+}
+
+/// `Limits::memory` — по ходу прохода (ревью диффа П1б, рд2): 200 DeviceN n = 2 с функцией,
+/// чьи середины не сходятся ни на одном m (выборка до потолка 1 024² — 8 МиБ), при пределе
+/// памяти 16 МиБ останавливаются пределом памяти раньше предела работы на десять функций.
+#[test]
+fn tint_memory_in_pass() {
+    let make = || {
+        let mut resources = String::from("/Resources << /ColorSpace <<");
+        let mut content = String::new();
+        let mut rest = Vec::new();
+        for i in 0..200 {
+            resources.push_str(&format!(
+                " /D{i} [/DeviceN [/A /B] /DeviceRGB {} 0 R]",
+                5 + i
+            ));
+            content.push_str(&format!("/D{i} cs 0.5 0.7 sc 0 0 1 1 re f "));
+            rest.push(stream(
+                "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1]",
+                format!("{{ add {} mul sin 1 add 0.5 mul dup dup }}", 77_777 + i).as_bytes(),
+            ));
+        }
+        resources.push_str(" >> >>");
+        doc(&resources, content.as_bytes(), rest)
+    };
+    // Работа одной функции до потолка: Σ (m² + (m − 1)²) по m = 8, 16, …, 1 024.
+    let per: u64 = [8u64, 16, 32, 64, 128, 256, 512, 1024]
+        .iter()
+        .map(|m| m * m + (m - 1) * (m - 1))
+        .sum();
+    let mut limits = Limits::default();
+    limits.memory = 16 << 20;
+    limits.work = per * 10;
+    refused("память по ходу", &make, &limits, code::LIMIT, "memory");
+}
+
+/// Запись `/Colorants` с непереводимым запасным (DeviceGray) и той же функцией, что у
+/// Separation с ICC-серым запасным, остаётся как есть (Т4; ревью диффа П1б, рд3); Separation
+/// переведено.
+#[test]
+fn colorants_keep_untranslated_alternate() {
+    let page = "/Resources << /ColorSpace << /CS0 [/DeviceN [/Spot] /DeviceRGB << /FunctionType 2 \
+                /Domain [0 1] /C0 [1 1 1] /C1 [0 0 0] /N 1 >> << /Subtype /NChannel /Colorants \
+                << /Spot [/Separation /Spot /DeviceGray 6 0 R] >> >>] /CS1 [/Separation /Spot \
+                [/ICCBased 5 0 R] 6 0 R] >> >>";
+    let make = || {
+        doc(
+            page,
+            b"/CS0 cs 1 sc 0 0 4 4 re f /CS1 cs 0.5 sc 4 4 4 4 re f",
+            vec![
+                icc("ifpdf-color/profiles/sGrey-v4.icc", 1),
+                b"<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.3] /N 1 >>".to_vec(),
+            ],
+        )
+    };
+    let colorant = |d: &Document| {
+        let Object::Array(items) = entry(d, b"CS0") else {
+            panic!("CS0");
+        };
+        items[4]
+            .as_dict()
+            .and_then(|d| d.get(b"Colorants"))
+            .and_then(Object::as_dict)
+            .and_then(|d| d.get(b"Spot"))
+            .cloned()
+    };
+    let mut after = make();
+    run(&mut after, &plan(), &Limits::default()).expect("run");
+    assert_ne!(
+        entry(&after, b"CS1"),
+        entry(&make(), b"CS1"),
+        "CS1 переведено"
+    );
+    assert_eq!(colorant(&after), colorant(&make()));
+}
+
+/// Бомбы (бриф П1б, «Бомбы»): 10⁴ Separation с одной функцией — косвенной и прямой — одна
+/// новая функция; 40 DeviceN n = 2 после перевода рендерятся при `ifpdf_color::Limits` по
+/// умолчанию.
+///
+/// Count (S1-81-P5, audit B1): 1 000 Separation, not 10⁴. «One new function» holds at any
+/// count, so a missing reuse fails at 1 000 as at 10⁴; a reuse by a quadratic search over the
+/// spaces seen stays visible at 1 000 (5 · 10⁵ comparisons per form).
+#[test]
+fn tint_bombs() {
+    for function in [
+        "6 0 R",
+        "<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0.5 1] /N 1 >>",
+    ] {
+        let n = 1_000;
+        let mut resources = String::from("/Resources << /ColorSpace <<");
+        let mut content = String::new();
+        for i in 0..n {
+            resources.push_str(&format!(" /C{i} [/Separation /S{i} /DeviceRGB {function}]"));
+            content.push_str(&format!("/C{i} cs 1 sc "));
+        }
+        resources.push_str(" >> >>");
+        content.push_str("0 0 8 8 re f");
+        let mut d = doc(
+            &resources,
+            content.as_bytes(),
+            vec![
+                b"null".to_vec(),
+                b"<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0.5 1] /N 1 >>".to_vec(),
+            ],
+        );
+        let report = run(&mut d, &plan(), &Limits::default()).expect("1 000 Separation");
+        assert_eq!(
+            report.functions.values().sum::<usize>(),
+            1,
+            "{function}: {report}"
+        );
+    }
+
+    let mut resources = String::from("/Resources << /ColorSpace <<");
+    let mut content = String::new();
+    let mut rest = Vec::new();
+    for i in 0..40 {
+        // Имена красок общие: предел красок рендера (64) — не предмет теста.
+        resources.push_str(&format!(
+            " /D{i} [/DeviceN [/A /B] /DeviceRGB {} 0 R]",
+            5 + i
+        ));
+        content.push_str(&format!(
+            "/D{i} cs 0.5 0.7 sc {} {} 1 1 re f ",
+            i % 8,
+            i / 8
+        ));
+        rest.push(stream(
+            "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1]",
+            format!(
+                "{{ exch {:.4} mul exch 2 copy add 0.5 mul }}",
+                f64::from(i + 1) / 41.0
+            )
+            .as_bytes(),
+        ));
+    }
+    resources.push_str(" >> >>");
+    let mut d = doc(&resources, content.as_bytes(), rest);
+    let report = run(&mut d, &plan(), &Limits::default()).expect("40 DeviceN");
+    println!("40 DeviceN n = 2: m {:?}", report.functions);
+    assert_eq!(report.functions.values().sum::<usize>(), 40, "{report}");
+    let planes = plates(&d, &plan(), ifpdf_render::Bits::Eight);
+    // CMYK и краски A, B своими пластинами.
+    assert_eq!(planes.len(), 6);
+}
+
+/// Документ П1б для детерминизма: Separation, DeviceN n = 2, Indexed над Separation.
+fn p1b_outcome() -> String {
+    let mut d = doc(
+        &format!(
+            "/Resources << /ColorSpace << /CS0 {SPOT_RGB} /CS1 {} /CS2 [/Indexed {SPOT_RGB} 1 \
+             <30E0>] >> >>",
+            device_n(2)
+        ),
+        b"/CS0 cs 0.3 sc 0 0 2 8 re f /CS1 cs 0.2 0.9 sc 2 0 2 8 re f /CS2 cs 1 sc 4 0 4 8 re f",
+        vec![tint_fn(2)],
+    );
+    let report = run(&mut d, &plan(), &Limits::default()).expect("run");
+    let bytes = saved(&d);
+    let fnv = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{report}\nbytes {} {fnv:016x}", bytes.len())
+}
+
+#[test]
+fn p1b_deterministic_child() {
+    if std::env::var_os("S152_P1B_CHILD").is_some() {
+        println!("ИТОГ<<{}>>ИТОГ", p1b_outcome());
+    }
+}
+
+/// Одинаковые вход и план — одинаковые байты и `Report` в двух процессах (принцип 5).
+#[test]
+fn p1b_deterministic_in_two_processes() {
+    let exe = std::env::current_exe().expect("тест");
+    let out = std::process::Command::new(exe)
+        .args([
+            "p1b_deterministic_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("S152_P1B_CHILD", "1")
+        .output()
+        .expect("второй процесс");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let theirs = text
+        .split("ИТОГ<<")
+        .nth(1)
+        .and_then(|t| t.split(">>ИТОГ").next())
+        .expect("итог второго процесса");
+    assert_eq!(theirs, p1b_outcome());
+}

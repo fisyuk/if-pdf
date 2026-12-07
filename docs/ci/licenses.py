@@ -7,7 +7,7 @@ Two blocks of <root>/THIRD-PARTY-LICENSES.md are rewritten from
 `cargo metadata --format-version 1 --locked --offline`, in Cargo.lock order:
 
 - `<!-- crates: begin -->` ... `<!-- crates: end -->`: Rust crates compiled into the
-  `if-pdf-engine` binary: the closure of normal dependencies of `pdfe-engine-cli`
+  `ifpdf` binary: the closure of normal dependencies of `ifpdf`
   (any target) without workspace members; proc-macro crates are neither listed nor
   walked into. For each crate the license used and the full texts of its license files.
 - `<!-- inventory: begin -->` ... `<!-- inventory: end -->`: every package of Cargo.lock
@@ -37,7 +37,7 @@ import subprocess
 import sys
 
 TARGET = "THIRD-PARTY-LICENSES.md"
-CLI = "pdfe-engine-cli"
+CLI = "ifpdf"
 FALLBACK_DIR = os.path.join("docs", "ci", "licenses")
 LICENSE_PREFIXES = ("license", "licence", "copying", "copyright", "notice")
 MIT_SENTENCE = (

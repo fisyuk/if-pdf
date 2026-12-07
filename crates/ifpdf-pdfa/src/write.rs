@@ -1,0 +1,112 @@
+//! `write`: the file of a converted document, with the PDF/A claim when R1 allows it (S1-60
+//! design, "API" and Principle (е); S1-60-P3b T105).
+use ifpdf_conform::{Carrier, Claim, Error, Expect, Limits, RuleSet, WRITER, Written};
+use ifpdf_cos::{Layout, SaveOptions};
+use ifpdf_model::Document;
+
+use crate::convert::{self, Converted, xmp};
+
+/// Save options by part: a full write; part 1 — a classic table (no xref streams, no
+/// `/ObjStm`), parts 2 and 3 — `layout`; compression, unreachable objects left out
+/// (S1-60 Т22), the output verified.
+fn options(number: u8, layout: Layout) -> SaveOptions {
+    SaveOptions {
+        layout: if number == 1 { Layout::Classic } else { layout },
+        compress: true,
+        strip_unreachable: true,
+        verify: true,
+    }
+}
+
+/// Write the converted document. `converted.claimable`: the claim `pdfaid:part` and
+/// `pdfaid:conformance` with the level letter of the target (S1-86, D8) goes into the catalog packet written anew from its model (none
+/// when the input already claimed the part and `convert` left it unchanged), then the
+/// output is re-read and must conform (`Expect::Conforms`); else the claim is dropped again
+/// and the error is `conform.writer`. Not claimable: the file is written without a claim,
+/// with no violation beyond R1 (`Expect::NoNew`).
+pub fn write(doc: &mut Document, converted: &Converted, limits: &Limits) -> Result<Written, Error> {
+    write_with(doc, converted, limits, Layout::Auto)
+}
+
+/// [`write`] with the layout of parts 2 and 3 (`Layout::Auto` — as the source); part 1 is
+/// always written with a classic table (S1-86, C4: the CLI passes `-dWriteXRefStm=false`
+/// and `-dWriteObjStms=false` as `Layout::Classic`).
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_pdfa::{PdfaTarget, Policy};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let mut doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let target = PdfaTarget {
+///     part: &ifpdf_pdfa::A2B,
+///     policy: Policy::Keep,
+///     output_intent: None,
+///     device_defaults: None,
+///     date: None,
+///     flatten: None,
+///     fonts: None,
+/// };
+/// let limits = ifpdf_conform::Limits::default();
+/// let converted = ifpdf_pdfa::convert(&mut doc, &target, &limits)?;
+/// let written = ifpdf_pdfa::write_with(&mut doc, &converted, &limits, ifpdf_cos::Layout::Classic)?;
+/// std::fs::write("output.pdf", &*written.saved.bytes)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn write_with(
+    doc: &mut Document,
+    converted: &Converted,
+    limits: &Limits,
+    layout: Layout,
+) -> Result<Written, Error> {
+    let part = converted.part;
+    let number = crate::parts::number(part)
+        .ok_or_else(|| Error::new(convert::TARGET, part.name.to_owned()))?;
+    let options = options(number, layout);
+    let letter = part
+        .name
+        .chars()
+        .last()
+        .map(|letter| letter.to_ascii_uppercase().to_string())
+        .unwrap_or_default();
+    let sets: [&dyn RuleSet; 1] = [&crate::SET];
+    if !converted.claimable {
+        let before = std::slice::from_ref(&converted.after);
+        return ifpdf_conform::write_checked(doc, &sets, &Expect::NoNew(before), &options, limits);
+    }
+    if !converted.unchanged {
+        let state = xmp::state(doc);
+        let digit = number.to_string();
+        let edits = xmp::Edits {
+            claim: Some((&digit, &letter)),
+            ..xmp::Edits::default()
+        };
+        convert::batch(doc, |batch| {
+            xmp::rewrite_catalog(batch, &state, false, &edits).map(|_| ())
+        })?;
+    }
+    let parts = [part];
+    match ifpdf_conform::write_checked(doc, &sets, &Expect::Conforms(&parts), &options, limits) {
+        Ok(written) => Ok(written),
+        Err(error) => {
+            if !converted.unchanged {
+                let claim = Claim {
+                    part,
+                    carrier: Carrier::Xmp,
+                    value: format!("{number}{letter}"),
+                };
+                convert::batch(doc, |batch| crate::claim::drop_pdfaid(batch, &claim))?;
+            }
+            Err(if error.code == WRITER {
+                error
+            } else {
+                Error::new(
+                    WRITER,
+                    format!("the claimed output failed: {}", error.message),
+                )
+            })
+        }
+    }
+}

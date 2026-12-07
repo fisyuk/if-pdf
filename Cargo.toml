@@ -17,14 +17,14 @@ debug-assertions = true
 # debug_assertions stay on: with an opt-level other than 0 in the test profile, cargo
 # still passes -C debug-assertions=on. Crates are named one by one; the only keys are
 # opt-level and debug.
-[profile.test.package.pdfe-color]
+[profile.test.package.ifpdf-color]
 opt-level = 2
 debug = "line-tables-only"
 
-[profile.test.package.pdfe-render]
+[profile.test.package.ifpdf-render]
 opt-level = 2
 debug = "line-tables-only"
 
-[profile.test.package.pdfe-blend]
+[profile.test.package.ifpdf-blend]
 opt-level = 2
 debug = "line-tables-only"

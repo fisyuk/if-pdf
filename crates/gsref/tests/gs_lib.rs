@@ -975,7 +975,7 @@ fn cid_pdf() -> Vec<u8> {
 /// TTF подстановки CID в тесте — Liberation Sans карты движка (gs берёт у подстановки CID
 /// только TrueType; знаки «Hamburg» в ней есть).
 const CID_TTF: &[u8] =
-    include_bytes!("../../pdfe-font/fonts/liberation-2.1.5/LiberationSans-Regular.ttf");
+    include_bytes!("../../ifpdf-font/fonts/liberation-2.1.5/LiberationSans-Regular.ttf");
 
 /// Сторона «двойник»: рендер — эталон gs с TTF подстановки CID (`poke` — один пиксель
 /// пластины Black сдвинут на 1); в воротах — байты TTF (`twin`; без них — откат А6
@@ -1170,9 +1170,10 @@ fn symbol_pdf() -> Vec<u8> {
 }
 
 /// Программы Type 1 символьной подстановки движка (бриф S1-74, П1) — в порядке
-/// `pdfe_content::substitute::SYMBOLIC`.
-const SYMBOL_PFA: &[u8] = include_bytes!("../../pdfe-font/fonts/symbol/PDFESymbol-Regular.pfa");
-const DINGBATS_PFA: &[u8] = include_bytes!("../../pdfe-font/fonts/symbol/PDFEDingbats-Regular.pfa");
+/// `ifpdf_content::substitute::SYMBOLIC`.
+const SYMBOL_PFA: &[u8] = include_bytes!("../../ifpdf-font/fonts/symbol/PDFESymbol-Regular.pfa");
+const DINGBATS_PFA: &[u8] =
+    include_bytes!("../../ifpdf-font/fonts/symbol/PDFEDingbats-Regular.pfa");
 
 fn symbol_fonts() -> Vec<gsref::fonts::SymbolFont> {
     vec![

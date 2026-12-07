@@ -1,10 +1,10 @@
 ifPDF Engine 0.1.0
 
 Usage:
-  if-pdf-engine [switches] [file.pdf ...]  gs-style command line
-  if-pdf-engine info [--repair] <file.pdf> document facts as JSON, no rendering
-  if-pdf-engine --version                  engine version
-  if-pdf-engine -h                         this help (also -? and --help)
+  ifpdf [switches] [file.pdf ...]  gs-style command line
+  ifpdf info [--repair] <file.pdf> document facts as JSON, no rendering
+  ifpdf --version                  engine version
+  ifpdf -h                         this help (also -? and --help)
 
 Command lines written for Ghostscript 10.08.0 to work on PDF run here with the
 same switches, devices, GS_OPTIONS and GS_DEVICE, as far as the engine goes.
@@ -107,7 +107,7 @@ Switches (class on CMYK / RGB and gray devices; on nullpage output switches have
   -dKPreserve (value: 0): no action; gs default 0; no black preservation
   -dShowAcroForm (value: false): refused (exit 1); hiding form fields is not supported
   -dShowAcroForm (value: true): no action; gs default true; form fields shown
-  -dPDFINFO: refused (exit 1); use if-pdf-engine info
+  -dPDFINFO: refused (exit 1); use ifpdf info
   -dTrapX -dTrapY: refused (exit 1); trapping is not part of the engine
   -dCCFONTDEBUG -dCFFDEBUG -dCMAPDEBUG -dDEBUG -dDOCIEDEBUG -dEPSDEBUG -dFAPIDEBUG -dINITDEBUG -dPDFDEBUG -dPDFWRDEBUG -dSETPDDEBUG -dSTRESDEBUG -dTTFDEBUG -dVGIFDEBUG -dVJPGDEBUG: no action; gs debugging: none here
   -difPDFDraft (value: true): supported; draft: what is not ready is skipped and listed as warnings, exit 0
@@ -144,7 +144,7 @@ pdfwrite switches (base: done by the pdfwrite pipeline):
   -sPDFPassword: ignored with a warning; encrypted input is not read
   -dNOPAUSE -dBATCH -dNOPROMPT -dNOPAGEPROMPT -dSAFER -dNOSAFER -dDELAYSAFER -dQUIET: no action; service switch
   -sFONTPATH -sFONTMAP -dNOFONTMAP -dNONATIVEFONTMAP -sCIDFSubstPath -sCIDFSubstFont: by file; substitute fonts: refused if a selected page has a font that is not embedded
-  -dPDFINFO: refused (exit 1); use if-pdf-engine info
+  -dPDFINFO: refused (exit 1); use ifpdf info
   -dTrapX -dTrapY: refused (exit 1); trapping is not part of the engine
   -dCCFONTDEBUG -dCFFDEBUG -dCMAPDEBUG -dDEBUG -dDOCIEDEBUG -dEPSDEBUG -dFAPIDEBUG -dINITDEBUG -dPDFDEBUG -dPDFWRDEBUG -dSETPDDEBUG -dSTRESDEBUG -dTTFDEBUG -dVGIFDEBUG -dVJPGDEBUG: no action; gs debugging: none here
   -dDOPDFMARKS (value: true, false): no action; gs output is the same with and without it (measured)

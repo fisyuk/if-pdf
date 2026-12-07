@@ -1,0 +1,359 @@
+//! Сведения документа (бриф S1-9, Р9): файл, `/Info`, XMP, output intents, слои.
+use std::collections::BTreeMap;
+
+use ifpdf_model::filter::Work;
+use ifpdf_model::{Document, Error, ErrorKind, ObjId, Object, OutputIntent, Value, Version};
+use sha2::{Digest, Sha256};
+
+use crate::data::{FileData, IntentData, LayerData, MetadataData, ProfileData, State, ValueKind};
+use crate::read::{Found, Reader, VALUE};
+use crate::{icc, text, xmp};
+
+/// Строка из XMP или профиля длиннее — первые `TEXT` знаков и `info.value` (Р3, Р4).
+pub const TEXT: usize = 1024;
+
+/// Распакованных байтов одного профиля output intent — не больше (Р4, Р10).
+const PROFILE_BUDGET: usize = 64 << 20;
+
+/// Различных профилей output intent за вызов — не больше (Р4).
+const PROFILES: usize = 16;
+
+/// Первые [`TEXT`] знаков и признак обрезки.
+pub fn cut(text: String) -> (String, bool) {
+    match text.char_indices().nth(TEXT) {
+        Some((at, _)) => (text[..at].to_string(), true),
+        None => (text, false),
+    }
+}
+
+/// Р9: документ с правками или без исходного файла — отказ `pdf.unsupported`, до чтения
+/// сведений: иначе `sha256` и `/ID` исходника смешались бы с правленым.
+pub fn unedited(doc: &Document) -> Result<&ifpdf_model::Bytes, Error> {
+    let store = doc.store();
+    let Some(file) = store.file() else {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "information about a document without a file is out of scope",
+        ));
+    };
+    if store.changed().next().is_some()
+        || store.required().is_some()
+        || store.trailer() != file.trailer()
+    {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "information about an edited document comes after S1-26",
+        ));
+    }
+    Ok(file.bytes())
+}
+
+fn version(version: Version) -> String {
+    format!("{}.{}", version.major, version.minor)
+}
+
+/// Имя «цифры.цифры».
+fn version_name(bytes: &[u8]) -> bool {
+    let mut parts = bytes.split(|&byte| byte == b'.');
+    let digits = |part: Option<&[u8]>| {
+        part.is_some_and(|p| !p.is_empty() && p.iter().all(u8::is_ascii_digit))
+    };
+    digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+}
+
+pub fn file(reader: &mut Reader<'_>, doc: &Document, bytes: &[u8]) -> FileData {
+    let digest = Sha256::digest(bytes);
+    let catalog_version = doc
+        .catalog()
+        .get(b"Version")
+        .and_then(|object| reader.found(object, "catalog /Version"))
+        .and_then(|found| match found.object() {
+            Some(Object::Name(name)) if version_name(name.as_bytes()) => {
+                Some(text::name(name.as_bytes()))
+            }
+            _ => None,
+        });
+    FileData {
+        bytes: bytes.len() as u64,
+        sha256: text::hex(&digest),
+        header: version(doc.header()),
+        version: version(doc.version()),
+        catalog_version,
+        id: id(reader, doc),
+        repairs: Vec::new(),
+    }
+}
+
+/// `/ID` трейлера: массив из двух строк, hex строчными.
+fn id(reader: &mut Reader<'_>, doc: &Document) -> Option<[String; 2]> {
+    let what = "trailer /ID";
+    let object = doc.store().trailer().get(b"ID")?;
+    let found = reader.found(object, what)?;
+    let pair = match found.object() {
+        Some(Object::Array(items)) => match items.as_slice() {
+            [Object::Str(first), Object::Str(second)] => {
+                Some([text::hex(first), text::hex(second)])
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    if pair.is_none() {
+        reader.note(VALUE, format!("{what}: not an array of two strings"));
+    }
+    pair
+}
+
+/// Значения и виды трейлерного `/Info`.
+pub type Info = (BTreeMap<String, String>, BTreeMap<String, ValueKind>);
+
+/// Трейлерный `/Info`: ключ — по правилу имён; строка — текстом, имя — по правилу имён;
+/// иное — пропуск с `info.value`. В том же цикле — вид каждого прочитанного значения
+/// (S1-42 Р2): `null` и непрочитанное — без вида; заметки — прежние.
+pub fn document_info(reader: &mut Reader<'_>, doc: &Document) -> Info {
+    let mut out = BTreeMap::new();
+    let mut kinds = BTreeMap::new();
+    let Some(dict) = doc.info() else {
+        return (out, kinds);
+    };
+    for (key, object) in dict.iter() {
+        let key = text::name(key.as_bytes());
+        let what = format!("/Info /{key}");
+        let Some(found) = reader.found(object, &what) else {
+            continue;
+        };
+        let kind = match found.object() {
+            Some(Object::Null) => None,
+            Some(Object::Str(_)) => Some(ValueKind::String),
+            Some(Object::Name(_)) => Some(ValueKind::Name),
+            Some(Object::Bool(_)) => Some(ValueKind::Boolean),
+            _ => Some(ValueKind::Other),
+        };
+        if let Some(kind) = kind {
+            kinds.insert(key.clone(), kind);
+        }
+        let value = match found.object() {
+            Some(Object::Str(bytes)) => text::text(bytes),
+            Some(Object::Name(name)) => text::name(name.as_bytes()),
+            _ => {
+                reader.note(VALUE, format!("{what}: neither a string nor a name"));
+                continue;
+            }
+        };
+        out.insert(key, value);
+    }
+    (out, kinds)
+}
+
+/// `/Metadata` каталога — поток (`Data.xmp`) и свойства пакета (S1-42 Р3); `/Metadata`
+/// читается один раз. Распаковка — с бюджетом [`xmp::XMP_BUDGET`]: ошибка — код ядра,
+/// кодек изображения — `info.value`, предупреждения — в заметки; иначе — [`xmp::read`].
+pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
+    let what = "catalog /Metadata";
+    let Some(found) = doc
+        .catalog()
+        .get(b"Metadata")
+        .and_then(|object| reader.found(object, what))
+    else {
+        return (false, xmp::unread());
+    };
+    let stream = match &found {
+        Found::Value(value) => value.stream(),
+        Found::Direct(_) => None,
+    };
+    let Some(stream) = stream else {
+        if !matches!(found.object(), Some(Object::Null)) {
+            reader.note(VALUE, format!("{what}: not a stream"));
+        }
+        return (false, xmp::unread());
+    };
+    let mut bytes = Vec::new();
+    let mut work = Work::new(xmp::XMP_BUDGET);
+    let decoded = match reader
+        .doc
+        .decode(stream, xmp::XMP_BUDGET, &mut work, |block| {
+            bytes.extend_from_slice(block)
+        }) {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            reader.note(error.code(), format!("XMP: {error}"));
+            return (true, xmp::unread());
+        }
+    };
+    for warning in decoded.warnings {
+        reader.note(warning.code, format!("XMP: {}", warning.text));
+    }
+    if decoded.image.is_some() {
+        reader.note(VALUE, "XMP: image filter".to_string());
+        return (true, xmp::unread());
+    }
+    let mut notes = Vec::new();
+    let metadata = xmp::read(&bytes, &mut notes);
+    for (code, text) in notes {
+        reader.note(code, text);
+    }
+    (true, metadata)
+}
+
+/// Output intents по порядку массива (Р4): прежние поля, `/RegistryName`, `/Info`,
+/// `/DestOutputProfileRef`, профиль. Профиль одного объекта разбирается один раз за вызов
+/// (итог — в `profiles`, байты — только на время разбора); различных — не больше
+/// [`PROFILES`], сверх — `null` и одна заметка `info.limit` после цикла.
+pub fn intents(reader: &mut Reader<'_>, intents: &[OutputIntent]) -> Vec<IntentData> {
+    let mut profiles: BTreeMap<ObjId, Option<ProfileData>> = BTreeMap::new();
+    let mut over = 0usize;
+    let mut out = Vec::with_capacity(intents.len());
+    for (index, intent) in intents.iter().enumerate() {
+        let what = "output intent";
+        let place = format!("output intent {}", index + 1);
+        let condition = reader
+            .string(&intent.value, b"OutputCondition", what)
+            .map(|bytes| text::text(&bytes));
+        let stream = intent.profile.and_then(|id| match reader.doc.value(id) {
+            Ok(Some(value)) => Some((id, value)),
+            Ok(None) => None,
+            Err(error) => {
+                reader.note(error.code(), format!("{what}: {error}"));
+                None
+            }
+        });
+        let profile_components = stream.as_ref().and_then(|(_, value)| {
+            let n = reader.integer(value, b"N", "/DestOutputProfile")?;
+            u32::try_from(n).ok()
+        });
+        let registry_name = reader
+            .string(
+                &intent.value,
+                b"RegistryName",
+                &format!("{place}: /RegistryName"),
+            )
+            .map(|bytes| text::text(&bytes));
+        let info = reader
+            .string(&intent.value, b"Info", &format!("{place}: /Info"))
+            .map(|bytes| text::text(&bytes));
+        let profile = match stream {
+            Some((id, value)) => match profiles.get(&id) {
+                Some(done) => done.clone(),
+                None if profiles.len() >= PROFILES => {
+                    over += 1;
+                    None
+                }
+                None => {
+                    let done = profile(reader, &value, &place);
+                    profiles.insert(id, done.clone());
+                    done
+                }
+            },
+            None => None,
+        };
+        out.push(IntentData {
+            subtype: intent
+                .subtype
+                .as_ref()
+                .map(|name| text::name(name.as_bytes())),
+            condition_identifier: intent.condition_identifier.as_deref().map(text::text),
+            condition,
+            profile_components,
+            registry_name,
+            info,
+            // `null` — то же, что нет ключа (ISO 32000-1 §7.3.7; ревью диффа, М3).
+            profile_ref: intent
+                .value
+                .key(b"DestOutputProfileRef")
+                .is_some_and(|value| !matches!(value.object(), Some(Object::Null))),
+            profile,
+        });
+    }
+    if over > 0 {
+        reader.note(
+            crate::pages::LIMIT,
+            format!(
+                "output intents: more than {PROFILES} profiles, {over} intents have `profile: null`"
+            ),
+        );
+    }
+    out
+}
+
+/// Профиль: распаковка с бюджетом [`PROFILE_BUDGET`], SHA-256 потоком, заголовок ICC.
+/// Ошибка распаковки — `None` и код ядра; кодек изображения — `None` и `info.value`;
+/// предупреждения распаковки — в заметки, разбор идёт по распакованному.
+fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> Option<ProfileData> {
+    let stream = value.stream()?;
+    let mut hasher = Sha256::new();
+    // Ёмкость — весь бюджет сразу: нетронутые страницы резерва не резидентны, а рост
+    // удвоением оставлял на macOS освобождённые области в RSS (В: 16 профилей по 64 МиБ —
+    // пик 1,18 ГБ, с резервом — один профиль).
+    let mut bytes = Vec::with_capacity(PROFILE_BUDGET);
+    let mut work = Work::new(PROFILE_BUDGET);
+    let decoded = match reader
+        .doc
+        .decode(stream, PROFILE_BUDGET, &mut work, |block| {
+            hasher.update(block);
+            bytes.extend_from_slice(block);
+        }) {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            reader.note(error.code(), format!("{place}: profile: {error}"));
+            return None;
+        }
+    };
+    for warning in decoded.warnings {
+        reader.note(warning.code, format!("{place}: profile: {}", warning.text));
+    }
+    if decoded.image.is_some() {
+        reader.note(VALUE, format!("{place}: profile: image filter"));
+        return None;
+    }
+    let header = icc::parse(&bytes);
+    for note in header.notes {
+        reader.note(VALUE, format!("{place}: profile: {note}"));
+    }
+    Some(ProfileData {
+        bytes: bytes.len() as u64,
+        sha256: text::hex(&hasher.finalize()),
+        version: header.version,
+        class: header.class,
+        space: header.space,
+        pcs: header.pcs,
+        id: header.id,
+        description: header.description,
+    })
+}
+
+pub fn layers(reader: &mut Reader<'_>, doc: &Document) -> Result<Vec<LayerData>, Error> {
+    let layers = doc.layers()?;
+    let state = |on: bool| if on { State::On } else { State::Off };
+    let mut out = Vec::with_capacity(layers.groups().len());
+    for &ocg in layers.groups() {
+        let name = match reader.doc.value(ocg) {
+            Ok(Some(value)) => {
+                let what = format!("layer /Name {} {}", ocg.num, ocg.r#gen);
+                match reader.get(&value, b"Name", &what) {
+                    Some(found) => match found.object() {
+                        Some(Object::Str(bytes)) => Some(text::text(bytes)),
+                        _ => {
+                            reader.note(VALUE, format!("{what}: not a string"));
+                            None
+                        }
+                    },
+                    None => None,
+                }
+            }
+            Ok(None) => None,
+            Err(error) => {
+                reader.note(
+                    error.code(),
+                    format!("layer {} {}: {error}", ocg.num, ocg.r#gen),
+                );
+                None
+            }
+        };
+        out.push(LayerData {
+            name,
+            default: state(layers.is_on_default(ocg)),
+            print: state(layers.is_on(ocg)),
+        });
+    }
+    Ok(out)
+}

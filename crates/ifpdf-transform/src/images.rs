@@ -1,0 +1,941 @@
+//! Images in translatable spaces (S1-52 П2, brief П1д–П3, decision 1; step 1.1: image
+//! XObjects).
+//!
+//! Indexed, Separation, DeviceN and NChannel images, and ICCBased = P ones, change only
+//! their space (П1б rules), data byte for byte. Other images are decoded by `ifpdf-image`
+//! (all filters, `/Decode` folded, 1–16 bits) and converted value by value through the
+//! renderer's own conversion (`Colors::plates`, cached per value), then written with the
+//! model's `/ColorSpace`, no `/Decode`, the new `/Filter`, `/DecodeParms` and
+//! `/BitsPerComponent`; other keys byte for byte.
+//!
+//! Inline images (step 1.2): the whole `BI … EI` span is one edit. Converted data: `/CS`
+//! the model's abbreviation (a resource name stays, the resource follows), `/F /Fl` or
+//! `/DCT`, `/DP` set or removed, `/D` removed, `/BPC` and `/L` (or `/Length`) new; an
+//! Indexed array over a translatable base: the new table, data kept. Other keys keep
+//! their order, names and values.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use ifpdf_color::Intent;
+use ifpdf_content::{ColorSpace, Flow, Image, Span, Src};
+use ifpdf_image::encode::{Encode, Encoded, Shape, Subsampling};
+use ifpdf_model::filter::Work;
+use ifpdf_model::{Bytes, Dict, Document, Name, ObjId, Object};
+
+use crate::error::{Error, code};
+use crate::numbers;
+use crate::pass::{Collected, Colors, InlineUse, Kind, contains_ref, name_token};
+use crate::plan::{ImageEncode, Model};
+use crate::spaces::Rewrite;
+
+/// New dictionary of an image stream; `data`: new encoded data (`None`: kept).
+pub(crate) struct ImageEdit {
+    pub id: ObjId,
+    pub dict: Dict,
+    pub data: Option<Bytes>,
+}
+
+/// Images of the run.
+#[derive(Default)]
+pub(crate) struct Images {
+    pub edits: Vec<ImageEdit>,
+    /// Images with converted data.
+    pub converted: usize,
+    /// Images whose space alone changed.
+    pub spaces: usize,
+    pub removed_refs: usize,
+    /// New data bytes (in `Limits::memory`).
+    pub bytes: usize,
+    /// Inline images, one entry per call: span, new `BI … EI` text (`None`: kept), place.
+    pub inline: Vec<(Span, Option<Vec<u8>>, String)>,
+    /// New 1-bit `/Mask` image masks in place of colour keys (Т16): number (after the new
+    /// tint functions), dictionary, Flate data.
+    pub masks: Vec<(ObjId, Dict, Bytes)>,
+}
+
+/// Converted image: encoded data and, for a colour key in force, the 1-bit mask: width,
+/// height, rows (1: not painted).
+struct Converted {
+    encoded: Encoded,
+    mask: Option<(u32, u32, Vec<u8>)>,
+    /// m′: the converted matte colour written into the soft mask (Т12).
+    matte: Option<Vec<f64>>,
+}
+
+/// Pre-blended data (Т12, §11.6.5.2): the soft mask, its `/Matte` colour m and α of each
+/// parent pixel (row by row).
+struct Matte {
+    mask: ObjId,
+    dict: Dict,
+    m: Vec<f64>,
+    alpha: Vec<f32>,
+}
+
+/// Refusal of one image: code and kind.
+type Refusal = (&'static str, String);
+
+/// Cache entries of one image before it is cleared.
+const CACHE: usize = 1 << 20;
+
+/// Images of [`Collected::images`] in number order: refusals into `out`, edits out.
+pub(crate) fn decide(
+    doc: &Document,
+    colors: &mut Colors<'_>,
+    out: &mut Collected,
+    rewrite: &mut Rewrite<'_>,
+    memory: usize,
+) -> Result<Images, Error> {
+    let used = std::mem::take(&mut out.images);
+    let mut images = Images::default();
+    let device = Object::Name(Name::new(colors.target.model.device()));
+    // Colour keys (Т16): (index in `images.edits`, width, height, mask rows).
+    let mut keys: Vec<(usize, u32, u32, Vec<u8>)> = Vec::new();
+    // Soft masks with `/Matte` written (Т12): m′.
+    let mut mattes: BTreeMap<ObjId, Vec<f64>> = BTreeMap::new();
+    for (id, image_use) in &used {
+        let refuse = |out: &mut Collected, code: &'static str, kind: &str| {
+            for place in &image_use.places {
+                out.refuse(code, kind, place.clone());
+            }
+        };
+        let Some((intent, kind, image)) = image_use.contexts.first() else {
+            continue;
+        };
+        let translate = image_use
+            .contexts
+            .iter()
+            .any(|(_, k, _)| *k == Kind::Translate);
+        let kinds_differ = image_use.contexts.iter().any(|(_, k, _)| k != kind);
+        if (translate && image_use.contexts.len() > 1) || kinds_differ {
+            refuse(out, code::CONTEXT, "image in different contexts");
+            continue;
+        }
+        let (Src::Value(value), Some(space)) = (&image.dict, &image.space) else {
+            continue;
+        };
+        let Some(stream) = value.stream() else {
+            continue;
+        };
+        let mut dict = stream.dict.clone();
+        let old = dict.get(b"ColorSpace").cloned().unwrap_or(Object::Null);
+        let key = |k: &[u8]| Name::new(k);
+        match kind {
+            // `gray: KOnly` (decision 2): `/ColorSpace /DeviceGray`, data, `/Decode`, filters,
+            // `/BitsPerComponent` and `/SMask` as they are; nothing re-encoded.
+            Kind::GrayDevice => {
+                let gray = Object::Name(Name::new(&b"DeviceGray"[..]));
+                if old != gray {
+                    if contains_ref(&old) {
+                        images.removed_refs += 1;
+                    }
+                    dict.insert(key(b"ColorSpace"), gray);
+                    images.edits.push(ImageEdit {
+                        id: *id,
+                        dict,
+                        data: None,
+                    });
+                }
+                images.spaces += 1;
+            }
+            Kind::Object => {
+                match rewrite.value(colors, &old, space) {
+                    Ok(new) => {
+                        if !matches!(old, Object::Ref(_)) {
+                            dict.insert(key(b"ColorSpace"), new);
+                            images.edits.push(ImageEdit {
+                                id: *id,
+                                dict,
+                                data: None,
+                            });
+                        }
+                    }
+                    Err(why) => refuse(out, code::NOT_READY, &why),
+                }
+                images.spaces += 1;
+            }
+            Kind::Identity => {
+                if old != device {
+                    if contains_ref(&old) {
+                        images.removed_refs += 1;
+                    }
+                    dict.insert(key(b"ColorSpace"), device.clone());
+                    images.edits.push(ImageEdit {
+                        id: *id,
+                        dict,
+                        data: None,
+                    });
+                }
+                images.spaces += 1;
+            }
+            Kind::Translate => {
+                let Some(encode) = colors.target.image_encode else {
+                    refuse(out, code::IMAGE_ENCODE, "image without image_encode");
+                    continue;
+                };
+                let left = memory.saturating_sub(images.bytes);
+                let matte = match matte_of(doc, out, image, &dict, left)? {
+                    Ok(matte) => matte,
+                    Err((code, why)) => {
+                        refuse(out, code, &why);
+                        continue;
+                    }
+                };
+                let left = left.saturating_sub(matte.as_ref().map_or(0, |m| m.alpha.len() * 4));
+                match convert(colors, image, space, *intent, encode, left, matte.as_ref())? {
+                    Ok(Converted {
+                        encoded,
+                        mask,
+                        matte: m2,
+                    }) => {
+                        if let (Some(matte), Some(m2)) = (&matte, m2) {
+                            match mattes.get(&matte.mask) {
+                                Some(written) if *written != m2 => {
+                                    refuse(
+                                        out,
+                                        code::MATTE,
+                                        "soft mask /Matte shared by images in different contexts",
+                                    );
+                                    continue;
+                                }
+                                Some(_) => {}
+                                None => {
+                                    let mut mask_dict = matte.dict.clone();
+                                    let values = m2.iter().map(|v| number(*v)).collect();
+                                    mask_dict.insert(key(b"Matte"), Object::Array(values));
+                                    images.edits.push(ImageEdit {
+                                        id: matte.mask,
+                                        dict: mask_dict,
+                                        data: None,
+                                    });
+                                    mattes.insert(matte.mask, m2);
+                                }
+                            }
+                        }
+                        if contains_ref(&old) {
+                            images.removed_refs += 1;
+                        }
+                        dict.insert(key(b"ColorSpace"), device.clone());
+                        dict.remove(b"Decode");
+                        match encoded.filter {
+                            Some(filter) => dict.insert(key(b"Filter"), Object::Name(filter)),
+                            None => dict.remove(b"Filter"),
+                        };
+                        match encoded.parms {
+                            Some(parms) => dict.insert(key(b"DecodeParms"), Object::Dict(parms)),
+                            None => dict.remove(b"DecodeParms"),
+                        };
+                        dict.insert(
+                            key(b"BitsPerComponent"),
+                            Object::Int(i64::from(encoded.bits)),
+                        );
+                        images.bytes = images.bytes.saturating_add(encoded.data.len());
+                        // A colour key (Т16): a 1-bit mask from the source samples; a key
+                        // the renderer cancels is dropped.
+                        if matches!(dict.get(b"Mask"), Some(Object::Array(_))) {
+                            dict.remove(b"Mask");
+                        }
+                        if let Some((width, height, rows)) = mask {
+                            images.bytes = images.bytes.saturating_add(rows.len());
+                            keys.push((images.edits.len(), width, height, rows));
+                        }
+                        images.edits.push(ImageEdit {
+                            id: *id,
+                            dict,
+                            data: Some(Bytes::from(encoded.data)),
+                        });
+                        images.converted += 1;
+                    }
+                    Err((code, why)) => refuse(out, code, &why),
+                }
+            }
+            Kind::No | Kind::Later(_) => {}
+        }
+    }
+    // Mask numbers after every new tint function of `rewrite` (functions are added first).
+    for (at, width, height, rows) in keys {
+        let id = ObjId::new(rewrite.next, 0);
+        rewrite.next += 1;
+        let (dict, data) = mask_stream(width, height, &rows)
+            .map_err(|e| Error::new(code::NOT_READY, format!("mask compression failed: {e}")))?;
+        if let Some(edit) = images.edits.get_mut(at) {
+            edit.dict.insert(Name::new(&b"Mask"[..]), Object::Ref(id));
+        }
+        images.masks.push((id, dict, Bytes::from(data)));
+    }
+    decide_inline(doc, colors, out, &mut images, memory)?;
+    Ok(images)
+}
+
+/// Number object: an integer when whole.
+fn number(v: f64) -> Object {
+    if v.fract() == 0.0 {
+        return Object::Int(v as i64);
+    }
+    ifpdf_model::Real::new(v)
+        .map(Object::Real)
+        .unwrap_or(Object::Int(v.round() as i64))
+}
+
+/// Pre-blended data of image `dict` (event `image`, Т12): its soft mask with `/Matte`, read
+/// in full through `ifpdf-image` (every filter, DCT and JPX included, as the renderer reads
+/// it). A mask shared with an image that is not converted, unreadable or of another size
+/// than the image: `transform.matte`; α over `memory` (4 bytes a pixel): `pdf.limit`.
+fn matte_of(
+    doc: &Document,
+    out: &Collected,
+    image: &Image,
+    dict: &Dict,
+    memory: usize,
+) -> Result<Result<Option<Matte>, Refusal>, Error> {
+    let Some(mask) = dict.get(b"SMask").and_then(Object::as_ref_id) else {
+        return Ok(Ok(None));
+    };
+    let Some(value) = doc.value(mask).ok().flatten() else {
+        return Ok(Ok(None));
+    };
+    let (Some(stream), Some(Object::Array(matte))) =
+        (value.stream(), value.dict().and_then(|d| d.get(b"Matte")))
+    else {
+        return Ok(Ok(None));
+    };
+    let refusal = |why: &str| Ok(Err((code::MATTE, why.to_string())));
+    if out
+        .matte
+        .get(&mask)
+        .is_some_and(|parents| parents.iter().any(|(_, converted)| !converted))
+    {
+        return refusal("soft mask /Matte shared with an image not converted");
+    }
+    let int = |d: &Dict, k: &[u8]| d.get(k).and_then(Object::as_int).unwrap_or(-1);
+    let mask_dict = &stream.dict;
+    let (w, h) = (int(mask_dict, b"Width"), int(mask_dict, b"Height"));
+    if w <= 0 || h <= 0 || w != int(dict, b"Width") || h != int(dict, b"Height") {
+        return refusal("soft mask /Matte of another size than the image");
+    }
+    let bits = int(mask_dict, b"BitsPerComponent");
+    if !matches!(bits, 1 | 2 | 4 | 8 | 16) {
+        return refusal("soft mask /Matte unreadable");
+    }
+    let m: Option<Vec<f64>> = matte.iter().map(object_number).collect();
+    let Some(m) = m else {
+        return refusal("soft mask /Matte unreadable");
+    };
+    let (d0, d1) = match mask_dict.get(b"Decode") {
+        Some(Object::Array(d)) => match (
+            d.first().and_then(object_number),
+            d.get(1).and_then(object_number),
+        ) {
+            (Some(a), Some(b)) => (a, b),
+            _ => return refusal("soft mask /Matte unreadable"),
+        },
+        _ => (0.0, 1.0),
+    };
+    let (w, h) = (w as u64, h as u64);
+    let need = w.saturating_mul(h).saturating_mul(4);
+    if need > memory as u64 {
+        return Err(Error::new(
+            code::LIMIT,
+            format!("soft mask of {need} bytes over the memory limit {memory}"),
+        ));
+    }
+    let budget = u64::try_from(memory).unwrap_or(u64::MAX);
+    let limits = ifpdf_image::Limits {
+        image_bytes: budget,
+        codec_memory: budget,
+    };
+    let mut work = Work::new(memory);
+    let limit_error = |need: u64, limit: u64| {
+        Err(Error::new(
+            code::LIMIT,
+            format!("soft mask limit: need {need}, limit {limit}"),
+        ))
+    };
+    let src = Src::Value(value.clone());
+    let Ok(soft) = ifpdf_image::smask::soft_mask(doc, image, &src) else {
+        return refusal("soft mask /Matte unreadable");
+    };
+    let mut opened = match ifpdf_image::smask::open_smask(doc, &soft, &limits, &mut work) {
+        Ok(opened) => opened,
+        Err(ifpdf_image::Error::Limit { need, limit, .. }) => return limit_error(need, limit),
+        Err(_) => return refusal("soft mask /Matte unreadable"),
+    };
+    let layout = opened.layout();
+    if u64::from(layout.width) != w || u64::from(layout.height) != h || layout.components != 1 {
+        return refusal("soft mask /Matte unreadable");
+    }
+    let bits = i64::from(layout.bits);
+    if !matches!(bits, 1 | 2 | 4 | 8 | 16) {
+        return refusal("soft mask /Matte unreadable");
+    }
+    let row_bytes = layout.row_bytes as u64;
+    let mut bytes = Vec::new();
+    let rows = opened.rows(&mut work, |_, row| {
+        bytes.extend_from_slice(row);
+        Flow::Continue
+    });
+    match rows {
+        Ok(_) => {}
+        Err(ifpdf_image::Error::Limit { need, limit, .. }) => return limit_error(need, limit),
+        Err(_) => return refusal("soft mask /Matte unreadable"),
+    }
+    let max = ((1u32 << bits) - 1) as f64;
+    let mut alpha = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let bit = y * row_bytes * 8 + x * bits as u64;
+            let at = (bit / 8) as usize;
+            let s = match bits {
+                16 => {
+                    let hi = bytes.get(at).copied().unwrap_or(0);
+                    let lo = bytes.get(at + 1).copied().unwrap_or(0);
+                    u32::from(u16::from_be_bytes([hi, lo]))
+                }
+                _ => {
+                    let byte = bytes.get(at).copied().unwrap_or(0);
+                    let shift = 8 - bits as u64 - bit % 8;
+                    (u32::from(byte) >> shift) & ((1u32 << bits) - 1)
+                }
+            };
+            let a = d0 + f64::from(s) / max * (d1 - d0);
+            alpha.push(a.clamp(0.0, 1.0) as f32);
+        }
+    }
+    Ok(Ok(Some(Matte {
+        mask,
+        dict: stream.dict.clone(),
+        m,
+        alpha,
+    })))
+}
+
+fn object_number(object: &Object) -> Option<f64> {
+    match object {
+        Object::Int(i) => Some(*i as f64),
+        Object::Real(r) => Some(r.value()),
+        _ => None,
+    }
+}
+
+/// Image mask stream (§8.9.6.2: `/Decode [0 1]`, 1 is not painted) of `rows`, Flate.
+fn mask_stream(width: u32, height: u32, rows: &[u8]) -> std::io::Result<(Dict, Vec<u8>)> {
+    use std::io::Write as _;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+    encoder.write_all(rows)?;
+    let packed = encoder.finish()?;
+    let name = |n: &[u8]| Object::Name(Name::new(n));
+    let mut dict = Dict::default();
+    dict.insert(Name::new(&b"Type"[..]), name(b"XObject"));
+    dict.insert(Name::new(&b"Subtype"[..]), name(b"Image"));
+    dict.insert(Name::new(&b"Width"[..]), Object::Int(i64::from(width)));
+    dict.insert(Name::new(&b"Height"[..]), Object::Int(i64::from(height)));
+    dict.insert(Name::new(&b"ImageMask"[..]), Object::Bool(true));
+    dict.insert(Name::new(&b"BitsPerComponent"[..]), Object::Int(1));
+    dict.insert(Name::new(&b"Filter"[..]), name(b"FlateDecode"));
+    Ok((dict, packed))
+}
+
+/// Result of one inline image call: new text (`None`: kept) or a refusal.
+type InlineResult = Result<Option<Vec<u8>>, Refusal>;
+
+/// Results of one (span, intent) of [`decide_inline`], one per distinct space.
+type InlineBucket = Vec<(Arc<ColorSpace>, InlineResult)>;
+
+/// Inline images of [`Collected::inline_images`]: the new `BI … EI` text per call into
+/// `images.inline`, refusals into `out`. Calls of one span with the same intent and space
+/// share one result.
+fn decide_inline(
+    doc: &Document,
+    colors: &mut Colors<'_>,
+    out: &mut Collected,
+    images: &mut Images,
+    memory: usize,
+) -> Result<(), Error> {
+    let uses = std::mem::take(&mut out.inline_images);
+    let pdf2 = doc.version().major >= 2;
+    // Keyed by (span, intent), so a hostile stream of many distinct spans stays linear; the
+    // map is only looked up, never iterated, so output order does not depend on it.
+    let mut done: HashMap<(Span, Intent), InlineBucket> = HashMap::new();
+    for used in &uses {
+        let bucket = done.entry((used.span, used.intent)).or_default();
+        let found = bucket
+            .iter()
+            .find(|(space, _)| space.same(&used.space))
+            .map(|(_, result)| result.clone());
+        let result = match found {
+            Some(result) => result,
+            None => {
+                let result = inline_text(colors, used, images, memory, pdf2)?;
+                bucket.push((used.space.clone(), result.clone()));
+                result
+            }
+        };
+        match result {
+            Ok(text) => images.inline.push((used.span, text, used.place.clone())),
+            Err((code, why)) => out.refuse(code, &why, used.place.clone()),
+        }
+    }
+    Ok(())
+}
+
+/// New text of one inline image call (decision 1, step 1.2).
+fn inline_text(
+    colors: &mut Colors<'_>,
+    used: &InlineUse,
+    images: &mut Images,
+    memory: usize,
+    pdf2: bool,
+) -> Result<InlineResult, Error> {
+    let Src::Inline(Object::Dict(dict)) = &used.image.dict else {
+        return Ok(Ok(None));
+    };
+    let Some(data) = used.image.inline_data() else {
+        return Ok(Err((
+            code::NOT_READY,
+            "inline image data unreadable".into(),
+        )));
+    };
+    let model = colors.target.model;
+    let abbreviation = match model {
+        Model::Cmyk => "/CMYK",
+        Model::Rgb => "/RGB",
+        Model::Gray => "/G",
+    };
+    let cs = dict.get(b"CS").or_else(|| dict.get(b"ColorSpace"));
+    let resource = matches!(cs, Some(Object::Name(n)) if !crate::pass::inline_device(n.as_bytes()));
+    match used.kind {
+        Kind::Translate => {
+            let Some(encode) = colors.target.image_encode else {
+                return Ok(Err((
+                    code::IMAGE_ENCODE,
+                    "image without image_encode".into(),
+                )));
+            };
+            let left = memory.saturating_sub(images.bytes);
+            let encoded = match convert(
+                colors,
+                &used.image,
+                &used.space,
+                used.intent,
+                encode,
+                left,
+                None,
+            )? {
+                Ok(converted) => converted.encoded,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            if holds_ei(&encoded.data) {
+                return Ok(Err((code::NOT_READY, "inline image data holds EI".into())));
+            }
+            let cs = (!resource).then(|| abbreviation.as_bytes().to_vec());
+            let text = inline_bytes(dict, cs, Some(&encoded), &encoded.data, pdf2);
+            images.bytes = images.bytes.saturating_add(text.len());
+            images.converted += 1;
+            Ok(Ok(Some(text)))
+        }
+        Kind::Object if matches!(cs, Some(Object::Array(_))) => {
+            let ColorSpace::Indexed { base, hival, .. } = used.space.as_ref() else {
+                return Ok(Ok(None));
+            };
+            if colors.kind(base) != Kind::Translate {
+                return Ok(Ok(None));
+            }
+            let table = match crate::spaces::indexed_cmyk(colors, &used.space, used.intent) {
+                Ok(Ok(table)) => table,
+                Ok(Err(kind)) => return Ok(Err((code::NOT_READY, kind.into()))),
+                Err(message) => return Ok(Err((code::NOT_READY, message))),
+            };
+            let mut array = format!("[/I {abbreviation} {hival} <").into_bytes();
+            for byte in &table {
+                array.extend_from_slice(format!("{byte:02X}").as_bytes());
+            }
+            array.extend_from_slice(b">]");
+            let text = inline_bytes(dict, Some(array), None, data, pdf2);
+            images.bytes = images.bytes.saturating_add(text.len());
+            images.spaces += 1;
+            Ok(Ok(Some(text)))
+        }
+        Kind::Object | Kind::Identity | Kind::GrayDevice => {
+            // The space follows its resource (П1б), the text stays.
+            images.spaces += 1;
+            Ok(Ok(None))
+        }
+        Kind::No | Kind::Later(_) => Ok(Ok(None)),
+    }
+}
+
+/// Encoded data a reader searching for the end of an inline image would cut: a white-space
+/// byte, `EI`, then a boundary byte or the end (our `EI` follows after a newline).
+fn holds_ei(data: &[u8]) -> bool {
+    data.windows(3).enumerate().any(|(at, w)| {
+        matches!(w, [space, b'E', b'I'] if ifpdf_cos::lexer::whitespace(*space))
+            && data
+                .get(at + 3)
+                .is_none_or(|b| ifpdf_cos::lexer::boundary(*b))
+    })
+}
+
+/// `BI … EI` text: keys in their order; `/CS` replaced by `cs` when given; with `encoded`,
+/// `/F`, `/DP`, `/BPC`, `/L` (`/Length`) new and `/D` removed, missing ones appended (`/L`
+/// only in PDF 2.0, §8.9.7: «shall be present on all inline images»); then `ID`, `data`,
+/// a newline and `EI`.
+fn inline_bytes(
+    dict: &Dict,
+    cs: Option<Vec<u8>>,
+    encoded: Option<&Encoded>,
+    data: &[u8],
+    pdf2: bool,
+) -> Vec<u8> {
+    let filter = encoded
+        .and_then(|e| e.filter.as_ref())
+        .map(|f| match f.as_bytes() {
+            b"FlateDecode" => b"/Fl".to_vec(),
+            b"DCTDecode" => b"/DCT".to_vec(),
+            other => name_token(other).into_bytes(),
+        });
+    let parms = encoded.and_then(|e| e.parms.as_ref()).map(|p| {
+        let mut text = Vec::new();
+        object_bytes(&mut text, &Object::Dict(p.clone()));
+        text
+    });
+    let bits = encoded.map(|e| e.bits.to_string().into_bytes());
+    let length = encoded.map(|e| e.data.len().to_string().into_bytes());
+    let mut seen = [false; 4];
+    let mut out = b"BI".to_vec();
+    for (key, value) in dict.iter() {
+        let new: Option<Option<Vec<u8>>> = match (key.as_bytes(), encoded) {
+            (b"CS" | b"ColorSpace", _) => cs.clone().map(Some),
+            (b"F" | b"Filter", Some(_)) => {
+                seen[0] = true;
+                Some(filter.clone())
+            }
+            (b"DP" | b"DecodeParms", Some(_)) => {
+                seen[1] = true;
+                Some(parms.clone())
+            }
+            (b"BPC" | b"BitsPerComponent", Some(_)) => {
+                seen[2] = true;
+                Some(bits.clone())
+            }
+            (b"L" | b"Length", Some(_)) => {
+                seen[3] = true;
+                Some(length.clone())
+            }
+            (b"D" | b"Decode", Some(_)) => Some(None),
+            _ => None,
+        };
+        let text = match new {
+            None => {
+                let mut text = Vec::new();
+                object_bytes(&mut text, value);
+                text
+            }
+            Some(None) => continue,
+            Some(Some(text)) => text,
+        };
+        out.push(b' ');
+        out.extend_from_slice(name_token(key.as_bytes()).as_bytes());
+        out.push(b' ');
+        out.extend_from_slice(&text);
+    }
+    if encoded.is_some() {
+        let appended = [
+            (seen[0], &b"/F"[..], filter),
+            (seen[1], &b"/DP"[..], parms),
+            (seen[2], &b"/BPC"[..], bits),
+            (seen[3] || !pdf2, &b"/L"[..], length),
+        ];
+        for (present, key, value) in appended {
+            if let (false, Some(value)) = (present, value) {
+                out.push(b' ');
+                out.extend_from_slice(key);
+                out.push(b' ');
+                out.extend_from_slice(&value);
+            }
+        }
+    }
+    out.extend_from_slice(b" ID ");
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\nEI");
+    out
+}
+
+/// Content-stream text of a direct value: numbers by their lexeme, strings in hex.
+fn object_bytes(out: &mut Vec<u8>, object: &Object) {
+    match object {
+        Object::Null => out.extend_from_slice(b"null"),
+        Object::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+        Object::Int(i) => out.extend_from_slice(i.to_string().as_bytes()),
+        Object::Real(r) => out.extend_from_slice(r.lexeme()),
+        Object::Str(bytes) => {
+            out.push(b'<');
+            for b in bytes {
+                out.extend_from_slice(format!("{b:02X}").as_bytes());
+            }
+            out.push(b'>');
+        }
+        Object::Name(name) => out.extend_from_slice(name_token(name.as_bytes()).as_bytes()),
+        Object::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b' ');
+                }
+                object_bytes(out, item);
+            }
+            out.push(b']');
+        }
+        Object::Dict(dict) => {
+            out.extend_from_slice(b"<<");
+            for (key, value) in dict.iter() {
+                out.push(b' ');
+                out.extend_from_slice(name_token(key.as_bytes()).as_bytes());
+                out.push(b' ');
+                object_bytes(out, value);
+            }
+            out.extend_from_slice(b" >>");
+        }
+        Object::Ref(id) => out.extend_from_slice(format!("{} {} R", id.num, id.r#gen).as_bytes()),
+    }
+}
+
+/// IJG quality 1–100 → scale of the Annex K tables in percent (libjpeg
+/// `jpeg_quality_scaling`:
+/// <https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/src/jcparam.c>).
+fn dct_scale(quality: u8) -> u16 {
+    let q = u16::from(quality.clamp(1, 100));
+    if q < 50 { 5000 / q } else { 200 - 2 * q }
+}
+
+/// Decoded, converted and encoded data of `image` (an inline one with its data from the
+/// content stream) in `space` at `intent`. `Err`: a limit (`pdf.limit`, the run fails);
+/// `Ok(Err)`: a refusal of this image.
+fn convert(
+    colors: &mut Colors<'_>,
+    image: &Image,
+    space: &Arc<ColorSpace>,
+    intent: Intent,
+    encode: ImageEncode,
+    memory: usize,
+    matte: Option<&Matte>,
+) -> Result<Result<Converted, Refusal>, Error> {
+    let limit = u64::try_from(memory).unwrap_or(u64::MAX);
+    let limits = ifpdf_image::Limits {
+        image_bytes: limit,
+        codec_memory: limit,
+    };
+    let mut work = Work::new(memory);
+    let doc = colors.doc;
+    let mut opened = match ifpdf_image::open(doc, image, image.inline_data(), &limits, &mut work) {
+        Ok(opened) => opened,
+        Err(e) => return image_error(&e),
+    };
+    let layout = opened.layout();
+    let model = colors.target.model;
+    let n = usize::from(layout.components);
+    if n == 0 || n > 4 {
+        return Ok(Err((
+            code::NOT_READY,
+            "image with more than 4 components".to_string(),
+        )));
+    }
+    let bits: u8 = if layout.bits == 16 { 16 } else { 8 };
+    // Т12: m′ by the same conversion, rounded to 5 decimals as written; premultiplication
+    // removed before conversion (c = m + (c′ − m)/α, α > 0) and applied again with m′.
+    let mut matte_out: Option<(Vec<f64>, &[f32], &[f64])> = None;
+    if let Some(matte) = matte {
+        let pixels = u64::from(layout.width) * u64::from(layout.height);
+        if matte.m.len() != n || matte.alpha.len() as u64 != pixels {
+            return Ok(Err((
+                code::MATTE,
+                "soft mask /Matte or size does not fit the image".to_string(),
+            )));
+        }
+        let Ok(plates) = colors.plates(space, &matte.m, intent) else {
+            return Ok(Err((
+                code::NOT_READY,
+                "image color conversion failed".to_string(),
+            )));
+        };
+        let m2: Vec<f64> = plates
+            .iter()
+            .take(model.components())
+            .map(|&p| (f64::from(p) / 65535.0 * 1e5).round() / 1e5)
+            .collect();
+        matte_out = Some((m2, &matte.alpha, &matte.m));
+    }
+    let encode = match encode {
+        ImageEncode::Flate => Encode::Flate,
+        ImageEncode::Dct { quality } => {
+            if bits == 16 {
+                return Ok(Err((
+                    code::IMAGE_ENCODE,
+                    "16-bit image with Dct".to_string(),
+                )));
+            }
+            Encode::Dct(ifpdf_image::encode::Dct {
+                scale: dct_scale(quality),
+                sampling: Subsampling::S444,
+                transform: None,
+            })
+        }
+    };
+    let m = model.components();
+    let shape = Shape {
+        width: layout.width,
+        height: layout.height,
+        components: m as u8,
+        bits,
+        rgb: model == Model::Rgb,
+    };
+    let need = (shape.row_bytes() as u64).saturating_mul(u64::from(layout.height));
+    if need > limit {
+        return Err(Error::new(
+            code::LIMIT,
+            format!("converted image of {need} bytes over the memory limit {limit}"),
+        ));
+    }
+    let mut data: Vec<u8> = Vec::with_capacity(usize::try_from(need).unwrap_or(0));
+    let decode = opened.decode().clone();
+    let pixel = m * usize::from(bits / 8);
+    let mut cache: HashMap<[u32; 4], [u16; 4]> = HashMap::new();
+    let mut values = vec![0f32; n];
+    let mut components = vec![0f64; n];
+    let mut failure = false;
+    let width = layout.width;
+    let key = opened.color_key().cloned();
+    let mask_row = usize::try_from(width.div_ceil(8)).unwrap_or(0);
+    let mut mask: Vec<u8> = Vec::new();
+    let rows = opened.rows(&mut work, |y, row| {
+        if let Some(key) = &key {
+            let start = mask.len();
+            mask.resize(start + mask_row, 0);
+            for x in 0..width {
+                if key.hides(row, x)
+                    && let Some(byte) = mask.get_mut(start + (x / 8) as usize)
+                {
+                    *byte |= 0x80 >> (x % 8);
+                }
+            }
+        }
+        for x in 0..width {
+            decode.numbers(row, x, &mut values);
+            let alpha = matte_out.as_ref().map(|(_, alpha, m)| {
+                let at = u64::from(y) * u64::from(width) + u64::from(x);
+                let a = usize::try_from(at)
+                    .ok()
+                    .and_then(|at| alpha.get(at))
+                    .copied()
+                    .unwrap_or(1.0);
+                for (v, m) in values.iter_mut().zip(m.iter()) {
+                    let m = *m as f32;
+                    *v = if a > 0.0 { m + (*v - m) / a } else { m };
+                }
+                a
+            });
+            let mut key = [0u32; 4];
+            for (k, v) in key.iter_mut().zip(&values) {
+                *k = v.to_bits();
+            }
+            let mut plates = match cache.get(&key) {
+                Some(plates) => *plates,
+                None => {
+                    for (c, v) in components.iter_mut().zip(&values) {
+                        *c = f64::from(*v);
+                    }
+                    let Ok(plates) = colors.plates(space, &components, intent) else {
+                        failure = true;
+                        return Flow::Stop;
+                    };
+                    if cache.len() >= CACHE {
+                        cache.clear();
+                    }
+                    cache.insert(key, plates);
+                    plates
+                }
+            };
+            if let (Some(a), Some((m2, ..))) = (alpha, matte_out.as_ref()) {
+                for (p, m2) in plates.iter_mut().zip(m2) {
+                    let c = f64::from(*p) / 65535.0;
+                    let blended = m2 + f64::from(a) * (c - m2);
+                    *p = (blended.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                }
+            }
+            let bytes = sample_bytes(model, bits, &plates);
+            data.extend_from_slice(bytes.get(..pixel).unwrap_or(&[]));
+        }
+        Flow::Continue
+    });
+    if failure {
+        return Ok(Err((
+            code::NOT_READY,
+            "image color conversion failed".to_string(),
+        )));
+    }
+    if let Err(e) = rows {
+        return image_error(&e);
+    }
+    if data.len() as u64 != need {
+        return Ok(Err((
+            code::NOT_READY,
+            "image data shorter than its size".to_string(),
+        )));
+    }
+    match ifpdf_image::encode::encode(&encode, &shape, &data, &limits) {
+        Ok(encoded) => Ok(Ok(Converted {
+            encoded,
+            mask: key.map(|_| (layout.width, layout.height, mask)),
+            matte: matte_out.map(|(m2, ..)| m2),
+        })),
+        Err(_) => Ok(Err((
+            code::IMAGE_ENCODE,
+            "image compression failed".to_string(),
+        ))),
+    }
+}
+
+/// Samples of one pixel for plates (CMYK) or group values (Gray, RGB) `plates`: the
+/// smallest of the nearest by the renderer's reading, 16 bits big-endian.
+fn sample_bytes(model: Model, bits: u8, plates: &[u16; 4]) -> [u8; 8] {
+    let mut out = [0u8; 8];
+    let mut at = 0;
+    for &v in plates.iter().take(model.components()) {
+        let sixteen = match (model, bits) {
+            (Model::Cmyk, 16) => Some(numbers::sample(v)),
+            (Model::Cmyk, _) => {
+                if let Some(slot) = out.get_mut(at) {
+                    *slot = numbers::table_byte(v);
+                }
+                None
+            }
+            (_, 16) => Some(numbers::unit_sample(v)),
+            _ => {
+                if let Some(slot) = out.get_mut(at) {
+                    *slot = numbers::unit_byte(v);
+                }
+                None
+            }
+        };
+        match sixteen {
+            Some(s) => {
+                if let Some(slot) = out.get_mut(at..at + 2) {
+                    slot.copy_from_slice(&s.to_be_bytes());
+                }
+                at += 2;
+            }
+            None => at += 1,
+        }
+    }
+    out
+}
+
+/// `ifpdf-image` failure: a limit fails the run (`pdf.limit`), other kinds refuse the image.
+fn image_error(error: &ifpdf_image::Error) -> Result<Result<Converted, Refusal>, Error> {
+    match error {
+        ifpdf_image::Error::Limit { need, limit, .. } => Err(Error::new(
+            code::LIMIT,
+            format!("image limit: need {need}, limit {limit}"),
+        )),
+        _ => Ok(Err((code::NOT_READY, "image data unreadable".to_string()))),
+    }
+}

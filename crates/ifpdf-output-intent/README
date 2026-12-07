@@ -1,0 +1,12 @@
+ifpdf-output-intent — правка output intents каталога PDF (бриф S1-45; ISO 32000-1,
+§14.11.5, табл. 365): задать, заменить или убрать output intent без изменения цвета.
+API — ifpdf_output_intent::edit с явными полями (Options); ядро — ifpdf-draw
+(Draw::apply_intent_edit).
+
+Встроенный профиль CMYK движка — ISOcoated_v2_bas.ICC из ifpdf-color
+(ifpdf_color::builtin_cmyk_profile): basICColor, лицензия Zlib, основа — FOGRA39L.
+Источник, SHA-256 и лицензии — crates/ifpdf-color/profiles/README. Своего файла
+профиля в этом крейте нет.
+
+Предупреждение intents.profiles_differ описывает набор после вызова, в том числе без
+изменений (kept, no_match): тогда — набор входа.

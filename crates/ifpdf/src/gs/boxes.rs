@@ -1,0 +1,124 @@
+//! The page box by the keys `-dUse<Box>Box` (brief S1-47, P7, item 1; measurements B, E, Zh, Z —
+//! `measurements.md`). ISO 32000-2 §14.11.2 gives the meaning of the boxes, the choice among
+//! several is
+//! a rule of the gs command line:
+//!
+//! - the named keys are a set ([`super::plan::InputKeys::boxes`]), the order plays no role
+//!   (B);
+//! - on every page, also inside one input (Z), the first by precedence [`ORDER`] of the named ones
+//!   that the page has and whose declared area is not zero (before clamping to MediaBox, E) is
+//!   taken; a box
+//!   whose reading gives an error is also chosen — its error is given by the path of one key (Zh,
+//!   `bad`); if none
+//!   is chosen — MediaBox;
+//! - the lower ones after the chosen one are not read (Zh, `art3`); the chosen one does not
+//!   yield to the next (Zh, `far`, `edge`).
+//!
+//! The predicate 'present and not zero' is the same as in the path of one key on this output:
+//! raster and
+//! proof — [`drawn`] (as `ifpdf-render/src/geometry.rs`), `pdfwrite` — [`declared`]
+//! (as `base()`).
+
+use ifpdf_model::{BoxKind, Page};
+
+use crate::CliError;
+
+/// The precedence of the boxes with several keys (measurement B): Bleed, Trim, Art, Crop.
+pub const ORDER: [(&str, BoxKind); 4] = [
+    ("UseBleedBox", BoxKind::Bleed),
+    ("UseTrimBox", BoxKind::Trim),
+    ("UseArtBox", BoxKind::Art),
+    ("UseCropBox", BoxKind::Crop),
+];
+
+/// The chosen page box: the first by [`ORDER`] of the named `boxes` for which `has`
+/// is true; `None` — MediaBox. `has` is called by precedence up to the first chosen.
+pub fn select(
+    boxes: &[String],
+    mut has: impl FnMut(BoxKind) -> bool,
+) -> Option<(&'static str, BoxKind)> {
+    ORDER
+        .into_iter()
+        .filter(|(name, _)| boxes.iter().any(|b| b == name))
+        .find(|&(_, kind)| has(kind))
+}
+
+/// The box for rendering the page and the key that chose it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Chosen {
+    pub kind: BoxKind,
+    /// The key of the chosen box without `-d`; `None` — the page by MediaBox.
+    pub name: Option<&'static str>,
+}
+
+/// The render box of a page. One named key — the path is as before: the box goes to the render also
+/// when it is not chosen (the render takes MediaBox itself), and `name` — by the same predicate.
+pub fn choose(boxes: &[String], has: impl FnMut(BoxKind) -> bool) -> Chosen {
+    match (select(boxes, has), boxes) {
+        (Some((name, kind)), _) => Chosen {
+            kind,
+            name: Some(name),
+        },
+        (None, [one]) => Chosen {
+            kind: ORDER
+                .into_iter()
+                .find_map(|(name, kind)| (name == one).then_some(kind))
+                .unwrap_or(BoxKind::Media),
+            name: None,
+        },
+        (None, _) => Chosen {
+            kind: BoxKind::Media,
+            name: None,
+        },
+    }
+}
+
+/// The predicate of the raster and the proof — as in the render (`ifpdf-render/src/geometry.rs`):
+/// the box
+/// is present by gs reading and x1 ≠ x2, y1 ≠ y2 after `/UserUnit`; a read error — chosen.
+pub fn drawn(page: &Page<'_>, kind: BoxKind) -> bool {
+    page.gs_box(kind).map_or(true, |read| {
+        read.value.is_some_and(|b| {
+            let [x1, y1, x2, y2] = b.corners.map(|v| v * b.user_unit);
+            x1 != x2 && y1 != y2
+        })
+    })
+}
+
+/// The predicate of `pdfwrite` — as `base()`: the given box is present and x1 ≠ x2, y1 ≠ y2; a read
+/// error — chosen.
+pub fn declared(page: &Page<'_>, kind: BoxKind) -> bool {
+    page.declared(kind).map_or(true, |read| {
+        read.value
+            .is_some_and(|c| c.0[0] != c.0[2] && c.0[1] != c.0[3])
+    })
+}
+
+/// The raster side of the chosen box is not less than a pixel (brief P7, item 1): the size is from
+/// `ifpdf_render::geometry` with the same parameters that go to the render. Side 0 —
+/// `switch.unsupported` with the key name; an error of `geometry` — the path is as before (the
+/// render gives it),
+/// warnings are not printed.
+pub fn side(
+    page: &Page<'_>,
+    options: &ifpdf_render::Options,
+    name: &str,
+    label: &str,
+) -> Result<(), CliError> {
+    match ifpdf_render::geometry(page, options) {
+        Ok(read) if read.value.width == 0 || read.value.height == 0 => {
+            // The resolution the render uses: `-rXxY` when given, else the whole dpi.
+            let at = match options.resolution {
+                Some([x, y]) => format!("{x}x{y}"),
+                None => options.dpi.to_string(),
+            };
+            Err(CliError::new(
+                "switch.unsupported",
+                format!(
+                    "-d{name}: {label}: the box is less than one pixel wide or high at {at} dpi"
+                ),
+            ))
+        }
+        _ => Ok(()),
+    }
+}

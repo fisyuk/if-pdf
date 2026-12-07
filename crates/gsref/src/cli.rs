@@ -1,6 +1,6 @@
 //! Командная строка стенда (бриф S1-13; перенос в библиотеку — бриф S1-14, Р13):
 //! разбор аргументов и прогон. Бинарник `gsref` зовёт [`main`] без своих сторон;
-//! пример `render_stand` крейта `pdfe-render` — со стороной `pdfe`.
+//! пример `render_stand` крейта `ifpdf-render` — со стороной `pdfe`.
 //!
 //! Коды выхода `run` — по худшему итогу, проверка по порядку: 1 — есть «расхождение» или
 //! «отказ стороны»; иначе 7 — «разбор»; 3 — «нет эталона»; 4 — «не умеем»; 5 — «gs
@@ -68,12 +68,12 @@ gsref run  то же + --side preview|dir:R [--engine P] [--out O]
   --spool-max G  spool limit of the stand by bands per process, GB (10⁹), by default 32:
                  over it the outcome is stand.spool
   --resume       продолжить прогон в каталоге --out по его progress.jsonl
-  --side         preview — цветопроба движка if-pdf-engine -difPDFProof (рецепт png16m с
+  --side         preview — цветопроба движка ifpdf -difPDFProof (рецепт png16m с
                  профилями; ключи — dpi, бокс, аннотации, сглаживание --aa; эталон — с картой
                  невстроенных шрифтов движка, его ключ png16m иной, чем у ref, и эталоны
                  строит сам run; при --aa 4 — класс «край сглаживания»);
                  dir:R — файлы R/<sha256 входа>/p<N>-<ключ рецепта>/
-  --engine P     бинарник if-pdf-engine, по умолчанию target/release/if-pdf-engine корня
+  --engine P     бинарник ifpdf, по умолчанию target/release/ifpdf корня
                  workspace
   --out O        каталог отчёта; иначе <кеш>/reports/<side>-<device>-<время>
 
@@ -389,7 +389,7 @@ pub fn main_checkout() -> Result<PathBuf, Error> {
         .ok_or_else(|| args_error("папка git без родителя"))
 }
 
-/// `target/release/if-pdf-engine` корня workspace (`git rev-parse --show-toplevel`).
+/// `target/release/ifpdf` корня workspace (`git rev-parse --show-toplevel`).
 fn default_engine() -> Result<PathBuf, Error> {
     let output = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
@@ -398,10 +398,7 @@ fn default_engine() -> Result<PathBuf, Error> {
     if !output.status.success() {
         return Err(args_error("не в репозитории git: задайте --engine"));
     }
-    Ok(
-        PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
-            .join("target/release/if-pdf-engine"),
-    )
+    Ok(PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()).join("target/release/ifpdf"))
 }
 
 /// Пределы и настройки прогона, меняющие итог (ревью диффа посадки 1 S1-36, Ж2): имя,
@@ -503,7 +500,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
             };
             if !engine.is_file() {
                 return Err(args_error(format!(
-                    "нет {}: соберите `cargo build --release -p pdfe-engine-cli` или задайте --engine",
+                    "нет {}: соберите `cargo build --release -p ifpdf` или задайте --engine",
                     engine.display()
                 )));
             }

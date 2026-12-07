@@ -1,0 +1,1183 @@
+//! Случаи синтетики обводки A3 (бриф S1-24): `research/22` §15 при 72 и 300 dpi (своё
+//! разрешение — в `synthetic.rs` S1-14), строки замеров автора и шага 0 из таблицы
+//! харнеса `ifpdf-raster` (`stroke_table.tsv`, кроме §15), свои семейства Л (обводка) и
+//! П (пунктир). Диапазоны, зёрна и число случаев каждого семейства — здесь; правка
+//! после первой сверки с gs — строкой в `result.md` (бриф A3, «Синтетику нельзя
+//! подогнать»).
+
+use crate::common::{Lcg, Pdf, fmt, gs_number};
+
+/// Случай: вход, разрешения, «черновик».
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub name: String,
+    pub pdf: Vec<u8>,
+    pub dpis: Vec<u32>,
+    /// Рендер «черновиком»: на странице есть неготовое, которое gs не рисует (текст в
+    /// режиме 3, изображение за страницей) или жалоба gs на оператор линии (Г, бриф Р10).
+    pub draft: bool,
+    /// Известное расхождение с gs ([`STANDARD`]).
+    pub standard: Option<Standard>,
+}
+
+/// Известное расхождение с gs (решение Ильи 2026-11-29 «стандарт сильнее gs»;
+/// `docs/tasks/S1-24/measurements.md` §8).
+#[derive(Clone, Debug)]
+pub struct Standard {
+    pub reason: &'static str,
+    /// Вход, на котором gs рисует то, что стандарт велит на исходном.
+    pub gs_input: Equivalent,
+    /// Разрешения, где правило срабатывает; `None` — все разрешения случая.
+    pub dpis: Option<&'static [u32]>,
+}
+
+/// Равносильный вход gs у известного расхождения.
+#[derive(Clone, Debug)]
+pub enum Equivalent {
+    /// Свой файл того же размера (ниже 150 dpi `stroke.rs` добавляет к нему `/SA false`).
+    Bytes(Vec<u8>),
+    /// Контур кусков своей обводки заливкой при 72 dpi (`stroke.rs`, `contour`): случай
+    /// только из обводок одной краской K, без обтравки и допуска `i`.
+    Contour,
+    /// Нет: сверка только счётом `Spent::stroke_gs_differs`.
+    None,
+}
+
+/// Случаи синтетики, где движок по стандарту, а gs иначе: имя, равносильный вход gs
+/// ([`Change`]), разрешения (`None` — все), причина. Остальные случаи —
+/// `stroke_gs_differs` = 0 на входе с явным `/SA false` (`stroke.rs`).
+const SAME: &str = "ISO 32000-1 §8.4.3.6: пунктир мельче порога gs (research/22 §10.2) — \
+                    штрихи; пиксели те же, что у сплошной gs";
+
+/// Равносильный вход gs в [`STANDARD`].
+#[derive(Clone, Copy)]
+enum Change {
+    /// Замена в потоке; пустая — сам случай (правило сработало, пиксели те же).
+    Replace(&'static str, &'static str),
+    /// [`Equivalent::Contour`].
+    Contour,
+    /// [`Equivalent::None`].
+    None,
+}
+
+/// Тонкая ненулевая обводка (ответ координатора 2026-11-29, `review.md`).
+const THIN: &str = "ISO 32000-1 §10.6.4: ненулевая толщина — каждый задетый пиксель; у gs \
+                    тонкий путь (research/22 §4.1, §4.2, §3 п. 6); вход gs — контур кусков \
+                    заливкой";
+
+/// Ревью диффа шагов 4–5 (решения координатора): тонкая ненулевая при подгонке — тонкий
+/// путь, как у gs (ISO 32000-1 §10.6.5), полоса √2 — как у gs: S-Б53, S-Б54 (`/SA true`),
+/// Л-ось-72-S1, Л-стыки-0, S-Г9, S-Г10 — «совпал» с gs напрямую.
+const STANDARD: [(&str, Change, Option<&[u32]>, &str); 42] = [
+    ("S-Ж31", Change::Contour, None, SAME),
+    ("П-порог-72", Change::Contour, None, SAME),
+    ("П-порог-300", Change::Replace("", ""), None, SAME),
+    (
+        "S-Ж32",
+        Change::None,
+        None,
+        "ISO 32000-1 §8.4.3.6: пунктир 0,121 px при 72 dpi — штрихи, у gs сплошная \
+         (research/22 §10.2); подпути штрихов на сетку fixed точно не ложатся",
+    ),
+    (
+        "П-вершина-0",
+        Change::Replace("[2 1 3] 0 d", "[2 1 3 2 1 3] 0 d"),
+        None,
+        "ISO 32000-1 §8.4.3.6: массив по порядку; у gs после промежутка a[0] на вершине — \
+         a[0] вместо a[1] (research/22 §10.3 п. 4); вход — тот же массив дважды",
+    ),
+    ("S-А21", Change::Contour, Some(&[72]), THIN),
+    ("S-А22", Change::Contour, Some(&[72]), THIN),
+    ("S-А23", Change::Contour, Some(&[72]), THIN),
+    ("S-А24", Change::Contour, Some(&[72]), THIN),
+    ("S-А25", Change::Contour, Some(&[72]), THIN),
+    ("S-А26", Change::Contour, Some(&[72]), THIN),
+    ("S-А27", Change::Contour, None, THIN),
+    ("S-А28", Change::Contour, None, THIN),
+    ("S-А29", Change::Contour, None, THIN),
+    ("S-Б47", Change::Contour, Some(&[72]), THIN),
+    ("S-Б48", Change::Contour, Some(&[72]), THIN),
+    ("S-Б49", Change::Contour, Some(&[72]), THIN),
+    ("S-Б50", Change::Contour, Some(&[72]), THIN),
+    ("S-Б51", Change::Contour, Some(&[72]), THIN),
+    ("S-Б52", Change::Contour, None, THIN),
+    ("S-З8", Change::Contour, Some(&[72]), THIN),
+    ("S-З18", Change::Contour, Some(&[72]), THIN),
+    ("S-И5", Change::Contour, Some(&[300]), THIN),
+    ("S-И6", Change::Contour, Some(&[300]), THIN),
+    ("S-И11", Change::Contour, Some(&[300]), THIN),
+    ("Т-Ш3-4", Change::Contour, None, THIN),
+    ("Т-ТЛ-1", Change::Contour, None, THIN),
+    ("Т-ТЛ-2", Change::Contour, None, THIN),
+    ("Л-порог-72", Change::Contour, None, THIN),
+    ("Л-порог-72-пов", Change::Contour, None, THIN),
+    ("Л-порог-150", Change::Contour, None, THIN),
+    ("Л-порог-150-пов", Change::Contour, None, THIN),
+    ("Л-порог-300", Change::Contour, None, THIN),
+    ("Л-порог-300-пов", Change::Contour, None, THIN),
+    ("Л-порог-600", Change::Contour, None, THIN),
+    ("Л-порог-600-пов", Change::Contour, None, THIN),
+    ("Л-ось-72-S0", Change::Contour, None, THIN),
+    ("Л-матр-неравн", Change::Contour, None, THIN),
+    ("Л-матр-выр", Change::Contour, None, THIN),
+    ("Л-матр-почти", Change::Contour, None, THIN),
+    ("Л-поворот-0", Change::Contour, None, THIN),
+    ("Л-поворот-uu", Change::Contour, None, THIN),
+];
+
+/// Расхождение случая `name` с его равносильным входом из `pdf`.
+fn standard(name: &str, pdf: &Pdf) -> Option<Standard> {
+    let (_, change, dpis, reason) = STANDARD.iter().find(|(n, ..)| *n == name)?;
+    let gs_input = match *change {
+        Change::Replace("", _) => Equivalent::Bytes(pdf.bytes()),
+        Change::Replace(from, to) => {
+            let text = String::from_utf8(pdf.content.clone()).unwrap();
+            assert!(text.contains(from), "{name}: нет «{from}»");
+            let mut other = pdf.clone();
+            other.content = text.replace(from, to).into_bytes();
+            Equivalent::Bytes(other.bytes())
+        }
+        Change::Contour => Equivalent::Contour,
+        Change::None => Equivalent::None,
+    };
+    Some(Standard {
+        reason,
+        gs_input,
+        dpis: *dpis,
+    })
+}
+
+/// Все имена [`STANDARD`] — среди случаев (опечатка в списке — ошибка).
+pub fn standard_names() -> impl Iterator<Item = &'static str> {
+    STANDARD.iter().map(|(n, ..)| *n)
+}
+
+/// Зёрна семейств (бриф A3).
+pub const SEED_L: u64 = 0x5124_1a00;
+pub const SEED_P: u64 = 0x5124_9a00;
+
+/// Все случаи по порядку: §15, замеры, замер шага 4, Л, П, «Ст».
+pub fn all() -> Vec<Case> {
+    let mut cases = section15();
+    cases.extend(measured());
+    cases.extend(step4());
+    cases.extend(family_l(SEED_L, "Л"));
+    cases.extend(family_p(SEED_P, "П"));
+    cases.extend(standard_cases());
+    cases.extend(thin_cases());
+    cases
+}
+
+/// Семейство «Ст-тонк»: ненулевая толщина тоньше пикселя при 72 dpi (ISO 32000-1
+/// §10.6.4: каждый задетый пиксель; у gs — тонкий путь, `research/22` §4). Равносильный
+/// вход gs — контур обводки, выписанный здесь вручную заливкой (числа двоичные: при 72 dpi
+/// ложатся на сетку `fixed` точно), без своего обводчика.
+pub fn thin_cases() -> Vec<Case> {
+    // Круг радиуса r четырьмя кривыми Безье (κ = 0,5522847).
+    let circle = |x: f64, y: f64, r: f64| {
+        let k = 0.552_284_7 * r;
+        format!(
+            "{} {y} m {} {} {} {} {x} {} c {} {} {} {} {} {y} c {} {} {} {} {x} {} c {} {} {} \
+             {} {} {y} c h",
+            x + r,
+            x + r,
+            y + k,
+            x + k,
+            y + r,
+            y + r,
+            x - k,
+            y + r,
+            x - r,
+            y + k,
+            x - r,
+            x - r,
+            y - k,
+            x - k,
+            y - r,
+            y - r,
+            x + k,
+            y - r,
+            x + r,
+            y - k,
+            x + r
+        )
+    };
+    let rows = [
+        (
+            "гориз",
+            "0.5 w 0 J 10 20.25 m 50 20.25 l S".to_string(),
+            "10 20 40 0.5 re f".to_string(),
+        ),
+        (
+            "верт-квадрат",
+            "0.25 w 2 J 20.5 10 m 20.5 30 l S".to_string(),
+            "20.375 9.875 0.25 20.25 re f".to_string(),
+        ),
+        (
+            "угол",
+            "0.25 w 0 J 0 j 10 10 m 30 10 l 30 30 l S".to_string(),
+            "10 9.875 m 30.125 9.875 l 30.125 30 l 29.875 30 l 29.875 10.125 l 10 10.125 l h f"
+                .to_string(),
+        ),
+        (
+            "точка",
+            "0.5 w 1 J 20 20.5 m 20 20.5 l S".to_string(),
+            format!("{} f", circle(20.0, 20.5, 0.25)),
+        ),
+    ];
+    rows.into_iter()
+        .map(|(name, stroke, fill)| {
+            let mut pdf = Pdf::new("0 0 60 40", &format!("/S0 gs 0 G {stroke}"));
+            pdf.resources = RESOURCES.into();
+            let mut other = pdf.clone();
+            other.content = format!("0 g {fill}").into_bytes();
+            Case {
+                name: format!("Ст-тонк-{name}"),
+                pdf: pdf.bytes(),
+                dpis: vec![72],
+                draft: false,
+                standard: Some(Standard {
+                    reason: THIN,
+                    gs_input: Equivalent::Bytes(other.bytes()),
+                    dpis: None,
+                }),
+            }
+        })
+        .collect()
+}
+
+// ---------- стандарт сильнее gs: мелкий пунктир ----------
+
+/// Ломаная по осям с двоичными числами: при 72 dpi штрихи ложатся на сетку `fixed`
+/// точно. Вершины — на расстоянии 50 (внутри штриха) и 100 (в промежутке).
+const POLYLINE: [(f64, f64); 4] = [(10.0, 20.0), (60.0, 20.0), (60.0, 70.0), (20.0, 70.0)];
+
+/// Штрихи пунктира `[on off] phase` на [`POLYLINE`] подпутями: тот же рисунок по ISO
+/// 32000-1 §8.4.3.6 (стык — только внутри штриха, концы штрихов — по `J`).
+fn dashes(on: f64, off: f64, phase: f64) -> String {
+    let at = |t: f64| {
+        let mut left = t;
+        for w in POLYLINE.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = (b.0 - a.0).abs() + (b.1 - a.1).abs();
+            if left <= len {
+                let k = left / len;
+                return (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+            }
+            left -= len;
+        }
+        POLYLINE[3]
+    };
+    let vertices = [50.0, 100.0];
+    let total = 140.0;
+    let mut out = String::new();
+    let mut k = 0.0;
+    loop {
+        let start = k * (on + off) - phase;
+        if start >= total {
+            break;
+        }
+        let (a, b) = (start.max(0.0), (start + on).min(total));
+        let p = at(a);
+        out.push_str(&format!("{} {} m ", fmt(p.0), fmt(p.1)));
+        for v in vertices {
+            if a < v && v < b {
+                let q = at(v);
+                out.push_str(&format!("{} {} l ", fmt(q.0), fmt(q.1)));
+            }
+        }
+        let q = at(b);
+        out.push_str(&format!("{} {} l ", fmt(q.0), fmt(q.1)));
+        k += 1.0;
+    }
+    out
+}
+
+/// Семейство «Ст»: пунктир мельче порога gs (§10.2) при 72 dpi. Равносильный вход gs —
+/// те же штрихи подпутями (у них порога нет); итог движка на исходном должен быть равен
+/// итогу gs на нём побайтно.
+pub fn standard_cases() -> Vec<Case> {
+    let path = format!(
+        "{} {} m {} {} l {} {} l {} {} l",
+        POLYLINE[0].0,
+        POLYLINE[0].1,
+        POLYLINE[1].0,
+        POLYLINE[1].1,
+        POLYLINE[2].0,
+        POLYLINE[2].1,
+        POLYLINE[3].0,
+        POLYLINE[3].1
+    );
+    let explicit = dashes(0.25, 0.125, 0.0625);
+    let rows = [
+        ("мелкий-плоский", "/S0 gs 0 G 2 w 0 J 0 j"),
+        ("мелкий-круглый", "/S0 gs 0 G 2 w 1 J 1 j"),
+        ("мелкий-подгонка", "/S1 gs 0 G 2 w 2 J 0 j"),
+        ("мелкий-тонкий", "/S0 gs 0 G 0 w 0 J"),
+    ];
+    rows.into_iter()
+        .map(|(name, head)| {
+            let mut pdf = Pdf::new(
+                "0 0 80 80",
+                &format!("{head} [0.25 0.125] 0.0625 d {path} S"),
+            );
+            pdf.resources = RESOURCES.into();
+            let mut other = pdf.clone();
+            other.content = format!("{head} {explicit}S").into_bytes();
+            Case {
+                name: format!("Ст-{name}"),
+                pdf: pdf.bytes(),
+                dpis: vec![72],
+                draft: false,
+                standard: Some(Standard {
+                    reason: "ISO 32000-1 §8.4.3.6: пунктир мельче порога gs (research/22 \
+                             §10.2) — штрихи; вход gs — штрихи подпутями",
+                    gs_input: Equivalent::Bytes(other.bytes()),
+                    dpis: None,
+                }),
+            }
+        })
+        .collect()
+}
+
+// ---------- research/22 §15 ----------
+
+const CASES22: &str = include_str!("../synthetic/cases22.tsv");
+
+/// Случаи §15 с жалобой gs на операторы линии (`J`, `j` вне кодов, дробный `J`, `d` с
+/// отрицательным элементом или из нулей): без «черновика» — «Илья» (`synthetic.rs`),
+/// здесь — «черновиком».
+const REPAIRS22: [&str; 6] = ["В14", "В15", "Г23", "Ж15", "Ж16", "Ж17"];
+
+/// Размер страницы `0 0 W H` не больше 100 × 100 pt (бриф A3: ещё 72 и 300 dpi).
+fn small(media: &str) -> bool {
+    let v: Vec<f64> = media
+        .split_whitespace()
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    v.len() == 4 && (v[2] - v[0]).abs() <= 100.0 && (v[3] - v[1]).abs() <= 100.0
+}
+
+fn section15() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for line in CASES22.lines().filter(|l| !l.starts_with('#')) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let [name, media, dpi, gstate, content] = cols[..] else {
+            panic!("строка cases22: {line}")
+        };
+        let own: u32 = dpi.parse().unwrap();
+        let repair = REPAIRS22.contains(&name);
+        let mut dpis: Vec<u32> = if small(media) {
+            vec![72, 300]
+        } else {
+            Vec::new()
+        };
+        if repair {
+            dpis.push(own);
+        } else {
+            dpis.retain(|&d| d != own);
+        }
+        dpis.sort_unstable();
+        dpis.dedup();
+        if dpis.is_empty() {
+            continue;
+        }
+        let mut pdf = Pdf::new(media, content);
+        if !gstate.is_empty() {
+            pdf.resources = format!("/ExtGState << /G0 << {gstate} >> >>");
+        }
+        let name = format!("S-{name}");
+        cases.push(Case {
+            standard: standard(&name, &pdf),
+            name,
+            pdf: pdf.bytes(),
+            dpis,
+            draft: repair,
+        });
+    }
+    cases
+}
+
+// ---------- замеры автора и шага 0 (таблица харнеса) ----------
+
+const TABLE: &str = include_str!("../../../ifpdf-raster/tests/stroke_table.tsv");
+
+/// Строки замеров с жалобой gs на оператор линии или ключ ExtGState (Г): рендер
+/// «черновиком» (`measurements.md` §2.5).
+const REPAIRS: [&str; 6] = ["З3-5", "З3-6", "З3-10", "З3-11", "З3-12", "З3-22"];
+
+/// Тело `/G0` по столбцу SA таблицы харнеса (`stroke_table.rs`, `extg`).
+fn extg(sa: &str) -> Option<String> {
+    match sa {
+        "true" | "false" => Some(format!("<< /SA {sa} >>")),
+        _ if sa.starts_with("/FL ") => Some(format!("<< {sa} >>")),
+        _ if sa.starts_with("<<") => Some(sa.to_string()),
+        _ => None,
+    }
+}
+
+fn measured() -> Vec<Case> {
+    let section: Vec<&str> = CASES22
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split('\t').next())
+        .collect();
+    let mut cases = Vec::new();
+    for line in TABLE
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+    {
+        let f: Vec<&str> = line.split('\t').collect();
+        assert_eq!(f.len(), 7, "{line}");
+        let (name, w, h, dpi, sa, ops) = (f[0], f[1], f[2], f[3], f[4], f[5]);
+        if section.contains(&name) {
+            continue;
+        }
+        let g0 = extg(sa);
+        let content = match &g0 {
+            Some(_) => format!("/G0 gs {ops}"),
+            None => ops.to_string(),
+        };
+        let mut pdf = Pdf::new(&format!("0 0 {w} {h}"), &content);
+        if let Some(body) = g0 {
+            pdf.resources = format!("/ExtGState << /G0 {body} >>");
+        }
+        let label = format!("Т-{name}");
+        cases.push(Case {
+            standard: standard(&label, &pdf),
+            name: label,
+            pdf: pdf.bytes(),
+            dpis: vec![dpi.parse().unwrap()],
+            draft: REPAIRS.contains(&name),
+        });
+    }
+    cases
+}
+
+// ---------- замер шага 4: память распознавателя у обводки без краски ----------
+
+/// З7 (`measurements.md`): память распознавателя у обводок, которые ничего не красят.
+/// Пара Б70 (`2.4 w 0 J`, x = 10,95 и 12,95, 72 dpi): сработал ли распознаватель на
+/// второй — видно по столбцу 14. Между ними — вставка; первая обводка — видимая,
+/// `Separation /None` или оверпринт без рисуемых плоскостей (`OP`, OPM 1, `0 0 0 0 K`).
+fn step4() -> Vec<Case> {
+    const A: &str = "0 G 2.4 w 0 J 10.95 25 m 10.95 5 l S ";
+    const B: &str = "0 G 2.4 w 0 J 12.95 25 m 12.95 5 l S";
+    let first = |a: &str| format!("{a}{B}");
+    let between = |insert: &str| format!("{A}{insert}{B}");
+    let rows = [
+        ("видима", first(A)),
+        (
+            "первая-none",
+            first("/NN CS 1 SCN 2.4 w 0 J 10.95 25 m 10.95 5 l S "),
+        ),
+        (
+            "первая-op",
+            first("q /OPt gs 0 0 0 0 K 2.4 w 0 J 10.95 25 m 10.95 5 l S Q "),
+        ),
+        ("точка-на-странице", between("1 J 25 27 m 25 27 l S ")),
+        ("точка-за-страницей", between("1 J -9 -9 m -9 -9 l S ")),
+        ("точка-none", between("/NN CS 1 SCN 1 J 25 27 m 25 27 l S ")),
+        (
+            "точка-op",
+            between("q /OPt gs 0 0 0 0 K 1 J 25 27 m 25 27 l S Q "),
+        ),
+        (
+            "рамка-у-обтравки",
+            between("q 20 20 5 5 re W n 4 w 1 J 26.6 26.6 m 26.6 26.6 l S Q "),
+        ),
+        ("край-0.45", between("4 w 1 J -2.45 20 m -2.45 20 l S ")),
+        ("край-0.5", between("4 w 1 J -2.5 20 m -2.5 20 l S ")),
+        ("квадрат-0.6", between("4 w 2 J -12 20 m -2.6 20 l S ")),
+        (
+            "срез-2.4M",
+            between("4 w 0 J 0 j 2.4 M -14 30 m -4 20 l -14 10 l S "),
+        ),
+        (
+            "срез-1.5M",
+            between("4 w 0 J 0 j 1.5 M -14 30 m -4 20 l -14 10 l S "),
+        ),
+        ("тонкая", between("0 w 1 J 22 27 m 27 27 l S ")),
+        (
+            "отрезок-10M",
+            between("4 w 0 J 0 j 10 M -12 20 m -3 20 l S "),
+        ),
+        (
+            "два-отрезка-10M",
+            between("4 w 0 J 0 j 10 M -20 20 m -12 20 l -3 20 l S "),
+        ),
+        ("re-10M", between("4 w 0 J 0 j 10 M -12 18 9 4 re S ")),
+        (
+            "L-10M",
+            between("4 w 0 J 0 j 10 M -12 16 m -3 16 l -3 20 l -6 20 l -6 24 l -12 24 l h S "),
+        ),
+        (
+            "ромб-10M",
+            between("4 w 0 J 0 j 10 M -7.5 15 m -3 19.5 l -7.5 24 l -12 19.5 l h S "),
+        ),
+        (
+            "кривая-10M",
+            between("4 w 0 J 0 j 10 M -12 20 m -8 21 -5 21 -3 20 c S "),
+        ),
+    ];
+    rows.into_iter()
+        .map(|(name, content)| {
+            // Подгонка — явным `/SA true`: распознаватель §5.4 работает только с ней, а по
+            // умолчанию `/SA` — `false` (ISO 32000-1, табл. 52).
+            let mut pdf = Pdf::new("0 0 30 30", &format!("/SAt gs {content}"));
+            pdf.resources = "/ExtGState << /OPt << /OP true /OPM 1 >> /SAt << /SA true >> >> \
+                 /ColorSpace << /NN [/Separation /None /DeviceGray << /FunctionType 2 \
+                 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>] >>"
+                .into();
+            Case {
+                name: format!("З7-{name}"),
+                pdf: pdf.bytes(),
+                dpis: vec![72],
+                draft: false,
+                standard: None,
+            }
+        })
+        .collect()
+}
+
+// ---------- свои семейства ----------
+
+/// Ресурсы семейств: stroke adjust, допуск, оверпринт, шрифт, плашка.
+const RESOURCES: &str = "/ExtGState << /S0 << /SA false >> /S1 << /SA true >> \
+     /F5 << /FL 5 >> /F0 << /FL 0.2 >> /OPt << /OP true /OPM 1 >> /OPf << /OP false >> >> \
+     /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> \
+     /ColorSpace << /SB [/Separation /SpotB /DeviceCMYK \
+     << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0.6 1 0.1] /N 1 >>] >>";
+
+struct Builder {
+    family: String,
+    cases: Vec<Case>,
+}
+
+impl Builder {
+    fn push(&mut self, name: &str, media: &str, page: &str, content: String, dpis: &[u32]) {
+        self.push_with(name, media, page, content, dpis, false);
+    }
+
+    fn push_with(
+        &mut self,
+        name: &str,
+        media: &str,
+        page: &str,
+        content: String,
+        dpis: &[u32],
+        draft: bool,
+    ) {
+        let mut pdf = Pdf::new(media, &content);
+        pdf.resources = RESOURCES.into();
+        if !page.is_empty() {
+            pdf.page = format!("{} {page}", pdf.page);
+        }
+        let name = format!("{}-{name}", self.family);
+        self.cases.push(Case {
+            standard: standard(&name, &pdf),
+            name,
+            pdf: pdf.bytes(),
+            dpis: dpis.to_vec(),
+            draft,
+        });
+    }
+}
+
+/// Точка в [lo, hi)² с шагом 1/256.
+fn point(rng: &mut Lcg, lo: f64, hi: f64) -> String {
+    format!("{} {}", rng.grid(lo, hi), rng.grid(lo, hi))
+}
+
+/// Ломаная из `n` точек в квадрате [lo, hi).
+fn polyline(rng: &mut Lcg, n: usize, lo: f64, hi: f64) -> String {
+    let mut s = String::new();
+    for i in 0..n {
+        s.push_str(&point(rng, lo, hi));
+        s.push_str(if i == 0 { " m " } else { " l " });
+    }
+    s
+}
+
+fn pick<'a>(rng: &mut Lcg, items: &[&'a str]) -> &'a str {
+    items[rng.below(items.len() as u64) as usize]
+}
+
+/// Окружность из четырёх кривых.
+fn circle(cx: f64, cy: f64, r: f64) -> String {
+    let k = 0.5522847498 * r;
+    format!(
+        "{} {} m {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c {} {} {} {} {} {} c h ",
+        fmt(cx + r),
+        fmt(cy),
+        fmt(cx + r),
+        fmt(cy + k),
+        fmt(cx + k),
+        fmt(cy + r),
+        fmt(cx),
+        fmt(cy + r),
+        fmt(cx - k),
+        fmt(cy + r),
+        fmt(cx - r),
+        fmt(cy + k),
+        fmt(cx - r),
+        fmt(cy),
+        fmt(cx - r),
+        fmt(cy - k),
+        fmt(cx - k),
+        fmt(cy - r),
+        fmt(cx),
+        fmt(cy - r),
+        fmt(cx + k),
+        fmt(cy - r),
+        fmt(cx + r),
+        fmt(cy - k),
+        fmt(cx + r),
+        fmt(cy)
+    )
+}
+
+/// Семейство Л — обводка (бриф A3: не меньше 30 случаев).
+pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
+    let mut rng = Lcg(seed);
+    let mut b = Builder {
+        family: family.into(),
+        cases: Vec::new(),
+    };
+    let caps = ["0 J", "1 J", "2 J", "3 J"];
+    let joins = ["0 j", "1 j", "2 j", "3 j", "4 j"];
+    // 1. Пороги тонкой линии §4.1 при 72/150/300/600 и `0 w`, прямо и с поворотом.
+    let thresholds: [(u32, [&str; 5]); 4] = [
+        (72, ["0.999", "1", "1.001", "0.9999", "0"]),
+        (150, ["0.48", "0.4801", "0.47", "0.49", "0"]),
+        (300, ["0.24", "0.2400001", "0.25", "0.23", "0"]),
+        (600, ["0.12", "0.1201", "0.13", "0.11", "0"]),
+    ];
+    for (dpi, widths) in thresholds {
+        for rotate in [false, true] {
+            let mut c = String::from("0 G ");
+            if rotate {
+                c.push_str("0.96 0.28 -0.28 0.96 14 -6 cm ");
+            }
+            for (k, w) in widths.iter().enumerate() {
+                let y = 6.0 + 12.0 * k as f64;
+                c.push_str(&format!(
+                    "{w} w {} {} {} {} m {} {} l S ",
+                    pick(&mut rng, &caps),
+                    pick(&mut rng, &joins),
+                    rng.grid(2.0, 8.0),
+                    fmt(y),
+                    rng.grid(30.0, 50.0),
+                    fmt(y + rng.below(3) as f64)
+                ));
+                c.push_str(&format!(
+                    "{} {}S ",
+                    pick(&mut rng, &caps),
+                    polyline(&mut rng, 3, 50.0, 78.0)
+                ));
+            }
+            let name = format!("порог-{dpi}{}", if rotate { "-пов" } else { "" });
+            b.push(&name, "0 0 80 70", "", c, &[dpi]);
+        }
+    }
+    // 2. Все `J`, `j` с `M` у порога и в полосе √2: прямой угол и случайные.
+    let miters = [
+        "1",
+        "1.41417",
+        "1.41418",
+        "1.4142",
+        "1.41421356",
+        "1.41424",
+        "2",
+        "10",
+    ];
+    for (k, j) in joins.iter().enumerate() {
+        let mut c = format!("0 G {j} ");
+        for (i, cap) in caps.iter().enumerate() {
+            let x = 6.0 + 22.0 * i as f64;
+            let w = rng.decimal(2.0, 7.0);
+            c.push_str(&format!(
+                "{w} w {cap} {} M {} 8 m {} 24 l {} 24 l S ",
+                pick(&mut rng, &miters),
+                fmt(x),
+                fmt(x),
+                fmt(x + 12.0)
+            ));
+            c.push_str(&format!(
+                "{} w {} M {}S ",
+                rng.decimal(1.0, 6.0),
+                rng.decimal(1.0, 3.0),
+                polyline(&mut rng, 4, 30.0, 90.0)
+            ));
+        }
+        let dpi = [72, 150, 72, 300, 72][k];
+        b.push(&format!("стыки-{k}"), "0 0 96 96", "", c, &[dpi]);
+    }
+    // 3. Осевые и почти осевые линии с `/SA` вкл. и выкл., дробные положения.
+    for (dpi, sa) in [(72, "S1"), (72, "S0"), (300, "S1"), (300, "S0"), (150, "")] {
+        let mut c = if sa.is_empty() {
+            String::from("0 G ")
+        } else {
+            format!("/{sa} gs 0 G ")
+        };
+        for i in 0..8 {
+            let w = rng.decimal(0.6, 4.0);
+            let x = rng.grid(4.0, 56.0);
+            let y = rng.grid(4.0, 56.0);
+            let cap = pick(&mut rng, &caps);
+            let line = match i % 4 {
+                0 => format!("{x} {y} m {x} {} l", rng.grid(30.0, 58.0)),
+                1 => format!("{x} {y} m {} {y} l", rng.grid(30.0, 58.0)),
+                2 => format!(
+                    "{x} {y} m {} {} l",
+                    fmt(x.parse::<f64>().unwrap() + 0.004),
+                    rng.grid(30.0, 58.0)
+                ),
+                _ => format!(
+                    "{x} {y} m {} {y} l",
+                    fmt(x.parse::<f64>().unwrap() + rng.unit() * 0.9)
+                ),
+            };
+            c.push_str(&format!("{w} w {cap} {line} S "));
+        }
+        b.push(&format!("ось-{dpi}-{sa}"), "0 0 60 60", "", c, &[dpi]);
+    }
+    // 4. «Гребёнки» для распознавателя §5.4: касающиеся штрихи `0 J` с заливкой,
+    //    невидимым текстом (`3 Tr`) и встроенным изображением за страницей между ними —
+    //    на странице без прозрачности память не стирается (Б72, З4).
+    let between = [
+        "",
+        "1 0 0 0 k 50 2 3 3 re f ",
+        "BT /F1 8 Tf 3 Tr 50 50 Td (x) Tj ET ",
+        "q 1 0 0 1 -40 -40 cm BI /W 1 /H 1 /BPC 8 /CS /G /F /AHx ID 80> EI Q ",
+    ];
+    for (k, insert) in between.iter().enumerate() {
+        for dir in [false, true] {
+            let dpi = if dir { 72 } else { 100 };
+            // Положения — в пикселях устройства, по образцу Б70 (`2.4 w`, 10,95 и 12,95
+            // при 72 dpi): толщина 2,4 px, шаг 2 px (касание с малым перекрытием, §5.4
+            // пп. 2–3), дробь 0,95 — подгонка §5.2 сдвигает штрих на 0,45 px и рвёт
+            // касание (п. 4), а срабатывание сдвигает дальнюю кромку через границу
+            // пикселя. Правка после первой сверки с gs: при шаге в толщину и случайных
+            // дробях распознаватель не срабатывал или срабатывал невидимо, откаты памяти
+            // семейство не ловило (строка `result.md`).
+            let scale = f64::from(dpi) / 72.0;
+            let w = fmt(2.4 / scale);
+            // Подгонка — явным `/SA true` (`/S1`): по умолчанию `/SA` — `false`.
+            let mut c = format!("/S1 gs 0 G {w} w 0 J ");
+            let x0 = 6.0 + rng.below(6) as f64 + 0.95;
+            for i in 0..6 {
+                let x = (x0 + 2.0 * i as f64) / scale;
+                let (a, z) = if dir { (5.0, 40.0) } else { (40.0, 5.0) };
+                c.push_str(&format!(
+                    "{} {} m {} {} l S {insert}",
+                    fmt(x),
+                    fmt(a),
+                    fmt(x),
+                    fmt(z)
+                ));
+            }
+            // Горизонтальная гребёнка: то же по y устройства (верх страницы 60 pt — у
+            // `research/21` §1.6 строка 0; при 100 dpi смещение верха — в дроби).
+            let y0 = 2.0 + rng.below(4) as f64 + 0.95;
+            for i in 0..4 {
+                let y = 60.0 - (y0 + 2.0 * i as f64) / scale;
+                let (a, z) = if dir { (58.0, 30.0) } else { (30.0, 58.0) };
+                c.push_str(&format!(
+                    "{} {} m {} {} l S {insert}",
+                    fmt(a),
+                    fmt(y),
+                    fmt(z),
+                    fmt(y)
+                ));
+            }
+            // «Черновика» нет: встроенное изображение готово с S1-17 (часть 3), невидимый
+            // текст — с S1-18 (шаг 4).
+            let draft = false;
+            b.push_with(
+                &format!("гребёнка-{k}{}", if dir { "-вверх" } else { "" }),
+                "0 0 60 60",
+                "",
+                c,
+                &[dpi],
+                draft,
+            );
+        }
+    }
+    // 5. Замкнутые подпути с `3 j` и прочими: `h`, `s`, `re`.
+    for k in 0..2 {
+        let mut c = String::from("0 G ");
+        for j in joins {
+            let n = 3 + rng.below(3) as usize;
+            c.push_str(&format!(
+                "{} w {} {j} {}h S ",
+                rng.decimal(1.0, 5.0),
+                pick(&mut rng, &caps),
+                polyline(&mut rng, n, 5.0, 75.0)
+            ));
+        }
+        c.push_str(&format!(
+            "3 j 2 J 4 w {} 30 20 re S 3 j 4 w {}s ",
+            point(&mut rng, 5.0, 40.0),
+            polyline(&mut rng, 4, 40.0, 78.0)
+        ));
+        b.push(&format!("замкн-{k}"), "0 0 80 80", "", c, &[[72, 300][k]]);
+    }
+    // 6. `re` с нулевыми сторонами, все концы, с подгонкой и без.
+    for (k, sa) in ["S1", "S0"].iter().enumerate() {
+        let mut c = format!("/{sa} gs 0 G ");
+        for (i, cap) in caps.iter().enumerate() {
+            let y = fmt(6.0 + 13.0 * i as f64);
+            let w = rng.decimal(1.0, 5.0);
+            c.push_str(&format!(
+                "{w} w {cap} 8 {y} 0 0 re S 20 {y} 0 8 re S 32 {y} 8 0 re S {} {y} 0 0 re S ",
+                rng.grid(46.0, 54.0)
+            ));
+        }
+        b.push(&format!("re0-{k}"), "0 0 60 60", "", c, &[[72, 150][k]]);
+    }
+    // 7. Кривые с широкой линией: окружности, `v`, `y` с `P1 = P0`, `P2 = P3`.
+    for (k, dpi) in [72u32, 150, 300].iter().enumerate() {
+        let mut c = format!("0 G {} ", pick(&mut rng, &joins));
+        c.push_str(&format!(
+            "{} w {} {}S ",
+            rng.decimal(4.0, 14.0),
+            pick(&mut rng, &caps),
+            circle(25.0, 25.0, 12.0 + rng.below(8) as f64)
+        ));
+        let p0 = point(&mut rng, 50.0, 60.0);
+        c.push_str(&format!(
+            "{} w {} {p0} m {p0} {} {} v S ",
+            rng.decimal(3.0, 12.0),
+            pick(&mut rng, &caps),
+            point(&mut rng, 60.0, 90.0),
+            point(&mut rng, 60.0, 90.0)
+        ));
+        let p3 = point(&mut rng, 10.0, 40.0);
+        c.push_str(&format!(
+            "{} w 1 j {} m {} {p3} {p3} y S ",
+            rng.decimal(3.0, 12.0),
+            point(&mut rng, 50.0, 90.0),
+            point(&mut rng, 50.0, 90.0)
+        ));
+        c.push_str(&format!(
+            "{} w 0 j {} m {} {} {} c {} {} {} c S ",
+            rng.decimal(6.0, 16.0),
+            point(&mut rng, 50.0, 90.0),
+            point(&mut rng, 50.0, 90.0),
+            point(&mut rng, 50.0, 90.0),
+            point(&mut rng, 50.0, 90.0),
+            point(&mut rng, 50.0, 90.0),
+            point(&mut rng, 50.0, 90.0),
+            point(&mut rng, 50.0, 90.0)
+        ));
+        b.push(&format!("кривые-{k}"), "0 0 96 96", "", c, &[*dpi]);
+    }
+    // 8. Матрицы: неравномерная, повёрнутая, отражённые, вырожденные и почти.
+    let matrices = [
+        ("неравн", "2 0 0 0.5 0 10 cm"),
+        ("пов", "0.8 0.6 -0.6 0.8 30 0 cm"),
+        ("отр-x", "-1 0 0 1 60 0 cm"),
+        ("отр-y", "1 0 0 -1 0 60 cm"),
+        ("сдвиг", "1 0.2 0 1 0 0 cm"),
+        ("выр", "1 0 0 0 0 30 cm"),
+        ("почти", "1 0 0 0.0001 0 30 cm"),
+        ("неравн-пов", "1.688 0.287 0.023 -0.077 5 40 cm"),
+    ];
+    for (k, (name, m)) in matrices.iter().enumerate() {
+        let mut c = format!("0 G q {m} ");
+        for _ in 0..3 {
+            c.push_str(&format!(
+                "{} w {} {} {}S ",
+                rng.decimal(0.5, 4.0),
+                pick(&mut rng, &caps),
+                pick(&mut rng, &joins),
+                polyline(&mut rng, 3, 5.0, 55.0)
+            ));
+        }
+        c.push_str(&format!("2 w 1 J {}S Q", circle(30.0, 30.0, 10.0)));
+        b.push(
+            &format!("матр-{name}"),
+            "0 0 60 60",
+            "",
+            c,
+            &[[72, 300][k % 2]],
+        );
+    }
+    // 9. `B`, `b`, `B*`, `b*` — заливка и обводка разными цветами.
+    for k in 0..2 {
+        let mut c = String::new();
+        for (i, op) in ["B", "b", "B*", "b*"].iter().enumerate() {
+            let (x, y) = (5.0 + 45.0 * (i % 2) as f64, 5.0 + 45.0 * (i / 2) as f64);
+            c.push_str(&format!(
+                "q 1 0 0 1 {} {} cm 0 0.5 0 0 k 1 0 0 0 K {} w {} {}{op} Q ",
+                fmt(x),
+                fmt(y),
+                rng.decimal(1.0, 5.0),
+                pick(&mut rng, &joins),
+                polyline(&mut rng, 5, 0.0, 40.0)
+            ));
+        }
+        b.push(&format!("B-{k}"), "0 0 96 96", "", c, &[[72, 300][k]]);
+    }
+    // 10. Обтравка `W n` и `W S`.
+    for k in 0..2 {
+        let mut c = String::from("0 G ");
+        c.push_str(&format!(
+            "q {}h W n {} w {} {}S Q ",
+            polyline(&mut rng, 4, 0.0, 60.0),
+            rng.decimal(2.0, 8.0),
+            pick(&mut rng, &caps),
+            polyline(&mut rng, 4, 0.0, 60.0)
+        ));
+        c.push_str(&format!(
+            "q 3 w {}W S {} w {}S Q",
+            polyline(&mut rng, 3, 5.0, 55.0),
+            rng.decimal(4.0, 10.0),
+            polyline(&mut rng, 3, 5.0, 55.0)
+        ));
+        b.push(&format!("обтр-{k}"), "0 0 60 60", "", c, &[[72, 150][k]]);
+    }
+    // 11. `/Rotate` 0/90/180/270 и `/UserUnit`.
+    let pages = [
+        ("0", "/Rotate 0"),
+        ("90", "/Rotate 90"),
+        ("180", "/Rotate 180"),
+        ("270", "/Rotate 270"),
+        ("uu", "/UserUnit 2 /Rotate 90"),
+    ];
+    for (name, keys) in pages {
+        let mut c = String::from("0 G ");
+        for _ in 0..3 {
+            c.push_str(&format!(
+                "{} w {} {} {}S ",
+                rng.decimal(0.0, 5.0),
+                pick(&mut rng, &caps),
+                pick(&mut rng, &joins),
+                polyline(&mut rng, 3, 3.0, 47.0)
+            ));
+        }
+        c.push_str(&format!(
+            "5 w 1 J {} m {} l S 0 w 1 J 20 20.5 m 20 20.5 l S",
+            point(&mut rng, 5.0, 45.0),
+            point(&mut rng, 5.0, 45.0)
+        ));
+        b.push(&format!("поворот-{name}"), "0 0 50 40", keys, c, &[72]);
+    }
+    // 12. Точки у границы страницы.
+    for k in 0..2 {
+        let c = format!(
+            "0 G {} w 1 J 0 0 m 0 0 l S 60 60 m 60 60 l S 0 60 m 0 60 l S 2 J 0 {} m 60 {} l S \
+             0 J {} 0 m {} 60 l S 0 w -5 30 m 65 31 l S",
+            rng.decimal(2.0, 6.0),
+            rng.grid(0.0, 1.0),
+            rng.grid(0.0, 1.0),
+            rng.grid(59.0, 60.0),
+            rng.grid(59.0, 60.0),
+        );
+        b.push(&format!("край-{k}"), "0 0 60 60", "", c, &[[72, 300][k]]);
+    }
+    // 13. Цвет обводки: серый, CMYK, RGB, плашка с оверпринтом (перевод S1-15).
+    for k in 0..2 {
+        let c = format!(
+            "1 0 0 0 k 5 5 50 50 re f 4 w 0.5 G 10 10 m 50 12 l S 0 0.3 0.7 0.1 K 10 20 m 50 22 l S \
+             1 0 0 RG 10 30 m 50 32 l S /OPt gs /SB CS {} SCN 10 40 m 50 42 l S \
+             /OPf gs 0 0 0 1 K 1 j {}S",
+            rng.decimal(0.2, 1.0),
+            polyline(&mut rng, 3, 5.0, 55.0)
+        );
+        b.push(&format!("цвет-{k}"), "0 0 60 60", "", c, &[[72, 150][k]]);
+    }
+    b.cases
+}
+
+/// f32 по чтению gs и запись: первая запись из `candidates`, чьё чтение даёт `want`.
+fn token_for(want: f32, candidates: impl IntoIterator<Item = String>) -> Option<String> {
+    candidates.into_iter().find(|t| gs_number(t) == want)
+}
+
+/// Записи с 9–11 знаками около `v`.
+fn tokens_near(v: f32) -> Vec<String> {
+    let mut out = Vec::new();
+    for digits in [9, 10, 11, 8] {
+        for shift in [0.0, 0.25, -0.25, 0.5, -0.5] {
+            let ulp = f64::from(v) * f64::from(f32::EPSILON);
+            out.push(format!("{:.*}", digits, f64::from(v) + shift * ulp));
+        }
+    }
+    out
+}
+
+/// Порог мелкого пунктира §10.2 при матрице [d 0 0 −d]: пара (сплошная, пунктир) —
+/// соседние f32 элемента и их записи, сплошная по формуле описания (`fma32` в `det`).
+fn small_dash_pair(dpi: u32) -> Option<(String, String)> {
+    let r = (f64::from(dpi) / 72.0) as f32;
+    let det = r.mul_add(-r, -(0f32 * 0f32));
+    let solid = |m: f32| (det.abs() * (m * m)) * 65536.0 < 128f32 * 128f32;
+    let mut m = 0.5f32 / r;
+    for _ in 0..64 {
+        if solid(m) {
+            break;
+        }
+        m = f32::from_bits(m.to_bits() - 1);
+    }
+    while solid(f32::from_bits(m.to_bits() + 1)) {
+        m = f32::from_bits(m.to_bits() + 1);
+    }
+    let next = f32::from_bits(m.to_bits() + 1);
+    Some((
+        token_for(m, tokens_near(m))?,
+        token_for(next, tokens_near(next))?,
+    ))
+}
+
+/// Семейство П — пунктир (бриф A3: не меньше 15 случаев).
+pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
+    let mut rng = Lcg(seed);
+    let mut b = Builder {
+        family: family.into(),
+        cases: Vec::new(),
+    };
+    let caps = ["0 J", "1 J", "2 J", "3 J"];
+    let joins = ["0 j", "1 j", "2 j", "3 j", "4 j"];
+    // 1. Нечётные массивы, нулевые элементы, фазы отрицательные и больше периода.
+    let arrays = [
+        "[3]",
+        "[2 1 3]",
+        "[4 0 2]",
+        "[0 3]",
+        "[1 0 0 3]",
+        "[5 2 2]",
+        "[0.5 1.5 2.5]",
+    ];
+    for k in 0..3 {
+        let mut c = String::from("0 G ");
+        for i in 0..5 {
+            let y = 6.0 + 12.0 * i as f64;
+            let phase = match rng.below(4) {
+                0 => format!("-{}", rng.decimal(0.0, 9.0)),
+                1 => rng.decimal(10.0, 40.0),
+                2 => "0".into(),
+                _ => rng.decimal(0.0, 5.0),
+            };
+            c.push_str(&format!(
+                "{} w {} {} {} {phase} d 4 {} m 30 {} l {} {} l S ",
+                rng.decimal(0.8, 4.0),
+                pick(&mut rng, &caps),
+                pick(&mut rng, &joins),
+                pick(&mut rng, &arrays),
+                fmt(y),
+                fmt(y + rng.below(4) as f64),
+                rng.grid(40.0, 76.0),
+                fmt(y + 3.0)
+            ));
+        }
+        b.push(
+            &format!("массив-{k}"),
+            "0 0 80 66",
+            "",
+            c,
+            &[[72, 150, 300][k]],
+        );
+    }
+    // 2. Порог §10.2 ±1 ulp (элемент массива) при 72 и 300 dpi, `1 w` и `4 w`.
+    for dpi in [72u32, 300] {
+        let (solid, dashed) = small_dash_pair(dpi).expect("записи порога");
+        let mut c = String::from("0 G 0 J ");
+        for (i, m) in [&solid, &dashed, &solid, &dashed].iter().enumerate() {
+            let y = 6.0 + 9.0 * i as f64;
+            c.push_str(&format!(
+                "{} w [{m}] 0 d 3 {} m {} {} l S ",
+                if i < 2 { "1" } else { "0.8" },
+                fmt(y),
+                rng.grid(20.0, 37.0),
+                fmt(y)
+            ));
+        }
+        b.push(&format!("порог-{dpi}"), "0 0 40 40", "", c, &[dpi]);
+    }
+    // 3. Перенос через начало замкнутого подпути: `re`, `h`, `s`.
+    for k in 0..2 {
+        let c = format!(
+            "0 G {} {} w [{} {}] {} d {} 30 20 re S [{} {}] {} d {}h S [{}] 0 d {}s",
+            pick(&mut rng, &joins),
+            rng.decimal(1.0, 4.0),
+            rng.decimal(2.0, 8.0),
+            rng.decimal(1.0, 5.0),
+            rng.decimal(0.0, 6.0),
+            point(&mut rng, 4.0, 20.0),
+            rng.decimal(2.0, 8.0),
+            rng.decimal(1.0, 5.0),
+            rng.decimal(0.0, 12.0),
+            polyline(&mut rng, 4, 30.0, 76.0),
+            rng.decimal(3.0, 9.0),
+            polyline(&mut rng, 3, 4.0, 76.0)
+        );
+        b.push(&format!("замкн-{k}"), "0 0 80 80", "", c, &[[72, 150][k]]);
+    }
+    // 4. Конец промежутка на вершине (ошибка индекса `a[0]`, §10.3 п. 4).
+    for (k, (array, at)) in [("[2 1 3]", 8.0), ("[1 2 3 4]", 3.0), ("[1 2 1 2 3]", 4.0)]
+        .iter()
+        .enumerate()
+    {
+        let y = 10.0 + rng.below(20) as f64;
+        let c = format!(
+            "0 G 2 w {} {array} 0 d 2 {} m {} {} l 40 {} l S 2 {} m {} {} l {} {} l S",
+            pick(&mut rng, &joins),
+            fmt(y),
+            fmt(2.0 + at),
+            fmt(y),
+            fmt(y),
+            fmt(y + 12.0),
+            fmt(2.0 + at),
+            fmt(y + 12.0),
+            fmt(2.0 + at),
+            fmt(y + 30.0)
+        );
+        b.push(&format!("вершина-{k}"), "0 0 44 50", "", c, &[72]);
+    }
+    // 5. Дрейф на длинной линии при 300 и 600 dpi.
+    for dpi in [300u32, 600] {
+        let c = format!(
+            "0 G 0 J 0.5 w [1 1] 0 d 2 10 m 92 10 l S [{} {}] {} d 2 20 m 92 20 l S \
+             0 w [0.5 0.5] 0 d 2 30 m 92 30.1 l S",
+            rng.decimal(0.3, 2.0),
+            rng.decimal(0.3, 2.0),
+            rng.decimal(0.0, 2.0)
+        );
+        b.push(&format!("дрейф-{dpi}"), "0 0 94 40", "", c, &[dpi]);
+    }
+    // 6. Пунктир на кривых.
+    for k in 0..2 {
+        let c = format!(
+            "0 G {} w {} {} [{} {}] {} d {}S [{} {} {}] 0 d {} m {} {} {} c S",
+            rng.decimal(1.0, 6.0),
+            pick(&mut rng, &caps),
+            pick(&mut rng, &joins),
+            rng.decimal(1.0, 9.0),
+            rng.decimal(0.5, 5.0),
+            rng.decimal(0.0, 10.0),
+            circle(30.0, 30.0, 15.0 + rng.below(10) as f64),
+            rng.decimal(0.5, 4.0),
+            rng.decimal(0.0, 3.0),
+            rng.decimal(0.5, 4.0),
+            point(&mut rng, 5.0, 75.0),
+            point(&mut rng, 5.0, 75.0),
+            point(&mut rng, 5.0, 75.0),
+            point(&mut rng, 5.0, 75.0)
+        );
+        b.push(&format!("кривые-{k}"), "0 0 80 80", "", c, &[[72, 300][k]]);
+    }
+    // 7. Тонкий пунктир; нулевые штрихи на высоте k + ½ (§4.3, §10.5).
+    for (k, dpi) in [72u32, 150].iter().enumerate() {
+        let c = format!(
+            "0 G 0 w [2 2] 0 d 2 4 m 38 4 l S [0 2] 0 d 2 10.5 m 38 10.5 l S \
+             [0 2] 1 d 2 16 m 38 16 l S 1 J [0 3] 0 d 2 22.5 m 38 22.5 l S \
+             2 w 0 J [0 4] 0 d 2 30 m 38 30 l S 2 J [0 4] {} d 2 35 m 38 {} l S",
+            rng.decimal(0.0, 3.0),
+            fmt(35.0 + rng.below(3) as f64 * 0.5)
+        );
+        b.push(&format!("тонкий-{k}"), "0 0 40 40", "", c, &[*dpi]);
+    }
+    b.cases
+}

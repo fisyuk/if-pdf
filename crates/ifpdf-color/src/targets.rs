@@ -1,0 +1,379 @@
+//! Цель перевода цвета (бриф S1-20, Р9): пластины, пространство изолированной группы
+//! прозрачности или серый мягкой маски (`research/27` §6.7, §8.3, §11).
+//!
+//! Цель — состояние [`crate::Converter`] ([`crate::Converter::set_target`]); прежние
+//! вызовы S1-15 работают с целью [`Target::Planes`] — поведение побайтно прежнее.
+//!
+//! - **Группа** ([`Target::Process`]): цвет объекта — в пространство группы связью lcms
+//!   цепочки цвета (16 бит, `HIGHRESPRECALC | BLACKPOINTCOMPENSATION`, намерение
+//!   объекта), значение — тем же путём, что у пластин (K, C для запасного и базы
+//!   Indexed); 8 бит буфера — `cv ≫ 8`. Серый (DeviceGray и ICCBased, равный профилю
+//!   серого рецепта) в CMYK-группе — только K кривой серого; в группах RGB и Gray —
+//!   связью (замер шага 3, правило 11). Плашка — в свой канал путём T, процессные
+//!   каналы объекта-плашки — белое модели группы.
+//! - **Маска** ([`Target::MaskGray`]): Device-профили маски по числу компонент
+//!   (`crate::mask`), Separation и DeviceN — всегда через запасное, путём C.
+//! - **Вложенная изолированная группа с `/CS` в маске** ([`Target::Process`] со
+//!   служебным пространством, [`GroupSpace::mask`]): буфер — служебный профиль маски по
+//!   числу компонент `/CS`, цвет — связью служебных профилей, при закрытии буфер
+//!   переводится в серый маски (`research/27` §18.3 п. 5).
+//! - **Буфер группы** в пространство родителя и группа страницы в пластины —
+//!   [`BufferConvert`]: Relative + BPC, вход ×257, выход ⌊(o·65281 + 2²³) / 2²⁴⌋
+//!   (правило 10 `measurements.md`); 16-битный буфер (S1-30) — связь 16-битными
+//!   форматами как есть ([`BufferConvert::convert16`]).
+//!
+//! Связи между профилями рецепта — константы набора профилей (вне счёта страницы,
+//! как связи умолчания S1-15); связь с профилем из файла — в счёт `links` и кеш
+//! страницы с пределами S1-15 (решение координатора по промежуточному ревью шага 3,
+//! п. 1).
+
+use std::sync::Arc;
+
+use crate::convert::Loaded;
+use crate::link::Model;
+
+/// The colour conversion target.
+#[derive(Clone, Debug, Default)]
+pub enum Target {
+    /// The plates (S1-15 behaviour).
+    #[default]
+    Planes,
+    /// The space of an isolated group: the process channels of the space model, then the page spot
+    /// colourants.
+    Process(GroupSpace),
+    /// The gray of a soft mask: one value (plane 0).
+    MaskGray,
+}
+
+impl Target {
+    /// The target is the buffer of a soft mask or of a group nested in it: there are no spot
+    /// colourants, the sources go by internal profiles (`research/27` §18.3 items 2, 4, 5).
+    pub fn in_mask(&self) -> bool {
+        match self {
+            Target::MaskGray => true,
+            Target::Process(group) => group.is_mask(),
+            Target::Planes => false,
+        }
+    }
+}
+
+/// The profile of the buffer space: the recipe profile, the output one, or the profile of a file
+/// stream.
+#[derive(Clone, Debug)]
+pub struct GroupSpace {
+    pub(crate) kind: SpaceKind,
+    /// The space is CIE-based for ISO 32000-2 §11.7.2 (S1-50 C10): an ICCBased `/CS` whose
+    /// profile is not the output's, or, by rule (c), the CIE-based space of an ancestor.
+    pub(crate) cie: bool,
+    /// The `/CS` is DeviceGray, DeviceRGB or DeviceCMYK (§11.7.2 (c)).
+    pub(crate) device: bool,
+    /// The nearest CIE-based space among this group and its ancestors by number of
+    /// components (Gray, RGB, CMYK): the space of a Device object of that count (§11.7.2 (b)).
+    pub(crate) near: [Option<SpaceKind>; 3],
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum SpaceKind {
+    /// Профиль серого рецепта.
+    Gray,
+    /// Профиль RGB рецепта.
+    Rgb,
+    /// Профиль CMYK рецепта (не равный выходному).
+    Cmyk,
+    /// Профиль устройства: пластины (CMYK) или устройство RGB или серого (бриф S1-71,
+    /// Р1) — модель профиля устройства.
+    Output(Model),
+    /// Профиль потока ICCBased: байты не равны ни одному профилю рецепта.
+    File(Arc<Loaded>),
+    /// Служебный профиль маски (серый, RGB, CMYK): буфер изолированной группы с `/CS`
+    /// внутри мягкой маски (`research/27` §18.3 п. 5).
+    Mask(Model),
+}
+
+impl GroupSpace {
+    /// The plate space (a CMYK device).
+    pub fn output() -> GroupSpace {
+        GroupSpace::device(Model::Cmyk)
+    }
+
+    /// The device space of the model `model` (brief S1-71, R1): CMYK is the plates, RGB and gray
+    /// are an RGB or gray device buffer. The device space of the converter is
+    /// [`crate::Converter::output_space`]; Lab is gray.
+    pub fn device(model: Model) -> GroupSpace {
+        let model = if model == Model::Lab {
+            Model::Gray
+        } else {
+            model
+        };
+        GroupSpace::of(SpaceKind::Output(model))
+    }
+
+    /// The internal mask space of the model `model` (gray, RGB, CMYK; Lab is gray): a mask buffer
+    /// is gray, a nested isolated group with `/CS` is by the number of components.
+    pub fn mask(model: Model) -> GroupSpace {
+        let model = if model == Model::Lab {
+            Model::Gray
+        } else {
+            model
+        };
+        GroupSpace::of(SpaceKind::Mask(model))
+    }
+
+    /// A space of kind `kind`, neither CIE-based nor Device, without ancestors.
+    pub(crate) fn of(kind: SpaceKind) -> GroupSpace {
+        GroupSpace {
+            kind,
+            cie: false,
+            device: false,
+            near: Default::default(),
+        }
+    }
+
+    /// The place of a Gray, RGB or CMYK model in [`GroupSpace::near`]; Lab has none.
+    pub(crate) fn slot(model: Model) -> Option<usize> {
+        match model {
+            Model::Gray => Some(0),
+            Model::Rgb => Some(1),
+            Model::Cmyk => Some(2),
+            Model::Lab => None,
+        }
+    }
+
+    /// The nearest CIE-based space with the components of `model` among this group and its
+    /// ancestors (§11.7.2 (b)).
+    pub(crate) fn near(&self, model: Model) -> Option<&SpaceKind> {
+        GroupSpace::slot(model).and_then(|slot| self.near.get(slot)?.as_ref())
+    }
+
+    /// This group's space under the parent buffer space `parent` (ISO 32000-2 §11.7.2, S1-50
+    /// C10): a Device `/CS` with the components of a CIE-based ancestor takes the nearest
+    /// such space (rule (c)); the nearest CIE-based spaces are inherited from `parent`, this
+    /// one first. `true` — rule (c) changed the space. Soft masks are outside (b) and (c).
+    pub(crate) fn within(mut self, parent: Option<&GroupSpace>) -> (GroupSpace, bool) {
+        let inherited = parent
+            .filter(|parent| !parent.is_mask())
+            .map(|parent| parent.near.clone())
+            .unwrap_or_default();
+        let mut changed = false;
+        if self.device
+            && !self.is_mask()
+            && let Some(slot) = GroupSpace::slot(self.model())
+            && let Some(Some(kind)) = inherited.get(slot)
+        {
+            self.kind = kind.clone();
+            self.cie = true;
+            self.device = false;
+            changed = true;
+        }
+        self.near = inherited;
+        if self.cie
+            && let Some(slot) = GroupSpace::slot(self.model())
+            && let Some(near) = self.near.get_mut(slot)
+        {
+            *near = Some(self.kind.clone());
+        }
+        (self, changed)
+    }
+
+    pub fn model(&self) -> Model {
+        match &self.kind {
+            SpaceKind::Gray => Model::Gray,
+            SpaceKind::Rgb => Model::Rgb,
+            SpaceKind::Cmyk => Model::Cmyk,
+            SpaceKind::Output(model) => *model,
+            SpaceKind::File(loaded) => loaded.model(),
+            SpaceKind::Mask(model) => *model,
+        }
+    }
+
+    /// Process channels: 1, 3 or 4.
+    pub fn channels(&self) -> usize {
+        self.model().channels()
+    }
+
+    /// The channels are additive (RGB, gray): white is 255.
+    pub fn additive(&self) -> bool {
+        self.model() != Model::Cmyk
+    }
+
+    /// One profile for gs: the same kind, for file profiles byte-equal bytes (`research/23` §4.1).
+    pub fn same(&self, other: &GroupSpace) -> bool {
+        match (&self.kind, &other.kind) {
+            (SpaceKind::Gray, SpaceKind::Gray)
+            | (SpaceKind::Rgb, SpaceKind::Rgb)
+            | (SpaceKind::Cmyk, SpaceKind::Cmyk) => true,
+            (SpaceKind::Output(a), SpaceKind::Output(b)) => a == b,
+            (SpaceKind::File(a), SpaceKind::File(b)) => a.bytes() == b.bytes(),
+            (SpaceKind::Mask(a), SpaceKind::Mask(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// The device space: the plates or the buffer of an RGB or gray device.
+    pub fn is_output(&self) -> bool {
+        matches!(self.kind, SpaceKind::Output(_))
+    }
+
+    /// The plate space (a CMYK device): the process channels are the device channels, the
+    /// colourants are the plates.
+    pub fn is_plates(&self) -> bool {
+        matches!(self.kind, SpaceKind::Output(Model::Cmyk))
+    }
+
+    /// The buffer of an RGB or gray device (brief S1-71, R1): additive, without spot colourants; 8
+    /// bits by rounding ([`crate::quant::device_eight`]).
+    pub fn is_device_additive(&self) -> bool {
+        matches!(self.kind, SpaceKind::Output(Model::Rgb | Model::Gray))
+    }
+
+    /// The internal mask space.
+    pub fn is_mask(&self) -> bool {
+        matches!(self.kind, SpaceKind::Mask(_))
+    }
+}
+
+/// The buffer conversion between spaces (§6.7, §11): the identity for one profile, otherwise a
+/// 16-bit Relative + BPC link: for an 8-bit buffer with ×257 at the input and reduction at the
+/// output, for a 16-bit one as it is.
+#[derive(Clone)]
+pub struct BufferConvert {
+    pub(crate) link: Option<Arc<ifpdf_icc::Transform>>,
+    /// A DeviceGray buffer into CMYK (brief S1-50, part 1; ISO 32000-2 §10.3.2 → §10.4.2.3): C = M
+    /// = Y = 0, K = 1 − g by the sample, without a link.
+    pub(crate) gray_k: bool,
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+}
+
+impl std::fmt::Debug for BufferConvert {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BufferConvert")
+            .field("identity", &self.is_identity())
+            .field("gray_k", &self.gray_k)
+            .field("from", &self.from)
+            .field("to", &self.to)
+            .finish()
+    }
+}
+
+impl BufferConvert {
+    /// The channels at the input and at the output.
+    pub fn channels(&self) -> (usize, usize) {
+        (self.from, self.to)
+    }
+
+    /// The identity: one profile.
+    pub fn is_identity(&self) -> bool {
+        self.link.is_none() && !self.gray_k
+    }
+
+    /// Converts pixels: `src` is by `from` values per point (gray and RGB as they are, CMYK is a
+    /// colourant), `dst` is by `to`; the working buffers are the caller's.
+    pub fn convert(
+        &self,
+        src: &[u8],
+        dst: &mut [u8],
+        wide: &mut Vec<u16>,
+        out: &mut Vec<u16>,
+    ) -> Result<(), &'static str> {
+        if self.gray_k {
+            // 8 бит: K = 255 − b (путь K от f32(1 − b/255) даёт то же).
+            if dst.len() != 4 * src.len() {
+                return Err("lengths of the gray and CMYK buffers differ");
+            }
+            for (d, &b) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src) {
+                *d = [0, 0, 0, 255 - b];
+            }
+            return Ok(());
+        }
+        let Some(link) = &self.link else {
+            if src.len() != dst.len() {
+                return Err("lengths of the identity link buffers differ");
+            }
+            dst.copy_from_slice(src);
+            return Ok(());
+        };
+        wide.clear();
+        wide.extend(src.iter().map(|&v| crate::group::widen(v)));
+        out.clear();
+        out.resize(dst.len(), 0);
+        link.apply(wide, out)
+            .map_err(|_| "group buffer link failed")?;
+        for (d, &o) in dst.iter_mut().zip(out.iter()) {
+            *d = crate::group::narrow(o);
+        }
+        Ok(())
+    }
+
+    /// Converts the pixels of a 16-bit buffer (brief S1-30, R2; `research/27` §19.10): the same
+    /// link by 16-bit formats as they are, without ×257 at the input and without reduction at the
+    /// output. `src` is by `from` values per point, `dst` is by `to`.
+    pub fn convert16(&self, src: &[u16], dst: &mut [u16]) -> Result<(), &'static str> {
+        if self.gray_k {
+            // 16 бит: K — путь K от f32(1 − b/65535), как у `0 0 0 (1−g) k` (не 65535 − b:
+            // путь K не тождествен; бриф S1-50, М5 ревьюера).
+            if dst.len() != 4 * src.len() {
+                return Err("lengths of the gray and CMYK buffers differ");
+            }
+            for (d, &b) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src) {
+                let k = crate::quant::unit(1.0 - f32::from(b) / 65535.0);
+                *d = [0, 0, 0, crate::quant::path_k(k)];
+            }
+            return Ok(());
+        }
+        let Some(link) = &self.link else {
+            if src.len() != dst.len() {
+                return Err("lengths of the identity link buffers differ");
+            }
+            dst.copy_from_slice(src);
+            return Ok(());
+        };
+        link.apply(src, dst).map_err(|_| "group buffer link failed")
+    }
+}
+
+/// Whether the page group colour space turns the compositor on by itself (S1-50 C9;
+/// ISO 32000-2 §11.4.7: the page is a transparency group; Table 145, `CS`: the page group is
+/// in effect isolated and its colour space "shall therefore be honoured"; DECISIONS
+/// 2026-12-03). `space` is the page group colour space ([`ifpdf_content::Outcome::page_cs`]),
+/// `options` the colour options of the output it is compared with. It composes when it is not
+/// the output: DeviceGray, DeviceRGB, an ICCBased Gray, RGB or CMYK space whose group space
+/// ([`crate::Converter::group_space`]) is not the output, DeviceCMYK only with `/DefaultCMYK`
+/// in the page resources (Table 145, §8.6.5.6). Spaces outside Table 145 or without a group
+/// model (CalRGB, CalGray, Lab, Indexed, Separation, DeviceN, Pattern, an ICCBased Lab profile)
+/// and no space do not. A converter that cannot be built decides `false`, as the census check
+/// of ICCBased spaces does. The one decision of the render (`ifpdf-render`) and of the
+/// `Blend::Keep` keep-black correction of `ifpdf-transform`.
+pub fn page_group_composes(
+    doc: &ifpdf_model::Document,
+    page: &ifpdf_model::Page<'_>,
+    space: Option<&ifpdf_content::ColorSpace>,
+    options: &crate::Options,
+) -> Result<bool, crate::Error> {
+    use ifpdf_content::ColorSpace;
+    let Some(space) = space else {
+        return Ok(false);
+    };
+    match space {
+        ColorSpace::DeviceCMYK => {
+            let found = page
+                .resources()
+                .lookup(ifpdf_model::Category::ColorSpace, b"DefaultCMYK")
+                .map_err(crate::Error::Pdf)?;
+            Ok(found.value.is_some())
+        }
+        ColorSpace::DeviceGray | ColorSpace::DeviceRGB | ColorSpace::IccBased { .. } => {
+            let no_planes = crate::Planes::default();
+            let Ok(mut converter) = crate::Converter::new(doc, &no_planes, options) else {
+                return Ok(false);
+            };
+            Ok(converter
+                .group_space(space)?
+                .is_ok_and(|group| !group.is_output()))
+        }
+        _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests;

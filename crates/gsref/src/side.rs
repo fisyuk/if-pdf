@@ -1,4 +1,4 @@
-//! Сравниваемая сторона (бриф, Р7): цветопроба движка (`if-pdf-engine -difPDFProof`, бриф
+//! Сравниваемая сторона (бриф, Р7): цветопроба движка (`ifpdf -difPDFProof`, бриф
 //! S1-47, П5а; до неё — превью бинарника продукта, до S1-21 — Hayro) или готовые файлы в
 //! формате `dir` (Р6).
 use std::fs::{self, File};
@@ -287,15 +287,15 @@ fn rgb_rendered(image: PngImage) -> Result<Rendered, Refusal> {
 
 // ---------- preview ----------
 
-/// Цветопроба движка через его бинарник (бриф S1-47, П5а, Р8): `if-pdf-engine -q
+/// Цветопроба движка через его бинарник (бриф S1-47, П5а, Р8): `ifpdf -q
 /// -sDEVICE=png16m -difPDFProof -dFirstPage=N -dLastPage=N -r<dpi> [-dUse<Box>Box]
 /// [-dShowAnnots=false] -dTextAlphaBits=<aa> -dGraphicsAlphaBits=<aa> -o p.png <вход>`.
 /// Цветопроба даёт RGB: рецепт — `png16m` (с `simulate` или без: наложение симулируется
 /// всегда) и профили набора (она переводит цвет встроенным набором движка — те же файлы,
-/// что `crates/pdfe-color/profiles/gsref.txt`). Отказ `render.not_ready` — «не умеем» с
+/// что `crates/ifpdf-color/profiles/gsref.txt`). Отказ `render.not_ready` — «не умеем» с
 /// текстом отказа, прочие — отказ стороны с кодом.
 pub struct Preview {
-    /// Бинарник `if-pdf-engine`.
+    /// Бинарник `ifpdf`.
     pub engine: PathBuf,
     /// Папка для временных папок вызова (`<кеш>/tmp`).
     pub scratch: PathBuf,
@@ -389,8 +389,8 @@ impl Preview {
                     detail: String::new(),
                 }
             }
-            Some((code, text)) => failed(code, format!("if-pdf-engine: {status}: {text}")),
-            None => failed("side.exit", format!("if-pdf-engine: {status}")),
+            Some((code, text)) => failed(code, format!("ifpdf: {status}: {text}")),
+            None => failed("side.exit", format!("ifpdf: {status}")),
         }
     }
 
@@ -411,7 +411,7 @@ impl Preview {
             .map_err(|e| failed("side.io", format!("{}: {e}", self.engine.display())))?;
         let status = crate::gs::wait(&mut child, started, self.timeout)
             .map_err(io)?
-            .ok_or_else(|| failed("side.timeout", "if-pdf-engine не уложился в таймаут"))?;
+            .ok_or_else(|| failed("side.timeout", "ifpdf не уложился в таймаут"))?;
         if !status.success() {
             let text = fs::read_to_string(tmp.join("stderr")).unwrap_or_default();
             return Err(Self::refusal(&text, &status.to_string(), &path, page));
@@ -430,14 +430,14 @@ impl Side for Preview {
         if recipe.device != Device::Png16m {
             return Err(failed(
                 "side.kind",
-                "цветопроба `if-pdf-engine -difPDFProof` даёт RGB: нужен рецепт png16m",
+                "цветопроба `ifpdf -difPDFProof` даёт RGB: нужен рецепт png16m",
             ));
         }
         if recipe.profiles.is_none() {
             return Err(failed(
                 "side.profiles",
-                "цветопроба `if-pdf-engine -difPDFProof` переводит цвет набором движка: нужен \
-                 рецепт с профилями (--profiles crates/pdfe-color/profiles/gsref.txt)",
+                "цветопроба `ifpdf -difPDFProof` переводит цвет набором движка: нужен \
+                 рецепт с профилями (--profiles crates/ifpdf-color/profiles/gsref.txt)",
             ));
         }
         let n = self.counter.fetch_add(1, Ordering::Relaxed);

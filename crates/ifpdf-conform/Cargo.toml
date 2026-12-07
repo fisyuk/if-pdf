@@ -1,0 +1,26 @@
+[package]
+name = "ifpdf-conform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Checking PDF against a standard and keeping conformance (PDF/X, PDF/A): rules, report, verdict, PDF and XMP dates; veraPDF harness for tests"
+
+[features]
+# Обвязка veraPDF и игрушечный набор правил для тестов (бриф S1-53, Р7, П1а шаг 4).
+testing = ["dep:roxmltree", "dep:sha2"]
+
+[dependencies]
+ifpdf-info = { path = "../ifpdf-info" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-xmp = { path = "../ifpdf-xmp" }
+roxmltree = { version = "0.21.2", optional = true }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = { version = "0.11", optional = true }
+
+[dev-dependencies]
+ifpdf-conform = { path = ".", features = ["testing"] }
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
+serde_json = "1"

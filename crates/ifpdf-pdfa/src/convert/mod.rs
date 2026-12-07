@@ -1,0 +1,672 @@
+//! Conversion to PDF/A level B (S1-60 design, Principle (д)–(з), "API", П4а; S1-60-P3b D3).
+//!
+//! [`convert`] edits the document in memory and never writes a claim: R0 checks the input
+//! by the target part, the plan refuses before any edit, then the steps run, each in its
+//! own `Document::batch`, and R1 checks the result. [`write`](crate::write) writes the
+//! file, with the claim when R1 allows it.
+//!
+//! Steps of this landing: the earlier `pdfaid` is dropped, the XMP packet is written anew
+//! from its model (T105; a packet from `/Info` when there is none; part 1 brings `/Info` and
+//! XMP together, S1-60 Т18), the `date` field, the other `Fix` steps (embedded files, key
+//! edits of one object, LZW streams, actions of unknown type, part 1 `CIDSet`, one profile
+//! stream, optional content), the fields `output_intent` and `device_defaults`, and last
+//! the rewrite by value of live objects with byte violations. Removals and the fields of
+//! neighbours are class `Cannot` until their landing.
+mod actions;
+mod annotations;
+mod cidset;
+mod fields;
+mod files;
+mod intents;
+mod keys;
+mod layers;
+mod lzw;
+mod plan;
+mod removals;
+mod schemas;
+mod shadings;
+pub(crate) mod xmp;
+
+use ifpdf_conform::{Date, Error, Limits, Note, Options, Part, Report, Verdict};
+use ifpdf_cos::ErrorKind;
+use ifpdf_model::{Batch, Document};
+
+pub use fields::{DeviceDefaults, FIELD, PdfaIntent};
+pub use plan::Item;
+
+/// The target is not a part of PDF/A-1, -2 or -3 (S1-86, D8: part 4 is not a target).
+pub const TARGET: &str = "pdfa.target";
+/// The input is PDF 2.0 (S1-60 T5).
+pub const VERSION: &str = "pdfa.version";
+/// The input is signed (S1-60 T16).
+pub const SIGNED: &str = "pdfa.signed";
+/// The input claims PDF/X (S1-60 T26).
+pub const OTHER_CLAIM: &str = "pdfa.other_claim";
+/// The file cannot conform under the policy.
+pub const CANNOT_CONFORM: &str = "pdfa.cannot_conform";
+/// Warning: a violation kept under `Keep`.
+pub const KEPT: &str = "pdfa.kept";
+/// Warning: an object removed under `Remove`.
+pub const REMOVED: &str = "pdfa.removed";
+/// Warning: a `Fix` step ran, by kind with its number of objects.
+pub const FIXED: &str = "pdfa.fixed";
+/// Warning: the converted file gets no claim.
+pub const NO_CLAIM: &str = "pdfa.no_claim";
+/// Warning: the earlier claim named another part.
+pub const PART_CHANGED: &str = "pdfa.part_changed";
+/// Warning: the earlier claim named another conformance level.
+pub const LEVEL_CHANGED: &str = "pdfa.level_changed";
+
+/// What to do with what is not always fixed (S1-60 design, Principle (d)); the gs value of
+/// `-dPDFACompatibilityPolicy` in brackets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Policy {
+    /// (0) Violations of classes `Remove` and `Cannot` stay (`pdfa.kept`); the file gets the
+    /// claim only if R1 allows it, else `pdfa.no_claim`.
+    Keep,
+    /// (1) Class `Remove` is removed (`pdfa.removed`); class `Cannot` refuses on the plan.
+    Remove,
+    /// (2) Classes `Remove` and `Cannot` refuse on the plan.
+    Fail,
+}
+
+/// The conversion target (S1-60 design, "API").
+#[derive(Clone, Debug)]
+pub struct PdfaTarget {
+    /// A part of PDF/A-1, -2 or -3 at any level ([`A1B`](crate::A1B), [`A2A`](crate::A2A),
+    /// [`A2U`](crate::A2U), …); else `pdfa.target`. A level A or U target converts what level
+    /// B converts and claims the level only where R1 has no level finding (S1-86, D8, D9).
+    pub part: &'static Part,
+    /// Required: there is no default.
+    pub policy: Policy,
+    /// The PDF/A output intent written where the file has none or a broken one and a rule
+    /// of class `P:output_intent` needs it (S1-60 T62).
+    pub output_intent: Option<PdfaIntent>,
+    /// `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` for streams painting with device
+    /// colour no output intent allows (S1-60 T10, T11).
+    pub device_defaults: Option<DeviceDefaults>,
+    /// `/ModDate`, `xmp:ModifyDate`, `xmp:MetadataDate`; `None` leaves the dates as they are.
+    pub date: Option<Date>,
+    /// Transparency flattening (S1-59) for the part 1 rules of class `P:flatten`
+    /// (S1-60-P3b T109): `max_channels` is taken down to the part limit (8 for part 1, 32
+    /// for parts 2 and 3) and `force` gets the part 1 pages with a `/S /Transparency` group
+    /// (S1-60 T12). The raster is DeviceCMYK or DeviceN: without a fitting output intent
+    /// R1 keeps the claim back.
+    pub flatten: Option<ifpdf_flatten::Flatten>,
+    /// Embedding of the fonts the engine substitutes (S1-58) for the rules of class
+    /// `P:fonts`, as the caller gives it.
+    pub fonts: Option<ifpdf_font::embed::Embed>,
+}
+
+/// A step that ran, with its number of objects.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Step {
+    pub kind: &'static str,
+    pub objects: usize,
+}
+
+/// The outcome of [`convert`].
+#[derive(Clone, Debug)]
+pub struct Converted {
+    pub part: &'static Part,
+    pub policy: Policy,
+    /// R0: the input by the target part.
+    pub before: Report,
+    /// R1: the document after the steps (R0 when nothing changed).
+    pub after: Report,
+    /// The input already conforms and claims the part: the document is not changed.
+    pub unchanged: bool,
+    pub fixed: Vec<Step>,
+    pub removed: Vec<Step>,
+    /// Violations kept under `Keep` and what else keeps R1 from the claim.
+    pub kept: Vec<Item>,
+    /// R1 allows the claim (S1-60 design, Principle (e)).
+    pub claimable: bool,
+    pub warnings: Vec<Note>,
+}
+
+/// Number of a target part.
+fn target(part: &'static Part) -> Result<u8, Error> {
+    let targets = [
+        &crate::A1A,
+        &crate::A1B,
+        &crate::A2A,
+        &crate::A2B,
+        &crate::A2U,
+        &crate::A3A,
+        &crate::A3B,
+        &crate::A3U,
+    ];
+    if !targets.iter().any(|target| **target == *part) {
+        return Err(Error::new(
+            TARGET,
+            format!(
+                "{} is not a target: PDF/A-1a, -1b, -2a, -2b, -2u, -3a, -3b, -3u",
+                part.name
+            ),
+        ));
+    }
+    crate::parts::number(part).ok_or_else(|| Error::new(TARGET, part.name))
+}
+
+/// `claim` counts as claiming the target `part`. Level A or U target: the same part number
+/// and a level the target's identification rule accepts (S1-86, D8; D2: `A` under a U
+/// target). Level B target: the same part, as before S1-86 (T1 of the S1-60 design: an A
+/// or U claim is replaced by `B`, which R1 has checked).
+fn claims_target(part: &Part, claim: &Part) -> bool {
+    let level = crate::parts::conformance(part);
+    if level == crate::parts::Conformance::B {
+        return claim == part;
+    }
+    crate::parts::number(claim) == crate::parts::number(part)
+        && crate::parts::accepts(level, crate::parts::conformance(claim))
+}
+
+/// Level letter of a part name: `PDF/A-2b` → `b`.
+fn level(part: &Part) -> Option<char> {
+    part.name.chars().last()
+}
+
+/// A step in its own transaction; a set error comes back as itself.
+pub(crate) fn batch<T>(
+    doc: &mut Document,
+    f: impl FnOnce(&mut Batch<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let mut failure = None;
+    let result = doc.batch(|batch| match f(batch) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => {
+            failure = Some(error);
+            Err(ifpdf_model::Error::new(
+                ErrorKind::Argument,
+                "conversion step failed",
+            ))
+        }
+    });
+    match (result, failure) {
+        (_, Some(error)) => Err(error),
+        (Ok(Some(value)), None) => Ok(value),
+        (Ok(None), None) => Err(Error::new(CANNOT_CONFORM, "conversion step gave no value")),
+        (Err(error), None) => Err(error.into()),
+    }
+}
+
+/// The `flatten` field (T109): the part limit on channels, part 1 pages with a
+/// transparency group forced; the number of pages flattened.
+fn flatten_field(
+    doc: &mut Document,
+    flatten: &ifpdf_flatten::Flatten,
+    number: u8,
+) -> Result<usize, Error> {
+    let mut order = flatten.clone();
+    order.max_channels = order.max_channels.min(if number == 1 { 8 } else { 32 });
+    if number == 1 {
+        for page in 1..=doc.page_count() {
+            let grouped = match doc.page(page) {
+                Some(Ok(read)) => read.dict().get(b"Group").is_some_and(|group| {
+                    let group = match group {
+                        ifpdf_cos::Object::Ref(id) => match doc.get(*id) {
+                            Ok(Some(parsed)) => match &parsed.body {
+                                ifpdf_cos::Body::Object(object) => object.clone(),
+                                ifpdf_cos::Body::Stream(_) => ifpdf_cos::Object::Null,
+                            },
+                            _ => ifpdf_cos::Object::Null,
+                        },
+                        other => other.clone(),
+                    };
+                    matches!(&group, ifpdf_cos::Object::Dict(dict)
+                        if dict.get(b"S").and_then(|s| s.as_name()) == Some(b"Transparency".as_slice()))
+                }),
+                _ => false,
+            };
+            let index = u32::try_from(page - 1).unwrap_or(u32::MAX);
+            if grouped && !order.force.contains(&index) {
+                order.force.push(index);
+            }
+        }
+    }
+    let limits = ifpdf_flatten::Limits::for_dpi(order.dpi);
+    let report = ifpdf_flatten::flatten(doc, &order, &limits).map_err(|error| {
+        Error::new(
+            fields::FIELD,
+            format!("flatten: {}: {}", error.code, error.text),
+        )
+    })?;
+    Ok(report.pages.len())
+}
+
+/// Convert the document to `target.part` in memory (S1-60 design, Principle (z)). A refusal
+/// on the plan leaves the document as it was; an error after the plan leaves it edited, and
+/// the caller does not write it. The claim is written only by [`write`](crate::write).
+///
+/// # Examples
+///
+/// ```no_run
+/// use ifpdf_model::{Bytes, Document, Limits};
+/// use ifpdf_pdfa::{PdfaTarget, Policy};
+///
+/// let bytes = std::fs::read("input.pdf")?;
+/// let mut doc = Document::open(Bytes::from(bytes), &Limits::default())?;
+/// let target = PdfaTarget {
+///     part: &ifpdf_pdfa::A2B,
+///     policy: Policy::Keep,
+///     output_intent: None,
+///     device_defaults: None,
+///     date: None,
+///     flatten: None,
+///     fonts: None,
+/// };
+/// let converted = ifpdf_pdfa::convert(&mut doc, &target, &ifpdf_conform::Limits::default())?;
+/// for note in &converted.warnings {
+///     eprintln!("Warning: {}: {}", note.code, note.text);
+/// }
+/// println!("write adds the claim: {}", converted.claimable);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn convert(
+    doc: &mut Document,
+    target: &PdfaTarget,
+    limits: &Limits,
+) -> Result<Converted, Error> {
+    let part = target.part;
+    let number = self::target(part)?;
+    let options = Options {
+        part: Some(part),
+        limits: *limits,
+    };
+    // 1. R0.
+    let before = crate::check(doc, &options)?;
+    let claimed = before
+        .claims
+        .iter()
+        .any(|claim| claims_target(part, claim.part));
+    if before.verdict == Verdict::Conforms && claimed {
+        // A signed input is refused also when there is nothing to change (S1-60 Т16).
+        plan::signed(doc)?;
+        return Ok(Converted {
+            part,
+            policy: target.policy,
+            after: before.clone(),
+            before,
+            unchanged: true,
+            fixed: Vec::new(),
+            removed: Vec::new(),
+            kept: Vec::new(),
+            claimable: true,
+            warnings: Vec::new(),
+        });
+    }
+    // 2. The plan: refusals before any edit.
+    plan::refusals(doc, limits)?;
+    let checked = fields::check(target, number)?;
+    let plan = plan::plan(doc, &before, number, target, &checked, limits)?;
+    let mut warnings = plan.kept.clone();
+    let mut fixed = Vec::new();
+    let mut removed = Vec::new();
+    // 3. The earlier claim is dropped.
+    for claim in &before.claims {
+        batch(doc, |batch| crate::claim::drop_pdfaid(batch, claim))?;
+        if crate::parts::number(claim.part) != Some(number) {
+            warnings.push(Note {
+                code: PART_CHANGED,
+                text: format!("the claim {} is dropped for {}", claim.part.name, part.name),
+            });
+        } else if level(claim.part) != level(part) {
+            warnings.push(Note {
+                code: LEVEL_CHANGED,
+                text: format!("the claim {} is dropped for {}", claim.part.name, part.name),
+            });
+        }
+    }
+    // 4. Fields of neighbour tasks: flattening first, embedding last (S1-60 design,
+    // Principle (з) step 4).
+    if plan.flatten
+        && let Some(flatten) = &target.flatten
+    {
+        let pages = flatten_field(doc, flatten, number)?;
+        fixed.push(Step {
+            kind: "flatten",
+            objects: pages,
+        });
+    }
+    if plan.fonts
+        && let Some(embed) = &target.fonts
+    {
+        let report = ifpdf_font::embed::run(doc, embed, &ifpdf_font::embed::Limits::default())
+            .map_err(|error| {
+                Error::new(
+                    fields::FIELD,
+                    format!("fonts: {}: {}", error.code, error.text),
+                )
+            })?;
+        fixed.push(Step {
+            kind: "fonts",
+            objects: report.embedded.len(),
+        });
+    }
+    // 7. `Fix` steps: XMP, the byte rewrite last. The state is read again: dropping the
+    // claim changed the packet.
+    let state = if before.claims.is_empty() {
+        plan.state.clone()
+    } else {
+        xmp::state(doc)
+    };
+    let writable = !matches!(state, xmp::State::Outside { .. })
+        && (target.policy == Policy::Remove || !matches!(state, xmp::State::Broken { .. }));
+    let dated = target.date.is_some() && writable;
+    if (plan.catalog || dated) && writable {
+        let gone: Vec<schemas::Description> = plan
+            .schemas
+            .iter()
+            .map(|(description, _)| *description)
+            .collect();
+        let edits = xmp::Edits {
+            reconcile: plan.reconcile || matches!(state, xmp::State::Missing),
+            date: target.date.as_ref(),
+            claim: None,
+            drop: &plan.drop,
+            schemas: &gone,
+        };
+        let info = batch(doc, |batch| {
+            xmp::rewrite_catalog(batch, &state, number == 1, &edits)
+        })?;
+        if let xmp::State::Broken { reason, .. } = &state {
+            removed.push(Step {
+                kind: "xmp",
+                objects: 1,
+            });
+            warnings.push(Note {
+                code: REMOVED,
+                text: format!("the catalog XMP packet is written anew from /Info: {reason}"),
+            });
+        } else {
+            fixed.push(Step {
+                kind: "xmp",
+                objects: 1,
+            });
+        }
+        if info {
+            fixed.push(Step {
+                kind: "info",
+                objects: 1,
+            });
+        }
+        if !plan.schemas.is_empty() {
+            for (_, text) in &plan.schemas {
+                warnings.push(Note {
+                    code: REMOVED,
+                    text: text.clone(),
+                });
+            }
+            removed.push(Step {
+                kind: "xmp_descriptions",
+                objects: plan.schemas.len(),
+            });
+        }
+        if !plan.drop.is_empty() {
+            for (uri, name) in &plan.drop {
+                warnings.push(Note {
+                    code: REMOVED,
+                    text: format!(
+                        "XMP property {name} ({uri}) removed: no description, or a value \
+                         outside its type"
+                    ),
+                });
+            }
+            removed.push(Step {
+                kind: "xmp_properties",
+                objects: plan.drop.len(),
+            });
+        }
+    }
+    if !plan.other.is_empty() {
+        let mut count = 0;
+        for &id in &plan.other {
+            if let xmp::State::Within { packet, .. } = xmp::other_state(doc, id) {
+                batch(doc, |batch| xmp::rewrite_other(batch, id, &packet))?;
+                count += 1;
+            }
+        }
+        fixed.push(Step {
+            kind: "xmp_other",
+            objects: count,
+        });
+    }
+    if !plan.files.is_empty() {
+        let objects = batch(doc, |batch| files::run(batch, &plan.files))?;
+        fixed.push(Step {
+            kind: "files",
+            objects,
+        });
+    }
+    // Fields: the intent first, then one profile stream for every intent; `/Default*`
+    // before the key edits, which copy an inherited `/Resources` into its page.
+    let mut profile = plan.profile;
+    if let Some(intent) = target.output_intent.as_ref().filter(|_| plan.intent) {
+        if fields::run_intent(doc, intent)? {
+            fixed.push(Step {
+                kind: "output_intent",
+                objects: 1,
+            });
+        }
+        profile = intents::shared(doc, limits).ok();
+    }
+    if let Some(defaults) = target.device_defaults.as_ref()
+        && !plan.defaults.is_empty()
+    {
+        let objects = batch(doc, |batch| {
+            fields::run_defaults(batch, &plan.defaults, defaults)
+        })?;
+        fixed.push(Step {
+            kind: "device_defaults",
+            objects,
+        });
+    }
+    if !plan.keys.is_empty() {
+        let objects = batch(doc, |batch| keys::run(batch, &plan.keys))?;
+        fixed.push(Step {
+            kind: "keys",
+            objects,
+        });
+    }
+    if !plan.lzw.is_empty() {
+        let objects = batch(doc, |batch| lzw::run(batch, &plan.lzw, limits))?;
+        fixed.push(Step {
+            kind: "lzw",
+            objects,
+        });
+    }
+    // Annotations of class `Remove` (rows 36–39, 48; T107), before the walk of the actions.
+    if target.policy == Policy::Remove && !plan.annots.is_empty() {
+        let (gone, links) = annotations::run(doc, &plan.annots)?;
+        let mut note = |text: String| {
+            warnings.push(Note {
+                code: REMOVED,
+                text,
+            });
+        };
+        for id in &gone {
+            note(format!("annotation {} {} removed", id.num, id.r#gen));
+        }
+        for id in links.fields.iter().filter(|id| !gone.contains(id)) {
+            note(format!(
+                "form field {} {} removed: every widget of it is removed",
+                id.num, id.r#gen
+            ));
+        }
+        for id in &links.popup_keys {
+            note(format!(
+                "/Popup removed from object {} {}",
+                id.num, id.r#gen
+            ));
+        }
+        if links.acroform_removed {
+            note("/AcroForm removed: no form field is left".to_owned());
+        }
+        for warning in &links.warnings {
+            note(format!("{}: {}", warning.code, warning.text));
+        }
+        if !gone.is_empty() {
+            removed.push(Step {
+                kind: "annotations",
+                objects: gone.len(),
+            });
+        }
+    }
+    // Actions of a type ISO 32000-1 does not define (Т23): on every converted file.
+    let pages: Vec<_> = (1..=doc.page_count())
+        .filter_map(|number| doc.page(number)?.ok()?.id())
+        .collect();
+    // Under `Remove` also the actions ISO 19005 bans (class `Remove`, row 42).
+    let banned = (target.policy == Policy::Remove && plan.banned).then_some(number);
+    let objects = batch(doc, |batch| actions::run(batch, &pages, banned))?;
+    if !objects.is_empty() {
+        let step = Step {
+            kind: "actions",
+            objects: objects.len(),
+        };
+        if banned.is_some() {
+            for id in &objects {
+                warnings.push(Note {
+                    code: REMOVED,
+                    text: format!("actions removed from object {} {}", id.num, id.r#gen),
+                });
+            }
+            removed.push(step);
+        } else {
+            fixed.push(step);
+        }
+    }
+    // Keys of class `Remove` (rows 9, 40, 43, 49, 50, 51).
+    if target.policy == Policy::Remove && !plan.cuts.is_empty() {
+        let cut = batch(doc, |batch| removals::run(batch, &plan.cuts))?;
+        for (id, keys) in &cut {
+            warnings.push(Note {
+                code: REMOVED,
+                text: format!(
+                    "{} removed from object {} {}",
+                    keys.join(", "),
+                    id.num,
+                    id.r#gen
+                ),
+            });
+        }
+        removed.push(Step {
+            kind: "keys",
+            objects: cut.len(),
+        });
+    }
+    if !plan.cid_sets.is_empty() {
+        let objects = batch(doc, |batch| cidset::run(batch, &plan.cid_sets))?;
+        fixed.push(Step {
+            kind: "cid_set",
+            objects,
+        });
+    }
+    if let Some(profile) = profile {
+        let objects = batch(doc, |batch| intents::run(batch, profile))?;
+        if objects > 0 || plan.profile.is_some() {
+            fixed.push(Step {
+                kind: "profile",
+                objects,
+            });
+        }
+    }
+    let states = target.policy == Policy::Remove && plan.layer_states;
+    if plan.layers || states {
+        // The check that could not walk `/Order` (6.9-3 unchecked) names no OCG to add.
+        let what = layers::Order {
+            names: plan.layers,
+            order: !before
+                .unchecked
+                .iter()
+                .any(|item| item.rule.ends_with(":6.9-3")),
+            states,
+        };
+        let (objects, cut) = batch(doc, |batch| layers::run(batch, what, limits))?;
+        if plan.layers {
+            fixed.push(Step {
+                kind: "layers",
+                objects,
+            });
+        }
+        if states {
+            warnings.push(Note {
+                code: REMOVED,
+                text: format!("/AS removed from {cut} direct optional content configurations"),
+            });
+            removed.push(Step {
+                kind: "layer_states",
+                objects: cut,
+            });
+        }
+    }
+    // Shadings of shading patterns under a `/Default*` (T132): on every converted file.
+    let (objects, shading_blocked) = shadings::run(doc, number)?;
+    if objects > 0 {
+        fixed.push(Step {
+            kind: "shadings",
+            objects,
+        });
+    }
+    let changed: std::collections::BTreeSet<_> = doc.store().changed().collect();
+    let bytes: Vec<_> = plan
+        .bytes
+        .iter()
+        .copied()
+        .filter(|id| !changed.contains(id))
+        .collect();
+    if !bytes.is_empty() {
+        batch(doc, |batch| {
+            for &id in &bytes {
+                batch.edit(id, |_| Ok(()))?;
+            }
+            Ok(())
+        })?;
+        fixed.push(Step {
+            kind: "bytes",
+            objects: bytes.len(),
+        });
+    }
+    for step in &fixed {
+        warnings.push(Note {
+            code: FIXED,
+            text: format!("{}: {} object(s)", step.kind, step.objects),
+        });
+    }
+    // 8. R1 and claimability.
+    let after = crate::check(doc, &options)?;
+    let mut blockers = plan::blockers(doc, &after, number);
+    blockers.extend(shading_blocked);
+    let claimable = blockers.is_empty() && !matches!(state, xmp::State::Outside { .. });
+    let mut kept = plan.cannot.clone();
+    if target.policy == Policy::Keep {
+        kept.extend(plan.remove.iter().cloned());
+    }
+    for item in blockers {
+        if !kept.contains(&item) {
+            kept.push(item);
+        }
+    }
+    if !claimable {
+        if target.policy != Policy::Keep {
+            return Err(plan::cannot_conform(&kept));
+        }
+        warnings.push(Note {
+            code: NO_CLAIM,
+            text: format!("the file is written without the {} claim", part.name),
+        });
+    }
+    Ok(Converted {
+        part,
+        policy: target.policy,
+        before,
+        after,
+        unchanged: false,
+        fixed,
+        removed,
+        kept,
+        claimable,
+        warnings,
+    })
+}

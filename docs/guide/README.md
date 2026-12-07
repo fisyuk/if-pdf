@@ -8,7 +8,7 @@
   names, BigTIFF, profiles in files, and when the output is the same bytes.
 - [Command line](cli.md): the two ways in, examples, how switches are treated, exit
   codes and messages.
-- [Command-line help](cli-help.txt): the full text of `if-pdf-engine -h`, generated
+- [Command-line help](cli-help.txt): the full text of `ifpdf -h`, generated
   from the code.
 - [Diagnostic codes](codes.md): every error and warning code with when it is raised
   and what to do.

@@ -14,7 +14,7 @@ use crate::inks;
 use crate::{Error, Recipe};
 
 /// Служебные строки gs: не говорят о файле. Образец — `SERVICE` стенда S1-10
-/// (`crates/pdfe-cos/examples/gs_stand.rs`); из строк `GPL Ghostscript` служебна только
+/// (`crates/ifpdf-cos/examples/gs_stand.rs`); из строк `GPL Ghostscript` служебна только
 /// шапка `GPL Ghostscript <версия> (<дата>)` — см. [`is_service`].
 ///
 /// `libpng warning: keyword truncated` (бриф S1-21, Р13): `png16m` пишет путь

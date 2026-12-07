@@ -1,0 +1,442 @@
+//! A7 (бриф S1-16): пределы, бомбы, память. `#[ignore]`, release, по одному:
+//!
+//! ```sh
+//! cargo test --release -p ifpdf-separate --test bombs --no-run
+//! /usr/bin/time -l <бинарник> --ignored --exact <тест> --nocapture
+//! ```
+//!
+//! Счётный `#[global_allocator]`, как S1-14 A5: `realloc` — `alloc(new)`, затем
+//! `dealloc(old)`. Пик ≤ K × (наибольшая `Spent::memory` рендера + память и распакованное
+//! интерпретатора + 2 × наибольшая пластина + выходы) + C. Память C кодера JPEG этот
+//! распределитель не видит — её проверяет RSS снаружи.
+#![allow(unsafe_code)]
+
+mod util;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use ifpdf_separate::Limits;
+use util::*;
+
+/// Множитель и запас формулы пика (бриф A7; начальные).
+const K: u64 = 3;
+const C: u64 = 16 << 20;
+
+struct Counting;
+
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn grow(size: usize) {
+    let now = CURRENT.fetch_add(size, Ordering::Relaxed) + size;
+    PEAK.fetch_max(now, Ordering::Relaxed);
+}
+
+// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — атомарные.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: тот же `layout`, что у вызывающего.
+        let p = unsafe { System.alloc(layout) };
+        if !p.is_null() {
+            grow(layout.size());
+        }
+        p
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: тот же `layout`, что у вызывающего.
+        let p = unsafe { System.alloc_zeroed(layout) };
+        if !p.is_null() {
+            grow(layout.size());
+        }
+        p
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        unsafe { System.dealloc(ptr, layout) };
+        CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        let p = unsafe { System.realloc(ptr, layout, new_size) };
+        if !p.is_null() {
+            grow(new_size);
+            CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
+        }
+        p
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Бомбы — по одной: счётчик пика общий.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+/// Прогон с пиком сверх памяти до него и временем.
+fn measured(limits: Limits, options: sep::Options, pdf: &[u8]) -> (Run, u64, f64) {
+    let engine = engine_with(limits);
+    let base = CURRENT.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let started = Instant::now();
+    let run = run(&engine, options, pdf);
+    let seconds = started.elapsed().as_secs_f64();
+    let peak = PEAK.load(Ordering::Relaxed).saturating_sub(base) as u64;
+    (run, peak, seconds)
+}
+
+/// Слагаемые формулы пика одной страницы: оценка рендера, интерпретатор, пластина.
+struct Bound {
+    render: u64,
+    content: u64,
+    plate: u64,
+}
+
+/// Рендер страницы `number` вне замера: его `Spent::memory`, память и распакованное
+/// интерпретатора, наибольшая пластина.
+fn bound_of(pdf: &[u8], number: usize, dpi: u32, bits16: bool) -> Bound {
+    let doc =
+        ifpdf_model::Document::open(ifpdf_model::Bytes::from(pdf.to_vec()), &Default::default())
+            .unwrap();
+    let page = doc.page(number).unwrap().unwrap();
+    let mut options = ifpdf_render::Options::new(dpi);
+    if bits16 {
+        options.bits = ifpdf_render::Bits::Sixteen;
+    }
+    let (result, spent, content) = ifpdf_render::render_measured(&doc, &page, &options);
+    let plates = result.unwrap().plates;
+    let plate = u64::from(plates.width) * u64::from(plates.height) * if bits16 { 2 } else { 1 };
+    Bound {
+        render: spent.memory,
+        content: content.memory as u64 + content.decoded as u64,
+        plate,
+    }
+}
+
+fn check_peak(name: &str, peak: u64, bound: &Bound, outputs: u64) -> u64 {
+    let limit = K * (bound.render + bound.content + 2 * bound.plate + outputs) + C;
+    eprintln!(
+        "{name}: пик {} МиБ; рендер {} МиБ, интерпретатор {} МиБ, пластина {} МиБ, выходы {} \
+         МиБ; граница {} МиБ",
+        peak >> 20,
+        bound.render >> 20,
+        bound.content >> 20,
+        bound.plate >> 20,
+        outputs >> 20,
+        limit >> 20
+    );
+    assert!(peak <= limit, "{name}: пик {peak} > {limit}");
+    limit
+}
+
+fn outputs_bytes(run: &Run) -> u64 {
+    run.outputs.iter().map(|o| o.bytes.len() as u64).sum()
+}
+
+const A4: &str = "0 0 595 842";
+
+/// `output_bytes` = 1 МиБ, 50 страниц A4 при 300 dpi, `tiff` — `separate.limit` по факту,
+/// выходов нет.
+#[test]
+#[ignore]
+fn output_limit_one_mib_fifty_a4_pages() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let content =
+        "0.2 0.4 0.6 0.8 k 50 50 495 742 re f 0 0 0 1 k 100 100 m 500 700 l 300 800 l h f";
+    let pdf = pdf(&vec![page(A4, content); 50]);
+    let bound = bound_of(&pdf, 1, 300, false);
+    let limits = Limits {
+        output_bytes: 1 << 20,
+        ..Limits::default()
+    };
+    let (run, peak, seconds) = measured(
+        limits,
+        sep::Options {
+            dpi: 300,
+            format: sep::Format::Tiff,
+            ..Default::default()
+        },
+        &pdf,
+    );
+    assert_eq!(error_code(&run).as_deref(), Some("separate.limit"));
+    assert!(error_text(&run).contains("pages"), "{}", error_text(&run));
+    eprintln!("{}; {seconds:.2} с", error_text(&run));
+    check_peak("1 МиБ, 50 × A4", peak, &bound, 1 << 20);
+}
+
+/// PDF около 1 КБ: одна пустая A4 повторена в `/Kids` 10 000 раз, 300 dpi; то же с общим
+/// потоком Flate 256 МиБ — `separate.limit` (`samples`) без прогона интерпретатора:
+/// пик много меньше распакованного потока.
+#[test]
+#[ignore]
+fn kids_repeats_are_samples_limit_before_census() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let empty = kids(4, A4, "", b"");
+    eprintln!("файл: {} байт", empty.len());
+    assert!(empty.len() < 2_000, "{}", empty.len());
+    let flate = kids(4, A4, "/Filter /FlateDecode", &deflated_spaces(256 << 20));
+    eprintln!("файл с Flate 256 МиБ: {} байт", flate.len());
+    for (name, pdf) in [("пустая", &empty), ("Flate 256 МиБ", &flate)] {
+        let (run, peak, seconds) = measured(
+            Limits::default(),
+            sep::Options {
+                dpi: 300,
+                ..Default::default()
+            },
+            pdf,
+        );
+        assert_eq!(
+            error_code(&run).as_deref(),
+            Some("separate.limit"),
+            "{name}"
+        );
+        assert!(
+            error_text(&run).starts_with("before the census: "),
+            "{name}: {}",
+            error_text(&run)
+        );
+        eprintln!(
+            "{name}: {}; пик {} КиБ, {seconds:.2} с",
+            error_text(&run),
+            peak >> 10
+        );
+        // Без интерпретатора: пик — модель и геометрия, не поток 256 МиБ.
+        assert!(peak < 16 << 20, "{name}: пик {peak}");
+    }
+}
+
+/// Ревью диффа шага 3, п. 1: 100 страниц 10 × 10 pt — повторы в `/Kids` с общим потоком
+/// Flate 64 МиБ пробелов, 72 dpi. `samples` их не держит; предел работы интерпретатора за
+/// вызов — `separate.limit` на переписи быстрее 5 с (без него — около 20 с: каждая
+/// страница трижды распаковывает и читает 64 МиБ).
+#[test]
+#[ignore]
+fn kids_repeats_of_heavy_stream_are_work_limit() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let pdf = kids(
+        2,
+        "0 0 10 10",
+        "/Filter /FlateDecode",
+        &deflated_spaces(64 << 20),
+    );
+    eprintln!("файл: {} байт", pdf.len());
+    let (run, peak, seconds) = measured(
+        Limits::default(),
+        sep::Options {
+            dpi: 72,
+            ..Default::default()
+        },
+        &pdf,
+    );
+    let text = error_text(&run);
+    eprintln!("{text}; пик {} МиБ, {seconds:.2} с", peak >> 20);
+    assert_eq!(
+        error_code(&run).as_deref(),
+        Some("separate.limit"),
+        "{text}"
+    );
+    assert!(
+        text.starts_with("page ") && text.contains(", census: ") && text.contains("pages"),
+        "{text}"
+    );
+    assert!(seconds < 5.0, "{seconds:.2} с");
+}
+
+/// 1 100 × 10 pt, 6 000 dpi, `jpeg` — `separate.size` до рендера.
+#[test]
+#[ignore]
+fn jpeg_side_is_size_before_render() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let pdf = pdf(&[page("0 0 1100 10", "0 0 0 1 k 0 0 1100 10 re f")]);
+    let (run, peak, _) = measured(
+        Limits::default(),
+        sep::Options {
+            dpi: 6000,
+            format: sep::Format::Jpeg,
+            ..Default::default()
+        },
+        &pdf,
+    );
+    assert_eq!(error_code(&run).as_deref(), Some("separate.size"));
+    assert!(
+        error_text(&run).contains("JPEG side 91667 px"),
+        "{}",
+        error_text(&run)
+    );
+    eprintln!("{}; пик {} КиБ", error_text(&run), peak >> 10);
+    // Ни пластины (91 667 × 833 байт), ни буфера кодера.
+    assert!(peak < 4 << 20, "пик {peak}");
+}
+
+/// 10 000 пустых страниц 10 × 10 pt, `png` — `Ok`; пик не растёт с числом страниц сверх
+/// выходов: растр и буферы кодеров страницы не копятся. Выходы здесь — байты файлов и
+/// отчёт (JSON): запись о файле в `Ctx`, страница `Data` и её JSON растут со страницами;
+/// их прирост на страницу — постоянный, не больше 8 КиБ при 5 файлах на страницу.
+#[test]
+#[ignore]
+fn ten_thousand_small_pages_png() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut over = Vec::new();
+    for count in [1_000usize, 10_000] {
+        let pdf = pdf(&vec![page("0 0 10 10", ""); count]);
+        let bound = bound_of(&pdf, 1, 300, false);
+        let (run, peak, seconds) = measured(
+            Limits::default(),
+            sep::Options {
+                format: sep::Format::Png,
+                ..Default::default()
+            },
+            &pdf,
+        );
+        assert_eq!(run.outcome.status, Status::Ok, "{}", error_text(&run));
+        assert_eq!(run.outputs.len(), count * 5);
+        let files = outputs_bytes(&run);
+        let report = serde_json::to_vec(&run.outcome).unwrap().len() as u64;
+        let input = pdf.len() as u64;
+        check_peak(
+            &format!("{count} страниц"),
+            peak,
+            &bound,
+            files + report + 2 * input,
+        );
+        let rest = peak.saturating_sub(files + report + 2 * input);
+        eprintln!(
+            "{count} страниц: {seconds:.2} с; файлы {} КиБ, отчёт {} КиБ, вход {} КиБ, \
+             пик − файлы − отчёт − 2 × вход {} КиБ",
+            files >> 10,
+            report >> 10,
+            input >> 10,
+            rest >> 10
+        );
+        over.push(rest);
+    }
+    let per_page = over[1].saturating_sub(over[0]) / 9_000;
+    eprintln!("прирост на страницу сверх файлов и отчёта: {per_page} байт");
+    assert!(per_page <= 8 << 10, "{per_page}");
+}
+
+/// 60 плашек с общим началом имени в 252 байта, A4 при 300 dpi, `tiff` (шаг 4): `Ok`,
+/// 65 файлов с разными именами — 64 пластины и композит; имена плашек обрезаны (`~`) и
+/// различаются номером `s<k>` (Р5).
+#[test]
+#[ignore]
+fn sixty_spots_with_common_prefix() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let common = "Spot".repeat(63);
+    let mut resources = String::from("/ColorSpace <<");
+    let mut content = String::new();
+    for k in 0..60u32 {
+        let (c, m, y) = (k % 4, (k / 4) % 4, (k / 16) % 4);
+        resources.push_str(&format!(
+            " /S{k} [/Separation /{common}{k:02} /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
+             /C0 [0 0 0 0] /C1 [0.{c} 0.{m} 0.{y} 0.1] /N 1 >>]"
+        ));
+        let (x, z) = (20 + 70 * (k % 8), 20 + 90 * (k / 8));
+        content.push_str(&format!("/S{k} cs 1 scn {x} {z} 120 120 re f "));
+    }
+    resources.push_str(" >>");
+    let pdf = pdf(&[PageSpec {
+        media: A4,
+        resources: &resources,
+        content: &content,
+    }]);
+    let bound = bound_of(&pdf, 1, 300, false);
+    let (run, peak, seconds) = measured(
+        Limits::default(),
+        sep::Options {
+            dpi: 300,
+            ..Default::default()
+        },
+        &pdf,
+    );
+    assert_eq!(run.outcome.status, Status::Ok, "{}", error_text(&run));
+    let files = names(&run);
+    assert_eq!(files.len(), 65);
+    let unique: std::collections::BTreeSet<String> =
+        files.iter().map(|f| f.to_lowercase()).collect();
+    assert_eq!(unique.len(), 65, "имена без учёта регистра повторяются");
+    assert!(files.iter().all(|f| f.len() <= 255));
+    let spots: Vec<&String> = files.iter().filter(|f| f.starts_with("p1s")).collect();
+    assert_eq!(spots.len(), 60);
+    assert!(spots.iter().all(|f| f.ends_with("~).tif")), "{spots:?}");
+    assert_eq!(files.last().map(String::as_str), Some("p1.tif"));
+    eprintln!("60 плашек: {seconds:.2} с, файлов {}", files.len());
+    check_peak("60 плашек", peak, &bound, outputs_bytes(&run));
+}
+
+/// Бриф S1-36, A7 (решение координатора 2026-12-02, посадка 3, шаг 13): страница
+/// 60 000² px при `memory` 4 ГиБ, все потоки, TIFF на диск через фабрику хоста — пик
+/// живых байт процесса (счётный распределитель поверх системного) не больше `memory`.
+/// Пик RSS — снаружи (`/usr/bin/time -l`; с `MallocLargeCache=0` и без); ход живых байт —
+/// отсчёты раз в 100 мс.
+#[test]
+#[ignore]
+fn sixty_thousand_square_live_bytes() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let memory: u64 = 4 << 30;
+    let dir = std::env::temp_dir().join(format!("s136-live-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = pdf(&[page("0 0 14400 14400", "0.5 0 0 0 k 0 0 7200 14400 re f")]);
+    let sink = FileSink::new(dir.clone());
+    let resources = ifpdf_host::Resources {
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
+        memory,
+    };
+    let base = CURRENT.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sampler = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let mut samples = Vec::new();
+            while !stop.load(Ordering::Relaxed) {
+                samples.push((
+                    started.elapsed().as_secs_f64(),
+                    CURRENT.load(Ordering::Relaxed),
+                ));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            samples
+        })
+    };
+    let started = Instant::now();
+    let done = run_with(
+        &engine(),
+        &sep::Options {
+            dpi: 300,
+            ..Default::default()
+        },
+        &pdf,
+        &sink,
+        resources,
+    );
+    let seconds = started.elapsed().as_secs_f64();
+    stop.store(true, Ordering::Relaxed);
+    let samples = sampler.join().unwrap();
+    let peak = PEAK.load(Ordering::Relaxed).saturating_sub(base) as u64;
+    assert_eq!(done.outcome.status, Status::Ok, "{}", error_text(&done));
+    let kept: u64 = done.outputs.iter().map(|o| o.bytes.len() as u64).sum();
+    eprintln!(
+        "A7 живые байты: 60 000² px, memory {memory}, {seconds:.1} с; пик живых {peak} Б \
+         ({:.3} × memory); байт выходов в памяти {kept}",
+        peak as f64 / memory as f64
+    );
+    let step = (samples.len() / 40).max(1);
+    for (t, now) in samples.iter().step_by(step) {
+        eprintln!("  {t:7.1} с  {:>6} МиБ", now.saturating_sub(base) >> 20);
+    }
+    for name in sink.names() {
+        let path = dir.join(name);
+        eprintln!("  файл: {} Б", std::fs::metadata(&path).unwrap().len());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Предел `memory` держит учёт рендера и записи, а не распределитель: живых байт не
+    // больше предела (RSS сверх него — удержание освобождённого распределителем).
+    assert!(peak <= memory, "пик живых {peak} > memory {memory}");
+}

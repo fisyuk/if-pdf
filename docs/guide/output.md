@@ -60,7 +60,7 @@ and every spot ink the page uses.
 
 ```sh
 # page 1 as a composite and five plates: four process inks and the spot ink Orange
-if-pdf-engine -q -sDEVICE=tiffsep -r72 -o sep%d.tif input.pdf
+ifpdf -q -sDEVICE=tiffsep -r72 -o sep%d.tif input.pdf
 ```
 
 ### `tiff32nc`
@@ -75,7 +75,7 @@ if-pdf-engine -q -sDEVICE=tiffsep -r72 -o sep%d.tif input.pdf
 
 ```sh
 # page 1 as one CMYK TIFF with LZW compression
-if-pdf-engine -q -sDEVICE=tiff32nc -r72 -sCompression=lzw -o cmyk%d.tif input.pdf
+ifpdf -q -sDEVICE=tiff32nc -r72 -sCompression=lzw -o cmyk%d.tif input.pdf
 ```
 
 ### `tiffscaled32`
@@ -86,7 +86,7 @@ if-pdf-engine -q -sDEVICE=tiff32nc -r72 -sCompression=lzw -o cmyk%d.tif input.pd
 
 ```sh
 # page 1 rendered at 144 dpi and reduced to 72 dpi
-if-pdf-engine -q -sDEVICE=tiffscaled32 -r144 -dDownScaleFactor=2 -o cmyk%d.tif input.pdf
+ifpdf -q -sDEVICE=tiffscaled32 -r144 -dDownScaleFactor=2 -o cmyk%d.tif input.pdf
 ```
 
 ### `tiff64nc`
@@ -110,7 +110,7 @@ if-pdf-engine -q -sDEVICE=tiffscaled32 -r144 -dDownScaleFactor=2 -o cmyk%d.tif i
 
 ```sh
 # page 1 as a PAM image
-if-pdf-engine -q -sDEVICE=pamcmyk32 -r72 -o page%d.pam input.pdf
+ifpdf -q -sDEVICE=pamcmyk32 -r72 -o page%d.pam input.pdf
 ```
 
 ### `psdcmyk` and `psdcmyk16`
@@ -131,7 +131,7 @@ if-pdf-engine -q -sDEVICE=pamcmyk32 -r72 -o page%d.pam input.pdf
 
 ```sh
 # page 1 as a PSD file with five channels: four process inks and the spot ink Orange
-if-pdf-engine -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
+ifpdf -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
 ```
 
 ### `jpegcmyk`
@@ -158,7 +158,7 @@ if-pdf-engine -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
 
 ```sh
 # ink coverage of each page, one line per page, into a text file
-if-pdf-engine -q -sDEVICE=inkcov -o coverage.txt input.pdf
+ifpdf -q -sDEVICE=inkcov -o coverage.txt input.pdf
 ```
 
 ### Downscaling
@@ -214,9 +214,9 @@ value.
 
 ```sh
 # every page in the device colour space
-if-pdf-engine -q -sDEVICE=png16m -r72 -o page%d.png input.pdf
+ifpdf -q -sDEVICE=png16m -r72 -o page%d.png input.pdf
 # page 1 as a print proof in PNG
-if-pdf-engine -q -sDEVICE=png16m -difPDFProof -r72 -o proof%d.png input.pdf
+ifpdf -q -sDEVICE=png16m -difPDFProof -r72 -o proof%d.png input.pdf
 ```
 
 ### `pngalpha`
@@ -289,7 +289,7 @@ page needs a number in the output name.
 
 ```sh
 # copy the pages of input.pdf into a new file
-if-pdf-engine -q -sDEVICE=pdfwrite -o copy.pdf input.pdf
+ifpdf -q -sDEVICE=pdfwrite -o copy.pdf input.pdf
 ```
 
 ## No output

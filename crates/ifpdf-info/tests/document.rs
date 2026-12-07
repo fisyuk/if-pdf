@@ -1,0 +1,356 @@
+//! A3 брифа S1-9: «Слои», «Текст и имена», «Файл», «Отказы».
+mod common;
+
+use common::*;
+use ifpdf_cos::testing::{Builder, Row};
+use ifpdf_info::{InkKind, Limits, State, Work, info};
+use ifpdf_model::{Bytes, Document, ErrorKind, Name, ObjId, Object, Put, Version};
+use sha2::{Digest, Sha256};
+
+fn layers(catalog: &str, objects: &[(u32, &[u8])]) -> Vec<(Option<String>, State, State)> {
+    let mut doc = Doc::one(b"0 0 10 10 re f", "<<>>").catalog(catalog);
+    for (number, body) in objects {
+        doc = doc.obj(*number, body);
+    }
+    data(&doc.bytes())
+        .layers
+        .into_iter()
+        .map(|layer| (layer.name, layer.default, layer.print))
+        .collect()
+}
+
+#[test]
+fn layer_states_and_names() {
+    assert!(layers("", &[]).is_empty());
+    let found = layers(
+        " /OCProperties <</OCGs [100 0 R 101 0 R] /D <</BaseState /OFF /ON [100 0 R]>>>>",
+        &[
+            (100, b"<</Type /OCG /Name (A)>>"),
+            (101, b"<</Type /OCG /Name (B)>>"),
+        ],
+    );
+    assert_eq!(
+        found,
+        [
+            (Some("A".into()), State::On, State::On),
+            (Some("B".into()), State::Off, State::Off)
+        ]
+    );
+    let found = layers(
+        " /OCProperties <</OCGs [100 0 R] /D <</AS [<</Event /Print /Category [/Print] /OCGs [100 0 R]>>]>>>>",
+        &[(
+            100,
+            b"<</Type /OCG /Name (A) /Usage <</Print <</PrintState /OFF>>>>>>",
+        )],
+    );
+    assert_eq!(found, [(Some("A".into()), State::On, State::Off)]);
+    let found = layers(
+        " /OCProperties <</OCGs [100 0 R 101 0 R] /D <<>>>>",
+        &[
+            (100, b"<</Type /OCG /Name <FEFF0410>>>"),
+            (101, b"<</Type /OCG /Name 5>>"),
+        ],
+    );
+    assert_eq!(found[0].0.as_deref(), Some("\u{0410}"));
+    assert_eq!(found[1].0, None);
+    let report = report(
+        &Doc::one(b"", "<<>>")
+            .catalog(" /OCProperties <</OCGs [101 0 R] /D <<>>>>")
+            .obj(101, b"<</Type /OCG /Name 5>>")
+            .bytes(),
+    );
+    assert!(codes(&report).iter().any(|code| code == "info.value"));
+}
+
+#[test]
+fn info_text_strings() {
+    let doc = Doc::one(b"", "<<>>")
+        .obj(
+            100,
+            b"<</Title <FEFF001B656E001B0041> /Author <EFBBBFC384> /Subject <18191A1B1C1D1E1F808182838485868788898A8B8C8D8E8F909192939495969798999A9B9C9D9EA0017F9FAD> /Trapped /True /Foo 5>>",
+        )
+        .trailer("/Info 100 0 R");
+    let report = report(&doc.bytes());
+    let info = &report.data.document_info;
+    assert_eq!(info.get("Title").map(String::as_str), Some("A"));
+    assert_eq!(info.get("Author").map(String::as_str), Some("Ä"));
+    // ISO 32000-1, табл. D.2.
+    let expected: String = [
+        0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC, 0x2022, 0x2020, 0x2021,
+        0x2026, 0x2014, 0x2013, 0x0192, 0x2044, 0x2039, 0x203A, 0x2212, 0x2030, 0x201E, 0x201C,
+        0x201D, 0x2018, 0x2019, 0x201A, 0x2122, 0xFB01, 0xFB02, 0x0141, 0x0152, 0x0160, 0x0178,
+        0x017D, 0x0131, 0x0142, 0x0153, 0x0161, 0x017E, 0x20AC, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD,
+    ]
+    .into_iter()
+    .filter_map(char::from_u32)
+    .collect();
+    assert_eq!(info.get("Subject"), Some(&expected));
+    assert_eq!(info.get("Trapped").map(String::as_str), Some("True"));
+    assert_eq!(info.get("Foo"), None);
+    assert!(codes(&report).iter().any(|code| code == "info.value"));
+}
+
+#[test]
+fn names_are_reversible() {
+    let resources = format!(
+        "<</ColorSpace <</A {} /B {} /C {}>>>>",
+        sep("A#23C4"),
+        sep("A#C4"),
+        sep("#FF")
+    );
+    let bytes = Doc::one(
+        b"/A cs 1 scn 0 0 10 10 re f /B cs 1 scn 0 0 10 10 re f /C cs 1 scn 0 0 10 10 re f",
+        &resources,
+    )
+    .bytes();
+    let data = data(&bytes);
+    for name in ["A#23C4", "A#c4", "#ff"] {
+        assert!(
+            ink(&data, InkKind::Spot, name).is_some(),
+            "{name}: {:?}",
+            data.inks
+        );
+    }
+}
+
+#[test]
+fn versions() {
+    let file = |header: &str, catalog: &str| {
+        data(
+            &Doc::one(b"", "<<>>")
+                .header(header)
+                .catalog(catalog)
+                .bytes(),
+        )
+        .file
+    };
+    let found = file("1.4", " /Version /1.7");
+    assert_eq!(
+        (found.header.as_str(), found.version.as_str()),
+        ("1.4", "1.7")
+    );
+    assert_eq!(found.catalog_version.as_deref(), Some("1.7"));
+    let found = file("1.7", " /Version /1.4");
+    assert_eq!(found.version, "1.7");
+    assert_eq!(found.catalog_version.as_deref(), Some("1.4"));
+    let found = file("1.7", " /Version (1.7)");
+    assert_eq!(found.catalog_version, None);
+}
+
+#[test]
+fn ids_and_hash() {
+    let id = "/ID [<0A0B> <0C0D>]";
+    let doc = Doc::one(b"", "<<>>").trailer(id);
+    let bytes = doc.bytes();
+    let found = data(&bytes).file;
+    assert_eq!(found.id, Some(["0a0b".to_string(), "0c0d".to_string()]));
+    assert_eq!(found.bytes, bytes.len() as u64);
+    let digest = Sha256::digest(&bytes);
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(found.sha256, hex);
+    assert_eq!(
+        data(&doc.stream_bytes()).file.id,
+        Some(["0a0b".to_string(), "0c0d".to_string()])
+    );
+    let report = report(&Doc::one(b"", "<<>>").trailer("/ID [<0A0B>]").bytes());
+    assert_eq!(report.data.file.id, None);
+    assert!(codes(&report).iter().any(|code| code == "info.value"));
+    // Цепочка: обновление со своим /ID и /Prev.
+    let base = Doc::one(b"", "<<>>").trailer("/ID [<AA> <BB>]");
+    let mut builder = Builder(base.bytes());
+    let previous = ifpdf_cos::testing::position(&builder.0, b"xref\n").expect("xref");
+    let at = builder.obj(4, 0, &stream("", b"0 0 1 rg 0 0 10 10 re f"));
+    let rows = [(4, Row::At(at, 0))];
+    let size = base.bodies().keys().max().copied().unwrap_or(1) + 1;
+    let xref = builder.table(
+        &rows,
+        &format!("/Size {size} /Root 1 0 R /Prev {previous} /ID [<AA> <CC>]"),
+    );
+    builder.startxref(xref);
+    assert_eq!(
+        data(&builder.0).file.id,
+        Some(["aa".to_string(), "cc".to_string()])
+    );
+}
+
+fn refused(bytes: &[u8]) -> ErrorKind {
+    match Document::open(Bytes::from(bytes.to_vec()), &ifpdf_model::Limits::default()) {
+        Ok(doc) => match info(&doc, &Limits::default()) {
+            Ok(_) => panic!("ждали отказ"),
+            Err(error) => error.kind,
+        },
+        Err(error) => error.kind,
+    }
+}
+
+#[test]
+fn encrypted_and_broken() {
+    let encrypt = "/Encrypt 100 0 R";
+    let filter = b"<</Filter /Standard /V 1 /R 2 /O <00> /U <00> /P -4>>";
+    let classic = Doc::one(b"", "<<>>").obj(100, filter).trailer(encrypt);
+    assert_eq!(refused(&classic.bytes()), ErrorKind::Encrypted);
+    assert_eq!(refused(&classic.stream_bytes()), ErrorKind::Encrypted);
+    // Цепочка: /Encrypt в трейлере обновления.
+    let base = Doc::one(b"", "<<>>").obj(100, filter);
+    let mut builder = Builder(base.bytes());
+    let previous = ifpdf_cos::testing::position(&builder.0, b"xref\n").expect("xref");
+    let at = builder.obj(4, 0, &stream("", b""));
+    let size = base.bodies().keys().max().copied().unwrap_or(1) + 1;
+    let xref = builder.table(
+        &[(4, Row::At(at, 0))],
+        &format!("/Size {size} /Root 1 0 R /Prev {previous} {encrypt}"),
+    );
+    builder.startxref(xref);
+    assert_eq!(refused(&builder.0), ErrorKind::Encrypted);
+    // Неточная запись xref: записи объектов на 3 байта раньше, `startxref` точен.
+    let plain = classic.bytes();
+    let mut inexact = [
+        b"%PDF-1.7\n\n\n\n".as_slice(),
+        plain.get(9..).unwrap_or_default(),
+    ]
+    .concat();
+    let tail = ifpdf_cos::testing::position(&inexact, b"startxref\n").expect("startxref");
+    let xref = ifpdf_cos::testing::position(&inexact, b"xref\n").expect("xref");
+    inexact.truncate(tail);
+    inexact.extend_from_slice(format!("startxref\n{xref}\n%%EOF\n").as_bytes());
+    assert_eq!(refused(&inexact), ErrorKind::Encrypted);
+    let mut broken = Doc::one(b"", "<<>>").bytes();
+    let at = ifpdf_cos::testing::position(&broken, b"xref\n").expect("xref");
+    broken.truncate(at);
+    broken.extend_from_slice(b"xref\ngarbage\ntrailer\n<<>>\nstartxref\n0\n%%EOF\n");
+    assert_eq!(refused(&broken), ErrorKind::Malformed);
+}
+
+#[test]
+fn bad_layers_refuse() {
+    let doc = Doc::one(b"", "<<>>").catalog(" /OCProperties <</OCGs 5>>");
+    let doc = open(&doc.bytes());
+    let error = info(&doc, &Limits::default()).expect_err("слои — отказ");
+    assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
+}
+
+fn edited(edit: impl FnOnce(&mut Document)) -> ErrorKind {
+    let bytes = Doc::one(b"0 0 10 10 re f", "<<>>")
+        .obj(100, b"<</Title (T)>>")
+        .bytes();
+    let mut doc = open(&bytes);
+    assert!(info(&doc, &Limits::default()).is_ok());
+    edit(&mut doc);
+    info(&doc, &Limits::default())
+        .expect_err("правленый — отказ")
+        .kind
+}
+
+#[test]
+fn edited_documents_refuse() {
+    assert_eq!(
+        edited(|doc| {
+            doc.add(Put::Object(Object::Int(1))).expect("add");
+        }),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        edited(|doc| {
+            let page = doc.page(1).expect("страница").expect("страница");
+            let dict = page.dict().clone();
+            doc.put(ObjId::new(3, 0), Put::Object(Object::Dict(dict)))
+                .expect("put");
+        }),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        edited(|doc| {
+            doc.set_trailer(
+                Name::new(b"Info".to_vec()),
+                Some(Object::Ref(ObjId::new(100, 0))),
+            )
+            .expect("set_trailer");
+        }),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        edited(|doc| doc.require_version(Version { major: 2, minor: 0 })),
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn broken_page_is_a_record() {
+    let mut pages = vec![Page::new(b"0 0 10 10 re f", "<<>>"); 3];
+    pages[1] = Page::new(b"", "<<>>");
+    let doc = Doc::new(pages).obj(
+        6,
+        &stream("/Filter /FlateDecode", b"\x78\x9c\xff\xff\xff\xff"),
+    );
+    let report = report(&doc.bytes());
+    let pages = &report.data.pages;
+    let broken: Vec<_> = pages.iter().filter(|page| page.error.is_some()).collect();
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].numbers, [[2, 2]]);
+    let full = pages
+        .iter()
+        .find(|page| page.error.is_none())
+        .expect("полная");
+    assert_eq!(full.numbers, [[1, 1], [3, 3]]);
+    assert!(full.features.is_some());
+    assert!(report.notes.iter().any(|note| note.page == Some(2)));
+}
+
+/// A2 брифа S1-38: у стр. 2 из 3 RGB-заливка до формы с битым потоком Flate — номер в
+/// `unread`, RGB в списках нет, стр. 1 и 3 полны; файл без ошибок — `unread` пуст.
+#[test]
+fn broken_page_is_unread() {
+    let data = report(&broken_second_page()).data;
+    assert_eq!(data.page_count, 3);
+    assert_eq!(data.unread, [[2, 2]]);
+    // RGB-заливка стр. 2 до ошибки в списки не идёт.
+    assert_eq!(spaces(&data), ["DeviceGray 1 [page]"]);
+    let full = data
+        .pages
+        .iter()
+        .find(|page| page.error.is_none())
+        .expect("полная");
+    assert_eq!(full.numbers, [[1, 1], [3, 3]]);
+    assert!(full.features.is_some());
+    let whole = Doc::new(vec![Page::new(b"1 0 0 rg 0 0 5 5 re f", "<<>>"); 3]);
+    let data = report(&whole.bytes()).data;
+    assert_eq!((data.page_count, data.unread.len()), (3, 0));
+    assert_eq!(spaces(&data), ["DeviceRGB 3 [page]"]);
+}
+
+#[test]
+fn notes_are_capped() {
+    let content: String = (0..150).map(|index| format!("/CS{index} cs ")).collect();
+    let report = report(&Doc::one(content.as_bytes(), "<<>>").bytes());
+    assert_eq!(report.notes.len(), 101, "{:?}", report.notes.len());
+    assert_eq!(
+        report.notes.last().map(|note| note.code.as_ref()),
+        Some("info.messages")
+    );
+}
+
+/// Заметка предела вызова — и после 100 заметок страниц до него.
+#[test]
+fn limit_note_survives_the_cap() {
+    let content: String = (0..150).map(|index| format!("/CS{index} cs ")).collect();
+    let bytes = Doc::new(vec![
+        Page::new(content.as_bytes(), "<<>>"),
+        Page::new(b"0 g", "<<>>"),
+    ])
+    .bytes();
+    let limits = Limits {
+        ceiling: Work {
+            operators: 100,
+            ..Work::default()
+        },
+        ..Limits::default()
+    };
+    let report = report_with(&bytes, &limits);
+    let codes: Vec<&str> = report.notes.iter().map(|note| note.code.as_ref()).collect();
+    assert_eq!(
+        codes.iter().filter(|code| **code == "info.limit").count(),
+        1
+    );
+    assert_eq!(codes.last(), Some(&"info.messages"));
+    assert_eq!(codes.len(), 102);
+}

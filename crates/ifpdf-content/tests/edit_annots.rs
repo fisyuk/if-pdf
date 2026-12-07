@@ -1,0 +1,1283 @@
+//! Операция «аннотации документа» (бриф S1-57, «Проверки П1»): отбор против замера gs
+//! 10.08.0 `pdfwrite` (ожидания (б) — константы `measurements.md` S1-57 §1, §3 и
+//! «Посадка 1», шаг 0), всплывающие (Т9), ошибка модели, строение, недостижимое,
+//! детерминизм (два процесса).
+#[path = "edit_annots_inputs/mod.rs"]
+mod inputs;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ifpdf_content::edit::annots::{self, Annotations, GsKeys, Purpose, Report, Types};
+use ifpdf_cos::File;
+use ifpdf_cos::testing::compare;
+use ifpdf_model::{
+    Body, Bytes, Document, EditOptions, ErrorKind, Layout, Limits, Name, ObjId, Object, SaveOptions,
+};
+use inputs::{Doc, Input, TYPES};
+
+/// Набор D — `measurements.md` S1-57 §1 п. 1 (копия замера, не из кода операции).
+const D: [&str; 18] = [
+    "Text",
+    "Link",
+    "FreeText",
+    "Line",
+    "Square",
+    "Circle",
+    "PolyLine",
+    "Highlight",
+    "Underline",
+    "Squiggly",
+    "StrikeOut",
+    "Stamp",
+    "Ink",
+    "FileAttachment",
+    "Sound",
+    "Popup",
+    "Movie",
+    "TrapNet",
+];
+
+fn open(bytes: &[u8]) -> Document {
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("вход открывается")
+}
+
+fn names(list: &[&str]) -> BTreeSet<Name> {
+    list.iter().map(|name| Name::new(*name)).collect()
+}
+
+fn only(list: &[&str]) -> Types {
+    Types::Only(names(list))
+}
+
+fn plan(keep: Types, stamp: Types) -> Annotations {
+    Annotations {
+        keep,
+        stamp,
+        purpose: Purpose::Print,
+    }
+}
+
+/// Элементы `/Annots` страницы `number` (после правок).
+fn annots(doc: &Document, number: usize) -> Vec<Object> {
+    let page = doc.page(number).unwrap().unwrap();
+    match page.dict().get(b"Annots") {
+        None => Vec::new(),
+        Some(Object::Array(items)) => items.clone(),
+        Some(Object::Ref(id)) => match &doc.get(*id).unwrap().unwrap().body {
+            Body::Object(Object::Array(items)) => items.clone(),
+            other => panic!("/Annots: {other:?}"),
+        },
+        Some(other) => panic!("/Annots: {other:?}"),
+    }
+}
+
+/// Номера ссылок `/Annots` страницы 1.
+fn listed(doc: &Document) -> Vec<u32> {
+    annots(doc, 1)
+        .iter()
+        .filter_map(Object::as_ref_id)
+        .map(|id| id.num)
+        .collect()
+}
+
+fn acroform(doc: &Document) -> bool {
+    doc.catalog().contains_key(b"AcroForm")
+}
+
+fn changed(doc: &Document) -> BTreeSet<u32> {
+    doc.store().changed().map(|id| id.num).collect()
+}
+
+fn body(doc: &Document, id: u32) -> Body {
+    doc.get(ObjId::new(id, 0)).unwrap().unwrap().body.clone()
+}
+
+fn dict(doc: &Document, id: u32) -> ifpdf_model::Dict {
+    match body(doc, id) {
+        Body::Object(Object::Dict(dict)) => dict,
+        other => panic!("{id}: {other:?}"),
+    }
+}
+
+fn classic() -> SaveOptions {
+    SaveOptions {
+        layout: Layout::Classic,
+        compress: false,
+        ..SaveOptions::default()
+    }
+}
+
+/// Итог случая gs: оставлены (номера по порядку `/Annots`) и снят ли `/AcroForm`;
+/// тройка (оставлены, впечатаны — номера аннотаций, чей вид вызван содержимым страницы;
+/// прочие сняты); или отказ с кодом и номерами в перечне.
+#[derive(Debug)]
+enum Expect {
+    Done { kept: Vec<u32>, acroform: bool },
+    Stamped(Vec<u32>, Vec<u32>),
+    Refused(&'static str, Vec<u32>),
+}
+
+/// Номера потоков вида аннотации `id`: `/AP /N` — ссылка или словарь состояний.
+fn views_of(doc: &Document, id: u32) -> BTreeSet<u32> {
+    match dict(doc, id).get(b"AP") {
+        Some(Object::Dict(ap)) => match ap.get(b"N") {
+            Some(Object::Ref(view)) => BTreeSet::from([view.num]),
+            Some(Object::Dict(states)) => states
+                .iter()
+                .filter_map(|(_, value)| value.as_ref_id().map(|v| v.num))
+                .collect(),
+            _ => BTreeSet::new(),
+        },
+        _ => BTreeSet::new(),
+    }
+}
+
+/// Потоки в `/Resources /XObject` страницы 1 (у входов синтетики он пуст).
+fn page_xobjects(doc: &Document) -> BTreeSet<u32> {
+    let page = doc.page(1).unwrap().unwrap();
+    let resources = match page.dict().get(b"Resources") {
+        Some(Object::Dict(dict)) => dict.clone(),
+        Some(Object::Ref(id)) => dict(doc, id.num),
+        _ => return BTreeSet::new(),
+    };
+    match resources.get(b"XObject") {
+        Some(Object::Dict(xobjects)) => xobjects
+            .iter()
+            .filter_map(|(_, value)| value.as_ref_id().map(|v| v.num))
+            .collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
+/// Номера аннотаций входа, чей подтип в `kept`, по порядку `/Annots`.
+fn kept_of(input: &Input, kept: &[&str]) -> Vec<u32> {
+    input
+        .annots
+        .iter()
+        .filter(|a| a.listed && kept.contains(&a.subtype.as_str()))
+        .map(|a| a.id)
+        .collect()
+}
+
+fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
+    let mut doc = open(&input.bytes);
+    let had_acroform = acroform(&doc);
+    let before_listed = listed(&doc);
+    let result = annots::apply(&mut doc, &Annotations::gs(keys), &EditOptions::default());
+    match expect {
+        Expect::Done {
+            kept,
+            acroform: removed,
+        } => {
+            let report = result.unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_eq!(&listed(&doc), kept, "{label}: оставлены");
+            assert_eq!(
+                acroform(&doc),
+                had_acroform && !removed,
+                "{label}: /AcroForm"
+            );
+            assert_eq!(report.acroform_removed, had_acroform && *removed, "{label}");
+            let dropped = before_listed.len() - kept.len();
+            assert_eq!(
+                report.dropped.values().sum::<usize>(),
+                dropped,
+                "{label}: снято"
+            );
+            assert_eq!(report.kept.values().sum::<usize>(), kept.len(), "{label}");
+            assert!(report.stamped.is_empty() && report.stamped_empty.is_empty());
+            assert_eq!(
+                report.content_removed,
+                dropped > 0 || report.acroform_removed,
+                "{label}: content_removed"
+            );
+        }
+        // Тройка (б): оставлены, впечатаны (вид вызван содержимым), прочие сняты.
+        Expect::Stamped(kept, stamped) => {
+            let source = open(&input.bytes);
+            let report = result.unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_eq!(&listed(&doc), kept, "{label}: оставлены");
+            let drawn = page_xobjects(&doc);
+            let got: BTreeSet<u32> = before_listed
+                .iter()
+                .copied()
+                .filter(|id| !views_of(&source, *id).is_disjoint(&drawn))
+                .collect();
+            let want: BTreeSet<u32> = stamped.iter().copied().collect();
+            assert_eq!(got, want, "{label}: впечатаны");
+            assert_eq!(
+                report.stamped.values().sum::<usize>(),
+                stamped.len(),
+                "{label}: {report:?}"
+            );
+            assert_eq!(
+                report.dropped.values().sum::<usize>()
+                    + report.stamped_empty.values().sum::<usize>(),
+                before_listed.len() - kept.len() - stamped.len(),
+                "{label}: сняты"
+            );
+            assert!(report.content_removed, "{label}");
+        }
+        Expect::Refused(code, ids) => {
+            let error = result.expect_err(label);
+            assert_eq!(error.kind, ErrorKind::Unsupported, "{label}");
+            assert!(
+                error.message.starts_with(&format!("{code}: ")),
+                "{label}: {}",
+                error.message
+            );
+            for id in ids {
+                assert!(
+                    error.message.contains(&format!("object {id} 0,")),
+                    "{label}: {id}: {}",
+                    error.message
+                );
+            }
+            assert!(changed(&doc).is_empty(), "{label}: документ прежний");
+            assert_eq!(listed(&doc), before_listed);
+        }
+    }
+}
+
+fn keys() -> GsKeys {
+    GsKeys::default()
+}
+
+fn noshow() -> GsKeys {
+    GsKeys {
+        show: false,
+        ..GsKeys::default()
+    }
+}
+
+fn flat() -> GsKeys {
+    GsKeys {
+        preserve: false,
+        ..GsKeys::default()
+    }
+}
+
+fn types_list(list: &[&str]) -> Option<Vec<Name>> {
+    Some(list.iter().map(|name| Name::new(*name)).collect())
+}
+
+/// Отбор против gs (б): случаи без впечатывания — как замер; с впечатыванием — тройки
+/// (оставлена, впечатана, снята) по номерам видов, кроме классов «Правила» (`/OC`,
+/// `Popup`, связи); на исходных `flags`, `widgets`, `zero` — отказ.
+#[test]
+fn selection_matches_gs() {
+    let all_inputs: Vec<(&str, Input)> = vec![
+        ("types", inputs::types()),
+        ("flags", inputs::flags()),
+        ("widgets", inputs::widgets()),
+        ("order", inputs::order()),
+        ("popup", inputs::popup()),
+        ("pairs", inputs::pairs()),
+        ("acro", inputs::acro()),
+        ("hidden", inputs::hidden()),
+        ("preshid", inputs::preshid()),
+    ];
+    // §1 п. 5, §3 п. 6, «Посадка 1» шаг 0 п. 3: `-dShowAnnots=false` — ни аннотаций, ни
+    // `/AcroForm`.
+    for (name, input) in &all_inputs {
+        run_case(
+            &format!("{name} -dShowAnnots=false"),
+            input,
+            &noshow(),
+            &Expect::Done {
+                kept: Vec::new(),
+                acroform: true,
+            },
+        );
+    }
+    let get = |name: &str| {
+        all_inputs
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, input)| input.clone())
+            .unwrap()
+    };
+    let pres = GsKeys {
+        preserve_types: types_list(&["Square", "Widget", "Link", "Text"]),
+        ..GsKeys::default()
+    };
+    let show = GsKeys {
+        show_types: types_list(&["Square", "Text", "Widget"]),
+        ..GsKeys::default()
+    };
+    let screen = GsKeys {
+        printed: false,
+        ..GsKeys::default()
+    };
+    let flat_screen = GsKeys {
+        preserve: false,
+        printed: false,
+        ..GsKeys::default()
+    };
+    let popup = get("popup");
+    let pairs = get("pairs");
+    let hidden = get("hidden");
+    let preshid = get("preshid");
+    let cases: Vec<(&str, Input, GsKeys, Expect)> = vec![
+        // §1 п. 1: D остаются; `order` — `Square` и `Stamp` ∈ D.
+        (
+            "order без ключей",
+            get("order"),
+            keys(),
+            Expect::Done {
+                kept: get("order").listed(),
+                acroform: true,
+            },
+        ),
+        // §3 п. 1: все всплывающие ∈ D остаются.
+        (
+            "popup без ключей",
+            popup.clone(),
+            keys(),
+            Expect::Done {
+                kept: popup.listed(),
+                acroform: true,
+            },
+        ),
+        // §3 п. 6: `/AcroForm` без виджетов снимается и без ключей.
+        (
+            "acro без ключей",
+            get("acro"),
+            keys(),
+            Expect::Done {
+                kept: Vec::new(),
+                acroform: true,
+            },
+        ),
+        (
+            "acro -dPreserveAnnots=false",
+            get("acro"),
+            flat(),
+            Expect::Done {
+                kept: Vec::new(),
+                acroform: true,
+            },
+        ),
+        // «Посадка 1», шаг 0, п. 1: D остаются, вне D (невидимые) сняты; у gs `3D` с
+        // `/F 0` впечатан — класс «по стандарту: `3D`» (у нас по ISO 32000-2 табл. 167 не печатается).
+        (
+            "hidden без ключей",
+            hidden.clone(),
+            keys(),
+            Expect::Done {
+                kept: kept_of(&hidden, &D),
+                acroform: true,
+            },
+        ),
+        // Шаг 0, п. 2: остаются `Text`, `Link`, `Square`; виджет из списка — нет.
+        (
+            "preshid /PreserveAnnotTypes",
+            preshid.clone(),
+            pres.clone(),
+            Expect::Done {
+                kept: kept_of(&preshid, &["Text", "Link", "Square"]),
+                acroform: true,
+            },
+        ),
+        // Шаг 0, п. 2: без ключей остаются все 18 D (и невидимые).
+        (
+            "preshid без ключей",
+            preshid.clone(),
+            keys(),
+            Expect::Done {
+                kept: kept_of(&preshid, &D),
+                acroform: true,
+            },
+        ),
+        // `-show` прогона шага 0: D остаются, прочие вне списка сняты, впечатанных нет.
+        (
+            "hidden /ShowAnnotTypes",
+            hidden.clone(),
+            show.clone(),
+            Expect::Done {
+                kept: kept_of(&hidden, &D),
+                acroform: true,
+            },
+        ),
+        (
+            "preshid /ShowAnnotTypes",
+            preshid.clone(),
+            show.clone(),
+            Expect::Done {
+                kept: kept_of(&preshid, &D),
+                acroform: true,
+            },
+        ),
+        // Видимые кандидаты (gs их впечатывает) — отказ посадки 1.
+        (
+            "types без ключей",
+            get("types"),
+            keys(),
+            Expect::Stamped(
+                kept_of(&get("types"), &D),
+                get("types")
+                    .annots
+                    .iter()
+                    .filter(|a| !D.contains(&a.subtype.as_str()))
+                    .map(|a| a.id)
+                    .collect(),
+            ),
+        ),
+        // §1 п. 3: `Widget` с `/F 4`, `36`, `5`, `260` (виды 8, 11, 13, 14) —
+        // впечатываются; `Square` и `Link` ∈ D остаются.
+        (
+            "flags без ключей",
+            get("flags"),
+            keys(),
+            Expect::Stamped(
+                kept_of(&get("flags"), &D),
+                [8, 11, 13, 14]
+                    .iter()
+                    .map(|place| get("flags").by_view(*place))
+                    .collect(),
+            ),
+        ),
+        // §3 п. 1: при `-dPreserveAnnots=false` впечатана только 3.
+        (
+            "popup -dPreserveAnnots=false",
+            popup.clone(),
+            flat(),
+            Expect::Stamped(Vec::new(), vec![popup.by_view(3)]),
+        ),
+        // §3 п. 1: и экран — 3 и 4.
+        (
+            "popup -dPreserveAnnots=false -dPrinted=false",
+            popup.clone(),
+            flat_screen,
+            Expect::Stamped(Vec::new(), vec![popup.by_view(3), popup.by_view(4)]),
+        ),
+        // §3 пп. 2, 5: без ключей `Polygon` 5 и `Unknown1` 9 (`/F 5`) впечатаны; у нас
+        // и всплывающая 6 ушедшего `Polygon` — кандидат (Т9; gs оставляет её одну — класс
+        // «по стандарту: `Popup`»).
+        (
+            "pairs без ключей",
+            pairs.clone(),
+            keys(),
+            Expect::Stamped(
+                kept_of(&pairs, &D)
+                    .into_iter()
+                    .filter(|id| *id != pairs.by_view(6))
+                    .collect(),
+                vec![pairs.by_view(5), pairs.by_view(6), pairs.by_view(9)],
+            ),
+        ),
+        // Шаг 0, п. 4: `-dPrinted=false` — `/F 0` видна на экране, вне D впечатаны все.
+        (
+            "hidden -dPrinted=false",
+            hidden.clone(),
+            screen.clone(),
+            Expect::Stamped(
+                kept_of(&hidden, &D),
+                hidden
+                    .annots
+                    .iter()
+                    .filter(|a| !D.contains(&a.subtype.as_str()))
+                    .map(|a| a.id)
+                    .collect(),
+            ),
+        ),
+        // §1 пп. 1, 9: без ключей впечатаны все виджеты `/Annots` (флажок `/AS /Off`,
+        // `Tx` без вида — свой вид gs, два ребёнка поля, шрифт из `/DR`); сирота вне
+        // `/Annots` не рисуется (п. 6).
+        (
+            "widgets без ключей",
+            get("widgets"),
+            keys(),
+            Expect::Refused(
+                "annots.own_view",
+                get("widgets")
+                    .annots
+                    .iter()
+                    .filter(|a| a.listed && a.view.is_none())
+                    .map(|a| a.id)
+                    .collect(),
+            ),
+        ),
+        // Вариант без `Tx` без вида: gs впечатывает виды 2, 5, 6, 7 (шаг 0 посадки 2).
+        (
+            "widgets без Tx без вида, без ключей",
+            inputs::widgets_with(false),
+            keys(),
+            Expect::Stamped(
+                Vec::new(),
+                [2, 5, 6, 7]
+                    .iter()
+                    .map(|place| inputs::widgets_with(false).by_view(*place))
+                    .collect(),
+            ),
+        ),
+        // §3 п. 7: вид 12 (`/Rect` нулевой ширины) gs рисует без масштаба — у нас отказ
+        // `annots.zero_rect`; вид 13 (`/BBox` нулевой ширины) не впечатан.
+        (
+            "zero -dPreserveAnnots=false",
+            inputs::zero(),
+            flat(),
+            Expect::Refused("annots.zero_rect", vec![inputs::zero().by_view(12)]),
+        ),
+        (
+            "zero без 12 -dPreserveAnnots=false",
+            inputs::zero_without(&[12]),
+            flat(),
+            Expect::Stamped(Vec::new(), Vec::new()),
+        ),
+        // Шаг 0 «Посадки 2»: `flags` при `-dPreserveAnnots=false` — `Link` без вида рисует
+        // свой вид gs: у нас отказ; без неё впечатаны 1, 4, 6, 7 и 8, 11, 13, 14.
+        (
+            "flags -dPreserveAnnots=false",
+            get("flags"),
+            flat(),
+            Expect::Refused("annots.own_view", vec![get("flags").by_subtype("Link")]),
+        ),
+        (
+            "flags без Link -dPreserveAnnots=false",
+            inputs::flags_with(false),
+            flat(),
+            Expect::Stamped(
+                Vec::new(),
+                [1, 4, 6, 7, 8, 11, 13, 14]
+                    .iter()
+                    .map(|place| inputs::flags_with(false).by_view(*place))
+                    .collect(),
+            ),
+        ),
+        // `oc`, `-dPreserveAnnots=false`: впечатаны 1, 2, 3 (у нас 1 — под `BDC /OC`).
+        (
+            "oc -dPreserveAnnots=false",
+            inputs::oc(),
+            flat(),
+            Expect::Stamped(
+                Vec::new(),
+                [1, 2, 3]
+                    .iter()
+                    .map(|place| inputs::oc().by_view(*place))
+                    .collect(),
+            ),
+        ),
+        // §1 п. 4: `-dPrinted=false` — `Widget` с `/F 4`, `0`, без `/F`, `5`, `260` (виды
+        // 8, 9, 12, 13, 14) впечатаны; `Square` и `Link` ∈ D остаются.
+        (
+            "flags -dPrinted=false",
+            get("flags"),
+            screen,
+            Expect::Stamped(
+                kept_of(&get("flags"), &D),
+                [8, 9, 12, 13, 14]
+                    .iter()
+                    .map(|place| get("flags").by_view(*place))
+                    .collect(),
+            ),
+        ),
+        // §3 п. 3: `[/Square]` — `Square` 7 осталась, прочие (и её всплывающая 8)
+        // впечатаны.
+        (
+            "pairs /PreserveAnnotTypes [/Square]",
+            pairs.clone(),
+            GsKeys {
+                preserve_types: types_list(&["Square"]),
+                ..GsKeys::default()
+            },
+            Expect::Stamped(
+                vec![pairs.by_view(7)],
+                [5, 6, 8, 9, 10, 11]
+                    .iter()
+                    .map(|place| pairs.by_view(*place))
+                    .collect(),
+            ),
+        ),
+        // §3 п. 3: `[/Text]` — `Text` 10 осталась, прочие (и её всплывающая 11) впечатаны.
+        (
+            "pairs /PreserveAnnotTypes [/Text]",
+            pairs.clone(),
+            GsKeys {
+                preserve_types: types_list(&["Text"]),
+                ..GsKeys::default()
+            },
+            Expect::Stamped(
+                vec![pairs.by_view(10)],
+                [5, 6, 7, 8, 9, 11]
+                    .iter()
+                    .map(|place| pairs.by_view(*place))
+                    .collect(),
+            ),
+        ),
+        // §3 п. 2: `[/Popup]` — родители 5, 7, 10 и `Unknown1` 9 впечатаны; всплывающие
+        // 6, 8, 11 у gs остаются одни, у нас по Т9 теряют `keep` и тоже кандидаты — класс
+        // «по стандарту: `Popup`».
+        (
+            "pairs /PreserveAnnotTypes [/Popup]",
+            pairs.clone(),
+            GsKeys {
+                preserve_types: types_list(&["Popup"]),
+                ..GsKeys::default()
+            },
+            Expect::Stamped(
+                Vec::new(),
+                (5..=11).map(|place| pairs.by_view(place)).collect(),
+            ),
+        ),
+    ];
+    for (label, input, keys, expect) in &cases {
+        run_case(label, input, keys, expect);
+    }
+}
+
+/// Т9 (§3, вход `pairs`): `stamp: None`, `keep: {Square, Popup}` — `Polygon` и `Text`
+/// сняты, их всплывающие сняты, хотя `Popup` ∈ keep; `Square` и её всплывающая остались
+/// байт в байт (связи на месте; gs их снимает, §3 п. 4 — класс «по стандарту: связи»).
+#[test]
+fn popups_of_gone_parents_go() {
+    let input = inputs::pairs();
+    let mut doc = open(&input.bytes);
+    let (square, square_popup) = (input.by_view(7), input.by_view(8));
+    let before = (body(&doc, square), body(&doc, square_popup));
+    let report = annots::apply(
+        &mut doc,
+        &plan(only(&["Square", "Popup"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(listed(&doc), [square, square_popup]);
+    assert_eq!((body(&doc, square), body(&doc, square_popup)), before);
+    assert!(!changed(&doc).contains(&square) && !changed(&doc).contains(&square_popup));
+    let count = |map: &BTreeMap<Name, usize>, name: &str| map.get(&Name::new(name)).copied();
+    assert_eq!(count(&report.dropped, "Popup"), Some(2));
+    assert_eq!(count(&report.kept, "Popup"), Some(1));
+}
+
+/// Т9: `keep: {Square}` — всплывающая `Square` снята, у `Square` снят только `/Popup`.
+#[test]
+fn kept_parent_loses_popup_key_only() {
+    let input = inputs::pairs();
+    let mut doc = open(&input.bytes);
+    let square = input.by_view(7);
+    let mut expected = dict(&doc, square);
+    expected.remove(b"Popup");
+    annots::apply(
+        &mut doc,
+        &plan(only(&["Square"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(listed(&doc), [square]);
+    assert_eq!(dict(&doc, square), expected);
+    // Изменены: страница и родитель (Т9).
+    assert_eq!(changed(&doc), BTreeSet::from([3, square]));
+}
+
+/// `popup` при `keep: None, stamp: All, Print`: в перечне отказа только открытая
+/// печатная (вид 3); без неё три прочие сняты (невидимы при печати, §3 п. 1).
+#[test]
+fn closed_popups_are_dropped() {
+    let input = inputs::popup();
+    let mut doc = open(&input.bytes);
+    // Посадка 2: открытая печатная (вид 3) впечатана, три прочие сняты.
+    let report = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert!(listed(&doc).is_empty());
+    assert_eq!(report.stamped.get(&Name::new("Popup")), Some(&1));
+    assert_eq!(report.dropped.get(&Name::new("Popup")), Some(&3));
+    assert_eq!(report.pages, vec![1]);
+    let input = inputs::popup_without(&[3]);
+    let mut doc = open(&input.bytes);
+    let report = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert!(listed(&doc).is_empty());
+    assert_eq!(report.dropped.get(&Name::new("Popup")), Some(&3));
+}
+
+/// Ошибка модели: страница с кандидатом и `null` в `/Annots` — ошибка операции с номером
+/// страницы, документ прежний; тот же `null` на странице без кандидатов — остаётся,
+/// `annots.not_annotation`.
+#[test]
+fn model_error_only_on_candidate_pages() {
+    let mut d = Doc::new();
+    let ap = d.ap(1, "");
+    let square = d.annot(
+        format!(
+            "<< /Type /Annot /Subtype /Square /Rect [10 10 30 30] /F 4 /AP << /N {ap} 0 R >> >>"
+        ),
+        "Square",
+        Some(1),
+        true,
+    );
+    d.page_extra = String::new();
+    let mut input = d.build("");
+    // `/Annots [N 0 R null]`.
+    let text = String::from_utf8_lossy(&input.bytes).into_owned();
+    let patched = text.replace(
+        &format!("/Annots [{square} 0 R]"),
+        &format!("/Annots [{square} 0 R null]"),
+    );
+    assert_ne!(text, patched);
+    input.bytes = inputs::pdf(&split_objects(&patched), "1.7");
+    let mut doc = open(&input.bytes);
+    let error = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+    assert!(error.message.contains("page 1"), "{}", error.message);
+    assert!(changed(&doc).is_empty());
+    let report = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(annots(&doc, 1), [Object::Null]);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.code == "annots.not_annotation")
+    );
+}
+
+/// Вход `d` с заменой текста `from` на `to` (`from` должен быть).
+fn patched(d: Doc, from: &str, to: &str) -> Document {
+    let built = d.build("");
+    let text = String::from_utf8_lossy(&built.bytes).into_owned();
+    let changed = text.replace(from, to);
+    assert_ne!(text, changed, "нет «{from}»");
+    open(&inputs::pdf(&split_objects(&changed), "1.7"))
+}
+
+/// Т9: у всплывающей без `/Parent` родитель — аннотация страницы, чей `/Popup` на неё
+/// указывает. `keep: {Square, Popup}`: всплывающая снятого `Polygon` снята, всплывающая
+/// оставленного `Square` осталась.
+#[test]
+fn popup_parent_by_neighbour() {
+    let mut d = Doc::new();
+    let mut pairs = Vec::new();
+    for (place, parent) in [(1, "Polygon"), (3, "Square")] {
+        let popup = d.reserve();
+        let id = d.annot(
+            format!(
+                "<< /Type /Annot /Subtype /{parent} /Rect {} /F 4 /Popup {popup} 0 R >>",
+                inputs::rect(place)
+            ),
+            parent,
+            None,
+            true,
+        );
+        d.set(
+            popup,
+            format!(
+                "<< /Type /Annot /Subtype /Popup /Rect {} /F 4 /Open true >>",
+                inputs::rect(place + 1)
+            )
+            .into_bytes(),
+        );
+        d.annots.push(popup);
+        pairs.push((id, popup));
+    }
+    let mut doc = open(&d.build("").bytes);
+    let report = annots::apply(
+        &mut doc,
+        &plan(only(&["Square", "Popup"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    let (square, square_popup) = pairs[1];
+    assert_eq!(listed(&doc), [square, square_popup]);
+    assert_eq!(changed(&doc), BTreeSet::from([3]));
+    assert_eq!(report.dropped.get(&Name::new("Popup")), Some(&1));
+    assert_eq!(report.kept.get(&Name::new("Popup")), Some(&1));
+}
+
+/// Т9: прямой словарь-родитель в `/Annots`, чья всплывающая ушла, остаётся на месте без
+/// `/Popup`; правится только страница.
+#[test]
+fn direct_parent_loses_popup_key() {
+    let mut d = Doc::new();
+    let popup = d.annot(
+        String::from("<< /Type /Annot /Subtype /Popup /Rect [40 40 80 80] /F 4 /Open true >>"),
+        "Popup",
+        None,
+        true,
+    );
+    let direct =
+        format!("<< /Type /Annot /Subtype /Square /Rect [0 0 20 20] /F 4 /Popup {popup} 0 R >>");
+    let mut doc = patched(
+        d,
+        &format!("/Annots [{popup} 0 R]"),
+        &format!("/Annots [{direct} {popup} 0 R]"),
+    );
+    let Object::Dict(mut expected) = annots(&doc, 1)[0].clone() else {
+        panic!("прямой словарь");
+    };
+    assert!(expected.remove(b"Popup").is_some());
+    annots::apply(
+        &mut doc,
+        &plan(only(&["Square"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(annots(&doc, 1), [Object::Dict(expected)]);
+    assert_eq!(changed(&doc), BTreeSet::from([3]));
+}
+
+/// Страница, которая стоит в `/Kids` дважды: её `/Annots` не правится — отказ
+/// `annots.page`, документ прежний.
+#[test]
+fn repeated_page_is_refused() {
+    let mut d = Doc::new();
+    let square = d.annot(
+        String::from("<< /Type /Annot /Subtype /Square /Rect [0 0 20 20] /F 4 >>"),
+        "Square",
+        None,
+        true,
+    );
+    let mut doc = patched(d, "/Kids [3 0 R] /Count 1", "/Kids [3 0 R 3 0 R] /Count 2");
+    assert_eq!(doc.page_count(), 2);
+    let error = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{}", error.message);
+    assert!(
+        error.message.starts_with("annots.page"),
+        "{}",
+        error.message
+    );
+    assert!(changed(&doc).is_empty());
+    assert_eq!(listed(&doc), [square]);
+}
+
+/// Перечень отказа `annots.zero_rect`: 52 видимых кандидата — заголовок с числом, 50
+/// строк и «… и ещё 2».
+#[test]
+fn refusal_list_is_cut() {
+    let mut d = Doc::new();
+    let ap = d.ap(1, "");
+    for place in 0..52 {
+        d.annot(
+            format!(
+                "<< /Type /Annot /Subtype /Polygon /Rect [{x} 10 {x} 30] /F 4 /AP << /N {ap} 0 R >> >>",
+                x = 10 + place
+            ),
+            "Polygon",
+            Some(1),
+            true,
+        );
+    }
+    let mut doc = open(&d.build("").bytes);
+    let error = annots::apply(
+        &mut doc,
+        &plan(Types::None, Types::All),
+        &EditOptions::default(),
+    )
+    .unwrap_err();
+    let lines: Vec<&str> = error.message.lines().collect();
+    assert_eq!(lines.len(), 52, "{}", error.message);
+    assert!(lines[0].starts_with("annots.zero_rect") && lines[0].ends_with(": 52"));
+    assert_eq!(lines[51], "… and 2 more");
+    assert!(changed(&doc).is_empty());
+}
+
+/// Битый `/Annots` и подтип: ошибка `Malformed` с кодом, документ прежний.
+#[test]
+fn broken_annots_are_errors() {
+    let annot = |body: &str| {
+        let mut d = Doc::new();
+        d.annot(String::from(body), "", None, true);
+        d
+    };
+    let page = |extra: &str, object: Option<&str>| {
+        let mut d = Doc::new();
+        if let Some(object) = object {
+            d.add(object.as_bytes().to_vec());
+        }
+        d.page_extra = String::from(extra);
+        d
+    };
+    let cases = [
+        (
+            "нет /Subtype",
+            annot("<< /Type /Annot /Rect [0 0 20 20] /F 4 >>"),
+            "annots.subtype",
+        ),
+        (
+            "/Subtype — строка",
+            annot("<< /Type /Annot /Subtype (Square) /Rect [0 0 20 20] /F 4 >>"),
+            "annots.subtype",
+        ),
+        (
+            "/Annots — число",
+            page("/Annots 7", None),
+            "annots.malformed",
+        ),
+        (
+            "/Annots null",
+            page("/Annots null", None),
+            "annots.malformed",
+        ),
+        (
+            "/Annots — ссылка на словарь",
+            page("/Annots 5 0 R", Some("<< /A 1 >>")),
+            "annots.malformed",
+        ),
+        (
+            "/Annots — ссылка на отсутствующий",
+            page("/Annots 9 0 R", None),
+            "annots.malformed",
+        ),
+    ];
+    for (label, d, code) in cases {
+        let mut doc = open(&d.build("").bytes);
+        let error = annots::apply(
+            &mut doc,
+            &plan(Types::None, Types::None),
+            &EditOptions::default(),
+        )
+        .expect_err(label);
+        assert_eq!(
+            error.kind,
+            ErrorKind::Malformed,
+            "{label}: {}",
+            error.message
+        );
+        assert!(
+            error.message.starts_with(code),
+            "{label}: {}",
+            error.message
+        );
+        assert!(changed(&doc).is_empty(), "{label}");
+    }
+}
+
+/// Тела объектов файла по порядку номеров (для правки входа текстом).
+fn split_objects(text: &str) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    let mut number = 1;
+    while let Some(start) = rest.find(&format!("{number} 0 obj\n")) {
+        let from = start + format!("{number} 0 obj\n").len();
+        let end = rest[from..].find("\nendobj\n").unwrap() + from;
+        out.push(rest.as_bytes()[from..end].to_vec());
+        rest = &rest[end..];
+        number += 1;
+    }
+    out
+}
+
+/// Строение: `/Annots` — ровно оставленные в прежнем порядке, прямые словари на месте;
+/// `/AcroForm` остаётся ⇔ `Widget` ∈ keep; `Store::changed` ⊆ {страницы, каталог,
+/// родители Т9}; оставленные — байт в байт.
+#[test]
+fn structure_of_output() {
+    // `types`, `keep: {Widget}` — прочие сняты, виджет и `/AcroForm` остались.
+    let input = inputs::types();
+    let mut doc = open(&input.bytes);
+    let widget = input.by_subtype("Widget");
+    let before = body(&doc, widget);
+    let report = annots::apply(
+        &mut doc,
+        &plan(only(&["Widget"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(listed(&doc), [widget]);
+    assert!(acroform(&doc) && !report.acroform_removed);
+    assert_eq!(body(&doc, widget), before);
+    assert_eq!(changed(&doc), BTreeSet::from([3]));
+    // Тот же вход, `keep: {Square, Text}` — `/AcroForm` снят, каталог изменён.
+    let mut doc = open(&input.bytes);
+    annots::apply(
+        &mut doc,
+        &plan(only(&["Square", "Text"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        listed(&doc),
+        [input.by_subtype("Text"), input.by_subtype("Square")]
+    );
+    assert!(!acroform(&doc));
+    assert_eq!(changed(&doc), BTreeSet::from([1, 3]));
+    // Прямой словарь в `/Annots` остаётся на своём месте.
+    let mut d = Doc::new();
+    let text = d.annot(
+        String::from("<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /F 4 >>"),
+        "Text",
+        None,
+        true,
+    );
+    let square = d.annot(
+        String::from("<< /Type /Annot /Subtype /Square /Rect [20 0 30 10] /F 4 >>"),
+        "Square",
+        None,
+        true,
+    );
+    let direct = "<< /Type /Annot /Subtype /Square /Rect [40 0 50 10] /F 4 /NM (direct) >>";
+    d.page_extra = String::new();
+    let built = d.build("");
+    let text_bytes = String::from_utf8_lossy(&built.bytes).into_owned();
+    let patched = text_bytes.replace(
+        &format!("/Annots [{text} 0 R {square} 0 R]"),
+        &format!("/Annots [{text} 0 R {direct} {square} 0 R]"),
+    );
+    assert_ne!(text_bytes, patched);
+    let mut doc = open(&inputs::pdf(&split_objects(&patched), "1.7"));
+    let direct_dict = annots(&doc, 1)[1].clone();
+    annots::apply(
+        &mut doc,
+        &plan(only(&["Square"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        annots(&doc, 1),
+        [direct_dict, Object::Ref(ObjId::new(square, 0))]
+    );
+}
+
+/// Номер вида `/AP /N` аннотации `id` (ссылка).
+fn view_of(doc: &Document, id: u32) -> Option<u32> {
+    match dict(doc, id).get(b"AP") {
+        Some(Object::Dict(ap)) => ap.get(b"N").and_then(Object::as_ref_id).map(|v| v.num),
+        _ => None,
+    }
+}
+
+/// Невмешательство после записи («Общие проверки», сверка как у S1-25): `Store::changed`
+/// — ровно страница, каталог и родители Т9; выход полной записи и записи без
+/// недостижимого (Т11) сверен с правленым документом `ifpdf_cos::testing::compare` —
+/// нетронутые объекты с прежними номерами, байт в байт; без недостижимого уходят ровно
+/// снятые аннотации и их виды (по ожиданию случая, не по выходу).
+#[test]
+fn untouched_objects_survive_write() {
+    let pairs = inputs::pairs();
+    let types = inputs::types();
+    let cases = [
+        (
+            "pairs, keep {Square, Text}",
+            &pairs,
+            plan(only(&["Square", "Text"]), Types::None),
+            vec![pairs.by_view(7), pairs.by_view(10)],
+            BTreeSet::from([3, pairs.by_view(7), pairs.by_view(10)]),
+        ),
+        (
+            "types -dShowAnnots=false",
+            &types,
+            Annotations::gs(&noshow()),
+            Vec::new(),
+            BTreeSet::from([1, 3]),
+        ),
+    ];
+    for (label, input, plan, kept, touched) in cases {
+        let mut doc = open(&input.bytes);
+        let report = annots::apply(&mut doc, &plan, &EditOptions::default()).unwrap();
+        assert!(report.content_removed, "{label}");
+        assert_eq!(changed(&doc), touched, "{label}: правлены");
+        let gone: BTreeSet<u32> = input
+            .listed()
+            .into_iter()
+            .filter(|id| !kept.contains(id))
+            .flat_map(|id| [Some(id), view_of(&doc, id)])
+            .flatten()
+            .collect();
+        assert!(!gone.is_empty(), "{label}");
+        for strip in [false, true] {
+            let saved = doc
+                .save(&SaveOptions {
+                    strip_unreachable: strip,
+                    ..SaveOptions::default()
+                })
+                .unwrap();
+            let output = File::open(saved.bytes.clone(), &Limits::default()).unwrap();
+            let missing = if strip { gone.clone() } else { BTreeSet::new() };
+            compare::compare(doc.store(), &output, &missing)
+                .unwrap_or_else(|e| panic!("{label}, strip_unreachable {strip}: {e}"));
+            assert_eq!(
+                saved.summary.dropped.unreachable,
+                if strip { gone.len() } else { 0 },
+                "{label}, strip_unreachable {strip}: недостижимых"
+            );
+        }
+    }
+}
+
+/// Пустая операция: `Store::changed` пуст, байты записи — как без операции.
+#[test]
+fn empty_operation_changes_nothing() {
+    for (input, plan) in [
+        (inputs::order(), Annotations::gs(&keys())),
+        (inputs::popup(), Annotations::gs(&keys())),
+        (inputs::types(), plan(Types::All, Types::None)),
+    ] {
+        let untouched = open(&input.bytes).save(&classic()).unwrap().bytes;
+        let mut doc = open(&input.bytes);
+        let prepared = annots::prepare(&doc, &plan, &EditOptions::default()).unwrap();
+        assert!(prepared.is_empty());
+        let report = annots::apply(&mut doc, &plan, &EditOptions::default()).unwrap();
+        assert!(!report.content_removed);
+        assert!(changed(&doc).is_empty());
+        assert_eq!(doc.save(&classic()).unwrap().bytes, untouched);
+    }
+}
+
+/// Недостижимое (Т11): снятая аннотация с `/Contents (S157-GONE)` уходит из записи с
+/// `strip_unreachable`, оставленная (`S157-KEPT`) — на месте.
+#[test]
+fn removed_annotations_are_not_written() {
+    let mut d = Doc::new();
+    d.annot(
+        String::from(
+            "<< /Type /Annot /Subtype /Square /Rect [0 0 10 10] /F 4 /Contents (S157-KEPT) >>",
+        ),
+        "Square",
+        None,
+        true,
+    );
+    d.annot(
+        String::from(
+            "<< /Type /Annot /Subtype /Polygon /Rect [20 0 30 10] /F 0 /Contents (S157-GONE) >>",
+        ),
+        "Polygon",
+        None,
+        true,
+    );
+    let input = d.build("");
+    let mut doc = open(&input.bytes);
+    let report =
+        annots::apply(&mut doc, &Annotations::gs(&keys()), &EditOptions::default()).unwrap();
+    assert!(report.content_removed);
+    let strip = SaveOptions {
+        strip_unreachable: true,
+        ..classic()
+    };
+    let bytes = doc.save(&strip).unwrap().bytes.to_vec();
+    let has = |mark: &[u8]| bytes.windows(mark.len()).any(|w| w == mark);
+    assert!(has(b"S157-KEPT"));
+    assert!(!has(b"S157-GONE"));
+}
+
+/// Детерминизм: та же операция в двух процессах — одни байты записи. Дочерний процесс —
+/// этот же тест-бинарник с фильтром `child_bytes` и переменной `S157_CHILD_OUT`.
+#[test]
+fn two_processes_same_bytes() {
+    let exe = std::env::current_exe().unwrap();
+    let dir = std::env::temp_dir().join(format!("s157_det_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut outs = Vec::new();
+    for run in 0..2 {
+        let out = dir.join(format!("out{run}.pdf"));
+        let status = std::process::Command::new(&exe)
+            .args(["--exact", "child_bytes", "--nocapture", "--test-threads=1"])
+            .env("S157_CHILD_OUT", &out)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        outs.push(std::fs::read(&out).unwrap());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!outs[0].is_empty());
+    assert_eq!(outs[0], outs[1], "два процесса — одни байты");
+}
+
+/// Дочерний процесс [`two_processes_same_bytes`]: без `S157_CHILD_OUT` ничего не делает.
+#[test]
+fn child_bytes() {
+    let Some(out) = std::env::var_os("S157_CHILD_OUT") else {
+        return;
+    };
+    let input = inputs::pairs();
+    let mut doc = open(&input.bytes);
+    annots::apply(
+        &mut doc,
+        &plan(only(&["Square", "Text"]), Types::None),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    let mut second = open(&inputs::types().bytes);
+    annots::apply(
+        &mut second,
+        &Annotations::gs(&noshow()),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    // Посадка 2: впечатывание (`-dPreserveAnnots=false`) с общим видом и `/OC`.
+    let mut third = open(&inputs::flags_with(false).bytes);
+    annots::apply(
+        &mut third,
+        &Annotations::gs(&flat()),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    let mut fourth = open(&inputs::oc().bytes);
+    annots::apply(
+        &mut fourth,
+        &Annotations::gs(&flat()),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    let mut bytes = doc.save(&SaveOptions::default()).unwrap().bytes.to_vec();
+    for other in [&second, &third, &fourth] {
+        bytes.extend_from_slice(&other.save(&SaveOptions::default()).unwrap().bytes);
+    }
+    std::fs::write(out, bytes).unwrap();
+}
+
+/// Режим gs (Т12): поля по ключам.
+#[test]
+fn gs_mode_fields() {
+    let d: BTreeSet<Name> = names(&D);
+    assert_eq!(
+        Annotations::gs(&keys()),
+        Annotations {
+            keep: Types::Only(d.clone()),
+            stamp: Types::All,
+            purpose: Purpose::Print
+        }
+    );
+    assert_eq!(
+        Annotations::gs(&GsKeys {
+            preserve_types: types_list(&["Square", "Widget"]),
+            show_types: types_list(&["Text"]),
+            printed: false,
+            ..keys()
+        }),
+        Annotations {
+            keep: only(&["Square"]),
+            stamp: only(&["Text"]),
+            purpose: Purpose::View
+        }
+    );
+    assert_eq!(Annotations::gs(&flat()).keep, Types::None);
+    let none = Annotations::gs(&noshow());
+    assert_eq!((none.keep, none.stamp), (Types::None, Types::None));
+    // Все подтипы `types` вне D — кандидаты при `-dPreserveAnnots=true`.
+    let outside: Vec<&str> = TYPES.iter().copied().filter(|t| !D.contains(t)).collect();
+    assert_eq!(outside.len(), 11);
+}
+
+/// Отчёт пустой операции на документе без аннотаций.
+#[test]
+fn report_of_plain_document() {
+    let input = Doc::new().build("");
+    let mut doc = open(&input.bytes);
+    let report = annots::apply(
+        &mut doc,
+        &Annotations::gs(&noshow()),
+        &EditOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(report, Report::default());
+}

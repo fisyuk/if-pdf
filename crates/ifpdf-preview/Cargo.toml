@@ -1,0 +1,24 @@
+[package]
+name = "ifpdf-preview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Raster preview of a PDF page"
+
+[dependencies]
+ifpdf-host = { path = "../ifpdf-host" }
+ifpdf-icc = { path = "../ifpdf-icc" }
+ifpdf-jpeg = { path = "../ifpdf-jpeg" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-plates = { path = "../ifpdf-plates" }
+ifpdf-render = { path = "../ifpdf-render" }
+png = "0.18"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+hayro = "=0.9.0"
+gsref = { path = "../gsref" }
+serde_json = "1"

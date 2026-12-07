@@ -1,7 +1,7 @@
 # Third-Party Licenses
 
 ifPDF Engine is licensed under Apache-2.0 (see `LICENSE` and `NOTICE`). The
-`if-pdf-engine` binary contains, and the repository includes, the third-party
+`ifpdf` binary contains, and the repository includes, the third-party
 components listed below. Each keeps its own license. For components offered under
 several licenses, the license used is stated.
 
@@ -16,11 +16,11 @@ several licenses, the license used is stated.
 
 | Component | Version | License | Copyright | Source in the repository |
 |---|---|---|---|---|
-| LittleCMS (lcms2) | 2.19.1 | MIT | Copyright (c) 2023 Marti Maria Saguer | `crates/pdfe-icc/vendor/lcms2-2.19.1/` |
-| libjpeg-turbo, libjpeg API only (SIMD extensions and TurboJPEG API not built) | 3.2.1 | IJG License, BSD-3-Clause, Zlib (see `LICENSE.md` below) | the Independent JPEG Group; Copyright (C) 2009-2026 D. R. Commander and others; see `LICENSE.md` and `README.ijg` below | `crates/pdfe-jpeg/vendor/libjpeg-turbo-3.2.1/` |
-| FreeType, used under the FreeType License (FTL); the GPLv2 alternative is not used | 2.15.0 | FTL | see `LICENSE.TXT` and `FTL.TXT` below | `crates/pdfe-freetype/vendor/freetype-2.15.0/` |
+| LittleCMS (lcms2) | 2.19.1 | MIT | Copyright (c) 2023 Marti Maria Saguer | `crates/ifpdf-icc/vendor/lcms2-2.19.1/` |
+| libjpeg-turbo, libjpeg API only (SIMD extensions and TurboJPEG API not built) | 3.2.1 | IJG License, BSD-3-Clause, Zlib (see `LICENSE.md` below) | the Independent JPEG Group; Copyright (C) 2009-2026 D. R. Commander and others; see `LICENSE.md` and `README.ijg` below | `crates/ifpdf-jpeg/vendor/libjpeg-turbo-3.2.1/` |
+| FreeType, used under the FreeType License (FTL); the GPLv2 alternative is not used | 2.15.0 | FTL | see `LICENSE.TXT` and `FTL.TXT` below | `crates/ifpdf-freetype/vendor/freetype-2.15.0/` |
 | `src/base/fthash.c` of FreeType | 2.15.0 | MIT-style notice below | Copyright 2000 Computing Research Labs, New Mexico State University; Copyright 2001-2015 Francesco Zappa Nardelli | same |
-| OpenJPEG, with two upstream bug-fix patches | 2.5.4 | BSD-2-Clause | Universite catholique de Louvain (UCL), Professor Benoit Macq, Antonin Descampe, Francois-Olivier Devaux, Herve Drolon (FreeImage Team), Yannick Verschueren, David Janssens, CNES, CS Systemes d'Information; see `LICENSE` below | `crates/pdfe-jpx/vendor/openjpeg-2.5.4/` |
+| OpenJPEG, with two upstream bug-fix patches | 2.5.4 | BSD-2-Clause | Universite catholique de Louvain (UCL), Professor Benoit Macq, Antonin Descampe, Francois-Olivier Devaux, Herve Drolon (FreeImage Team), Yannick Verschueren, David Janssens, CNES, CS Systemes d'Information; see `LICENSE` below | `crates/ifpdf-jpx/vendor/openjpeg-2.5.4/` |
 
 OpenJPEG: its license states that the software may be subject to other third party
 and contributor rights, including patent rights, and that no such rights are
@@ -30,36 +30,36 @@ granted under that license.
 
 | Component | License | Copyright | Notes |
 |---|---|---|---|
-| Liberation Fonts 2.1.5, 12 TrueType files, unmodified | SIL OFL 1.1 | Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine; Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation | `crates/pdfe-font/fonts/liberation-2.1.5/` |
-| PDFE CJK Sans: a modified version (subset, CFF outlines converted to TrueType, renamed) of Noto Sans CJK JP Regular 2.004 | SIL OFL 1.1 | © 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc. | `crates/pdfe-font/fonts/cjk/`. The original declares no Reserved Font Name. The font is not sold by itself. |
-| PDFE Symbol and PDFE Dingbats: Type 1 fonts derived from DejaVu Sans 2.37 | Bitstream Vera Fonts license and Arev Fonts license (text below); DejaVu changes are in the public domain | Copyright (c) 2003 by Bitstream, Inc.; glyphs imported from Arev fonts are (c) Tavmjong Bah | `crates/pdfe-font/fonts/symbol/`. The names contain neither "Bitstream", "Vera" nor "Arev". The fonts are not sold by themselves. |
+| Liberation Fonts 2.1.5, 12 TrueType files, unmodified | SIL OFL 1.1 | Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine; Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation | `crates/ifpdf-font/fonts/liberation-2.1.5/` |
+| PDFE CJK Sans: a modified version (subset, CFF outlines converted to TrueType, renamed) of Noto Sans CJK JP Regular 2.004 | SIL OFL 1.1 | © 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc. | `crates/ifpdf-font/fonts/cjk/`. The original declares no Reserved Font Name. The font is not sold by itself. |
+| PDFE Symbol and PDFE Dingbats: Type 1 fonts derived from DejaVu Sans 2.37 | Bitstream Vera Fonts license and Arev Fonts license (text below); DejaVu changes are in the public domain | Copyright (c) 2003 by Bitstream, Inc.; glyphs imported from Arev fonts are (c) Tavmjong Bah | `crates/ifpdf-font/fonts/symbol/`. The names contain neither "Bitstream", "Vera" nor "Arev". The fonts are not sold by themselves. |
 | Adobe Core 14 AFM files `Symbol.afm` and `ZapfDingbats.afm` (1997), as distributed by Apache PDFBox | the terms of `MustRead.html` (text below) | Adobe Systems Incorporated | Modification: the glyph widths of the AFM files are used as the advance widths of PDFE Symbol and PDFE Dingbats. |
 
 ## Data
 
 | Component | License | Copyright | Notes |
 |---|---|---|---|
-| Adobe CMap resources (cmap-resources, release 20171205), compressed | BSD-3-Clause | Copyright 1990-2015 Adobe Systems Incorporated; Copyright 1990-2017 Adobe Systems Incorporated (as stated in each CMap file) | `crates/pdfe-content/cmaps/` |
-| Adobe Glyph List: `glyphlist.txt`, and `zapfdingbats.txt` used to build PDFE Dingbats | BSD-3-Clause | Copyright 2002-2019 Adobe (http://www.adobe.com/) | `crates/pdfe-font/fonts/agl/`; `crates/pdfe-pdfa/data/glyphlist.txt` (a byte copy of `glyphlist.txt`) |
-| ICC profile `ISOcoated_v2_bas.ICC` (FOGRA39) | zlib/libpng | Copyright (c) 2007-2010, basICColor GmbH | `crates/pdfe-color/profiles/`, from Debian icc-profiles-free 2.4 |
+| Adobe CMap resources (cmap-resources, release 20171205), compressed | BSD-3-Clause | Copyright 1990-2015 Adobe Systems Incorporated; Copyright 1990-2017 Adobe Systems Incorporated (as stated in each CMap file) | `crates/ifpdf-content/cmaps/` |
+| Adobe Glyph List: `glyphlist.txt`, and `zapfdingbats.txt` used to build PDFE Dingbats | BSD-3-Clause | Copyright 2002-2019 Adobe (http://www.adobe.com/) | `crates/ifpdf-font/fonts/agl/`; `crates/ifpdf-pdfa/data/glyphlist.txt` (a byte copy of `glyphlist.txt`) |
+| ICC profile `ISOcoated_v2_bas.ICC` (FOGRA39) | zlib/libpng | Copyright (c) 2007-2010, basICColor GmbH | `crates/ifpdf-color/profiles/`, from Debian icc-profiles-free 2.4 |
 | ICC profile `sRGB.icc` (OpenICC base profiles) | zlib/libpng | Copyright (c) 2008 Kai-Uwe Behrmann (license file); the profile's copyright tag says "no copyright, use freely" | same |
 | ICC profile `sGrey-v4.icc` (Compact-ICC-Profiles) | CC0 1.0 | none claimed | same |
-| Reference names of the ICC registry of characterized printing conditions (https://registry.color.org/cmyk-registry/), snapshot 2026-12-03 | names only; no license text accompanies the list | | `crates/pdfe-pdfx/data/icc-registry.txt` |
+| Reference names of the ICC registry of characterized printing conditions (https://registry.color.org/cmyk-registry/), snapshot 2026-12-03 | names only; no license text accompanies the list | | `crates/ifpdf-pdfx/data/icc-registry.txt` |
 
 ## Test files (repository only, not in binaries)
 
 - Six PDF files from the qpdf project (qpdf/qtest/qpdf, commit
   4eba95899886e851cc41d76886483b347612f2a8), unmodified; Apache-2.0; Copyright
   2005-2021 Jay Berkenbilt, 2022-2026 Jay Berkenbilt and Manfred Holger. License
-  copy: `crates/pdfe-cos/tests/fixtures/qpdf/LICENSE-APACHE`. qpdf's `NOTICE.md`
+  copy: `crates/ifpdf-cos/tests/fixtures/qpdf/LICENSE-APACHE`. qpdf's `NOTICE.md`
   (https://github.com/qpdf/qpdf/blob/4eba95899886e851cc41d76886483b347612f2a8/NOTICE.md)
   concerns its library and its qtest test driver, not these files.
 - Test fonts derived from Liberation Sans: SIL OFL 1.1, as Liberation;
-  `crates/pdfe-font/tests/fixtures/OFL.txt`.
+  `crates/ifpdf-font/tests/fixtures/OFL.txt`.
 - ICC profiles `CGATS001Compat-v2-micro.icc` and `WideGamutCompat-v4.icc`
   (Compact-ICC-Profiles, CC0 1.0) and `PSO_Uncoated_ISO12647_bas.ICC` (basICColor,
   zlib/libpng).
-- The 23 JBIG2 streams `generic_*.jb2` of `crates/pdfe-image/tests/fixtures/`, from the
+- The 23 JBIG2 streams `generic_*.jb2` of `crates/ifpdf-image/tests/fixtures/`, from the
   hayro-jbig2 test streams at hayro commit 3f3825c3e50bb41ed6ec6c3f4b6007978bd13def
   (https://github.com/LaurenzV/hayro/tree/3f3825c3e50bb41ed6ec6c3f4b6007978bd13def/hayro-jbig2/tests/streams);
   modified: the file header and the segments of types 49–51 removed (`SOURCES.md` in that

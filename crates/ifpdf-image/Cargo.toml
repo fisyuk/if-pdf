@@ -1,0 +1,42 @@
+[package]
+name = "ifpdf-image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "PDF image down to device pixels: dictionary, data and codecs, samples and /Decode numbers, index, colour key, interpolated mask upscaling"
+
+[dependencies]
+ifpdf-cos = { path = "../ifpdf-cos" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-content = { path = "../ifpdf-content" }
+ifpdf-jpeg = { path = "../ifpdf-jpeg" }
+ifpdf-jpx = { path = "../ifpdf-jpx" }
+hayro-jbig2 = { version = "0.4.0", default-features = false, features = ["std"] }
+hayro-ccitt = "0.5.0"
+ifpdf-raster = { path = "../ifpdf-raster" }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+fax = "0.3.0"
+
+[dev-dependencies]
+gsref = { path = "../gsref" }
+ifpdf-color = { path = "../ifpdf-color" }
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
+sha2 = "0.11"
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p ifpdf-image --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "corpus_jbig2"
+required-features = ["probes"]
+
+[[test]]
+name = "corpus_jpx"
+required-features = ["probes"]

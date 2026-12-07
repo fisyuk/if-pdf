@@ -1,0 +1,37 @@
+[package]
+name = "ifpdf-cos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "PDF parsing by ISO 32000: bytes, revision index, values"
+
+[features]
+# Builds the probe-only test files below (S1-81-P5, audit B9).
+probes = []
+testing = []
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+sha2 = "0.11"
+# та же сборка, что у `flate2` с `zlib-rs` (без умолчаний, `rust-allocator`): только adler32
+zlib-rs = { version = "0.6.9", default-features = false, features = ["rust-allocator"] }
+
+[dev-dependencies]
+ifpdf-cos = { path = ".", features = ["testing"] }
+
+# Thread CPU clock of the linearity tests (`ifpdf-cos/tests/cpu_time`, brief S1-81-P3).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
+
+# Probe-only test files: every test in them is `#[ignore]` (S1-81-P5, audit B9). Built only
+# with `--features probes`, so a plain `cargo test` neither compiles nor links them; run one
+# with `cargo test -p ifpdf-cos --features probes --test <name> -- --ignored`.
+
+[[test]]
+name = "s137_reals"
+required-features = ["probes"]

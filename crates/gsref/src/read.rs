@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::io::Cursor;
 
-use pdfe_cos::filter::{self, Filter, Params, Work};
+use ifpdf_cos::filter::{self, Filter, Params, Work};
 
 use crate::inks::PROCESS;
 use crate::{Bits, Plane, Rendered, Samples};

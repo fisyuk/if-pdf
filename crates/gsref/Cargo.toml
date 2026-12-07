@@ -9,13 +9,13 @@ description = "Стенд сверки растров с Ghostscript (тольк
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-pdfe-cos = { path = "../pdfe-cos" }
+ifpdf-cos = { path = "../ifpdf-cos" }
 png = "0.18"
 serde_json = "1"
 sha2 = "0.11"
 
 [dev-dependencies]
-pdfe-cos = { path = "../pdfe-cos", features = ["testing"] }
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
 
 [features]
 # Builds the probe-only test files below (S1-81-P5, audit B9).

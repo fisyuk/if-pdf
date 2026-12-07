@@ -24,7 +24,7 @@ exists, fails the check.
 
 ## `annots` — Annotations
 
-Raised by the edit that keeps, stamps into the page content or removes annotations by subtype (`pdfe-content`). Errors stop the edit and leave the document as it was; warnings say what the edit leaves behind. In general: repair the annotations in the authoring application, or remove the annotations that are not needed.
+Raised by the edit that keeps, stamps into the page content or removes annotations by subtype (`ifpdf-content`). Errors stop the edit and leave the document as it was; warnings say what the edit leaves behind. In general: repair the annotations in the authoring application, or remove the annotations that are not needed.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -52,7 +52,7 @@ Raised by the edit that keeps, stamps into the page content or removes annotatio
 
 ## `args` — Argument files
 
-Raised by the command line (`pdfe-engine-cli`) when it reads `@file` arguments. Fix the argument file.
+Raised by the command line (`ifpdf`) when it reads `@file` arguments. Fix the argument file.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -61,17 +61,17 @@ Raised by the command line (`pdfe-engine-cli`) when it reads `@file` arguments. 
 
 ## `cli` — Command line
 
-Raised by the command line (`pdfe-engine-cli`) for faults of the command itself rather than of the PDF file. Check the command against `if-pdf-engine -h`.
+Raised by the command line (`ifpdf`) for faults of the command itself rather than of the PDF file. Check the command against `ifpdf -h`.
 
 | Code | Raised when | What to do |
 |---|---|---|
 | `cli.encoding` | Error: an argument is not valid UTF-8. | Pass file names and values in UTF-8. |
 | `cli.json` | Error: the `info` report cannot be written as JSON; this is a fault of the engine. | Report it together with the input file. |
-| `cli.usage` | Error: `info` is given no file or more than one argument. | Run `if-pdf-engine info <file.pdf>`. |
+| `cli.usage` | Error: `info` is given no file or more than one argument. | Run `ifpdf info <file.pdf>`. |
 
 ## `conform` — Conformance checks
 
-Raised by the shared mechanism of standard checks (`pdfe-conform`), which runs the PDF/X and PDF/A rule sets. It also keeps a claim of conformance when a document is edited and written (Rust API). These codes concern the request, the values the rules read or the claims kept, not one rule of a standard.
+Raised by the shared mechanism of standard checks (`ifpdf-conform`), which runs the PDF/X and PDF/A rule sets. It also keeps a claim of conformance when a document is edited and written (Rust API). These codes concern the request, the values the rules read or the claims kept, not one rule of a standard.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -86,7 +86,7 @@ Raised by the shared mechanism of standard checks (`pdfe-conform`), which runs t
 
 ## `device` — Output devices
 
-Raised by the command line when it selects the output device (`-sDEVICE=`). Choose a device from the list in `if-pdf-engine -h`.
+Raised by the command line when it selects the output device (`-sDEVICE=`). Choose a device from the list in `ifpdf -h`.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -96,7 +96,7 @@ Raised by the command line when it selects the output device (`-sDEVICE=`). Choo
 
 ## `draw` — Creating documents
 
-Raised by the document builder (`pdfe-draw`) through the Rust API: new documents and pages, paths, images, fonts, ICC profiles, inks, layers and metadata. An error has a kind: `Usage` is an argument the builder does not accept, fix the call; `Input` is a damaged font, image or profile file, use an undamaged one; `Unsupported` is something the builder does not handle; `Limit` is a limit of `DrawLimits` (the field named like the code after the dot, unless the row says otherwise) or of the document. Limits guard against hostile input: raise one only for input you trust, otherwise use a smaller input. A count beyond a 32-bit index (64-bit for pages) of fonts, forms, images, profiles, inks, graphics states or pages is a `Limit` error too, out of reach in practice. Warnings come in the `warnings` of the result, and the call succeeds.
+Raised by the document builder (`ifpdf-draw`) through the Rust API: new documents and pages, paths, images, fonts, ICC profiles, inks, layers and metadata. An error has a kind: `Usage` is an argument the builder does not accept, fix the call; `Input` is a damaged font, image or profile file, use an undamaged one; `Unsupported` is something the builder does not handle; `Limit` is a limit of `DrawLimits` (the field named like the code after the dot, unless the row says otherwise) or of the document. Limits guard against hostile input: raise one only for input you trust, otherwise use a smaller input. A count beyond a 32-bit index (64-bit for pages) of fonts, forms, images, profiles, inks, graphics states or pages is a `Limit` error too, out of reach in practice. Warnings come in the `warnings` of the result, and the call succeeds.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -177,7 +177,7 @@ Raised by the document builder (`pdfe-draw`) through the Rust API: new documents
 
 ## `edit` — Editing documents
 
-Raised when the engine edits an existing document (`pdfe-model`, `pdfe-cos`, `pdfe-content`): page boxes, page labels, pages that are removed or isolated. Errors stop the edit and leave the file as it was.
+Raised when the engine edits an existing document (`ifpdf-model`, `ifpdf-cos`, `ifpdf-content`): page boxes, page labels, pages that are removed or isolated. Errors stop the edit and leave the file as it was.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -200,7 +200,7 @@ Raised by the command line when it reads options from the `GS_OPTIONS` environme
 
 ## `flatten` — Transparency flattening
 
-Raised by transparency flattening (`pdfe-flatten`, Rust API): it finds transparency on pages and annotations, neutralises leftover transparency keys and flattens pages, for writing a PDF without transparency, as `pdfwrite` with `-dHaveTransparency=false` or `-dCompatibilityLevel` below 1.4 needs. The command line does not call it yet. Errors stop the work and leave the document as it was; warnings say what was changed or removed. Codes marked reserved are defined for the parts of flattening that are not built yet.
+Raised by transparency flattening (`ifpdf-flatten`, Rust API): it finds transparency on pages and annotations, neutralises leftover transparency keys and flattens pages, for writing a PDF without transparency, as `pdfwrite` with `-dHaveTransparency=false` or `-dCompatibilityLevel` below 1.4 needs. The command line does not call it yet. Errors stop the work and leave the document as it was; warnings say what was changed or removed. Codes marked reserved are defined for the parts of flattening that are not built yet.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -220,7 +220,7 @@ Raised by transparency flattening (`pdfe-flatten`, Rust API): it finds transpare
 
 ## `info` — File information
 
-Raised by the file report (`pdfe-info`, `if-pdf-engine info`), which reads the file without rendering it. Notes in the report do not stop it.
+Raised by the file report (`ifpdf-info`, `ifpdf info`), which reads the file without rendering it. Notes in the report do not stop it.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -230,7 +230,7 @@ Raised by the file report (`pdfe-info`, `if-pdf-engine info`), which reads the f
 
 ## `inks` — Inks
 
-Raised by the ink manager (`pdfe-inks`): the list of inks of a document and the conversion of spot inks to process colours. Errors stop the conversion; warnings say what the conversion changed beyond the ink asked for. In general: an ink that the engine cannot convert can be converted in the authoring application.
+Raised by the ink manager (`ifpdf-inks`): the list of inks of a document and the conversion of spot inks to process colours. Errors stop the conversion; warnings say what the conversion changed beyond the ink asked for. In general: an ink that the engine cannot convert can be converted in the authoring application.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -258,7 +258,7 @@ Raised by the command line for the input files it is given. Check the path and t
 
 ## `intents` — Output intents
 
-Raised when the engine sets, replaces or removes output intents (`pdfe-output-intent`). The colour of the document is not changed.
+Raised when the engine sets, replaces or removes output intents (`ifpdf-output-intent`). The colour of the document is not changed.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -306,7 +306,7 @@ Raised by the command line for page selection (`-dFirstPage`, `-dLastPage`, `-sP
 
 ## `parts` — Content parts
 
-Raised by the ink manager (`pdfe-inks`) for rules that select parts of the page content, for example to change their colour or overprint. Errors stop the edit. In general: narrow the rules, or make the change in the authoring application.
+Raised by the ink manager (`ifpdf-inks`) for rules that select parts of the page content, for example to change their colour or overprint. Errors stop the edit. In general: narrow the rules, or make the change in the authoring application.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -321,7 +321,7 @@ Raised by the ink manager (`pdfe-inks`) for rules that select parts of the page 
 
 ## `pdf` — Reading PDF
 
-Raised while a PDF file is read: syntax, cross-reference table and streams (`pdfe-cos`), document structure (`pdfe-model`), page content (`pdfe-content`), images and colour; a few come from saving. `pdf.malformed`, `pdf.unsupported`, `pdf.limit` and `pdf.encrypted` are errors; the other codes are warnings, and reading goes on. Codes `pdf.repair_*` are warnings: the file is damaged and was read by the repair rules. Five warnings compare the result with Ghostscript: `pdf.gs_reading`, `pdf.gs_accepted`, `pdf.gs_repair`, `pdf.gs_limit` and `pdf.by_standard`. In general the input file is damaged or uses something the engine does not support; produce it again from the authoring application.
+Raised while a PDF file is read: syntax, cross-reference table and streams (`ifpdf-cos`), document structure (`ifpdf-model`), page content (`ifpdf-content`), images and colour; a few come from saving. `pdf.malformed`, `pdf.unsupported`, `pdf.limit` and `pdf.encrypted` are errors; the other codes are warnings, and reading goes on. Codes `pdf.repair_*` are warnings: the file is damaged and was read by the repair rules. Five warnings compare the result with Ghostscript: `pdf.gs_reading`, `pdf.gs_accepted`, `pdf.gs_repair`, `pdf.gs_limit` and `pdf.by_standard`. In general the input file is damaged or uses something the engine does not support; produce it again from the authoring application.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -385,7 +385,7 @@ Raised while a PDF file is read: syntax, cross-reference table and streams (`pdf
 
 ## `pdfa` — PDF/A conformance
 
-Raised by the PDF/A check (`pdfe-pdfa`, ISO 19005). The clause number is given where the source names it.
+Raised by the PDF/A check (`ifpdf-pdfa`, ISO 19005). The clause number is given where the source names it.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -420,7 +420,7 @@ Raised by the `pdfwrite` device of the command line when it writes a PDF from a 
 
 ## `pdfx` — PDF/X conformance
 
-Raised by the PDF/X check (`pdfe-pdfx`, ISO 15930), which is run through the Rust API (`pdfe_pdfx::check`). Each code is one rule; it is the `rule` of a finding, of an unchecked rule or of a not-checked rule in the report, and the report gives the clause of the part being checked. The tables give the clause of ISO 15930-7 (PDF/X-4 and PDF/X-4p) and the other parts the rule belongs to: part 1 (PDF/X-1, PDF/X-1a:2001), part 3 (PDF/X-3:2002), part 4 (PDF/X-1a:2003), part 6 (PDF/X-3:2003). A broken "shall" rule is an error and makes the verdict "fails"; a broken "should" rule is a warning. A rule marked "not checked yet" is listed as unchecked on every file of its parts; an unchecked "shall" rule makes the verdict undetermined, not a pass. A rule marked "not decidable" cannot be decided from the file and is listed as not checked, with the reason. For parts 1, 3, 4 and 6 no rule is checked yet: each of their rules is listed as unchecked or not checked. A rule that cannot read what it needs (the XMP packet, the output intents, the profile) is listed as unchecked, with the reason. Four codes are notes about how the claim was read; `pdfx.maintain` is an error of the API. In general: correct the file in the application that produced it, or produce it again with a PDF/X setting; check the rules that are not checked yet by other means.
+Raised by the PDF/X check (`ifpdf-pdfx`, ISO 15930), which is run through the Rust API (`ifpdf_pdfx::check`). Each code is one rule; it is the `rule` of a finding, of an unchecked rule or of a not-checked rule in the report, and the report gives the clause of the part being checked. The tables give the clause of ISO 15930-7 (PDF/X-4 and PDF/X-4p) and the other parts the rule belongs to: part 1 (PDF/X-1, PDF/X-1a:2001), part 3 (PDF/X-3:2002), part 4 (PDF/X-1a:2003), part 6 (PDF/X-3:2003). A broken "shall" rule is an error and makes the verdict "fails"; a broken "should" rule is a warning. A rule marked "not checked yet" is listed as unchecked on every file of its parts; an unchecked "shall" rule makes the verdict undetermined, not a pass. A rule marked "not decidable" cannot be decided from the file and is listed as not checked, with the reason. For parts 1, 3, 4 and 6 no rule is checked yet: each of their rules is listed as unchecked or not checked. A rule that cannot read what it needs (the XMP packet, the output intents, the profile) is listed as unchecked, with the reason. Four codes are notes about how the claim was read; `pdfx.maintain` is an error of the API. In general: correct the file in the application that produced it, or produce it again with a PDF/X setting; check the rules that are not checked yet by other means.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -430,7 +430,7 @@ Raised by the PDF/X check (`pdfe-pdfx`, ISO 15930), which is run through the Rus
 | `pdfx.boxes.nesting` | Not checked yet: listed as unchecked. Violated when a page box lies outside the box that must contain it: TrimBox and ArtBox within BleedBox, all three within CropBox, all within MediaBox (each when present). ISO 15930-7 6.12; also parts 1, 3, 4, 6. | Correct the page boxes. |
 | `pdfx.boxes.prefer_trim` | Not checked yet: listed as unchecked. Violated (a recommendation) when a page uses ArtBox where TrimBox is preferred. ISO 15930-7 6.12; also parts 1, 4, 6. | Use TrimBox for the finished size. |
 | `pdfx.boxes.trim_xor_art` | Not checked yet: listed as unchecked. Violated when a page has neither TrimBox nor ArtBox, or has both. ISO 15930-7 6.12; also parts 1, 4, 6. | Give each page a TrimBox (or ArtBox), not both. |
-| `pdfx.cannot_conform` | `-dPDFX` (or `pdfe_pdfx::convert`) under policy 1 or 2 meets what it cannot fix, or the converted file does not conform to a claim; nothing is written | Use policy 0 (`-dPDFACompatibilityPolicy=0`) to write without the claim, or fix the named objects in the input |
+| `pdfx.cannot_conform` | `-dPDFX` (or `ifpdf_pdfx::convert`) under policy 1 or 2 meets what it cannot fix, or the converted file does not conform to a claim; nothing is written | Use policy 0 (`-dPDFACompatibilityPolicy=0`) to write without the claim, or fix the named objects in the input |
 | `pdfx.color.alt_space` | Not checked yet: listed as unchecked. Violated when the alternate space of a Separation or DeviceN colour space is not DeviceGray or DeviceCMYK. ISO 15930-1 6.3.3, ISO 15930-4 6.2.3. | Use DeviceCMYK or DeviceGray as the alternate space. |
 | `pdfx.color.colorimetric_forbidden` | Not checked yet: listed as unchecked. Violated when a printed element uses ICCBased, CalGray, CalRGB, Lab or DeviceRGB colour (including `rg` and `RG`); only DeviceCMYK, DeviceGray, Separation, DeviceN, Indexed and Pattern are allowed. ISO 15930-1 6.3.1, ISO 15930-4 6.2.1. | Convert the colour to CMYK, grey or spot colour. |
 | `pdfx.color.default_colorimetric` | Not checked yet: listed as unchecked. Violated when a device colour space outside the colour model of the output condition is used without a colorimetric `Default` colour space of the right number of components in the resources. ISO 15930-3 6.2.3, ISO 15930-6 6.2.3. | Convert the colour to the space of the output condition, or add the `Default` colour space. |
@@ -559,7 +559,7 @@ Raised by the command line for PostScript given with `-c`: only a few operators 
 
 ## `preview` — Page previews
 
-Raised by the raster page preview (`pdfe-preview`): one page of a PDF rendered to a PNG or JPEG image. Errors stop the preview; warnings say what it left out.
+Raised by the raster page preview (`ifpdf-preview`): one page of a PDF rendered to a PNG or JPEG image. Errors stop the preview; warnings say what it left out.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -587,7 +587,7 @@ Raised by the command line for ICC profiles given as options. Check the path and
 
 ## `render` — Rendering
 
-Raised while pages are rendered to pixels (`pdfe-render`, `pdfe-color`, `pdfe-preview`, `pdfe-separate`): limits, and places where the result is an approximation.
+Raised while pages are rendered to pixels (`ifpdf-render`, `ifpdf-color`, `ifpdf-preview`, `ifpdf-separate`): limits, and places where the result is an approximation.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -601,7 +601,7 @@ Raised while pages are rendered to pixels (`pdfe-render`, `pdfe-color`, `pdfe-pr
 
 ## `save` — Saving
 
-Raised when a document is saved (`pdfe-cos`).
+Raised when a document is saved (`ifpdf-cos`).
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -609,7 +609,7 @@ Raised when a document is saved (`pdfe-cos`).
 
 ## `separate` — Separations
 
-Raised when pages are separated into plate files (`pdfe-separate`), as the separation devices of the command line do.
+Raised when pages are separated into plate files (`ifpdf-separate`), as the separation devices of the command line do.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -622,7 +622,7 @@ Raised when pages are separated into plate files (`pdfe-separate`), as the separ
 
 ## `switch` — Command-line switches
 
-Raised by the command line for switches (`-d`, `-s` and others): unknown, ignored, not supported yet, or with a value it does not accept. Check the switch against `if-pdf-engine -h`.
+Raised by the command line for switches (`-d`, `-s` and others): unknown, ignored, not supported yet, or with a value it does not accept. Check the switch against `ifpdf -h`.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -644,7 +644,7 @@ Raised when the options of an ink or output intent job are not valid.
 
 ## `transfer` — Moving pages
 
-Raised when pages are copied from one document to another (`pdfe-model`), for example when `pdfwrite` joins inputs or a page is placed as a form: the warnings say which links, destinations, layers or structure did not come along. All are warnings; the copy goes on. In general: check the result where it depends on what was left out.
+Raised when pages are copied from one document to another (`ifpdf-model`), for example when `pdfwrite` joins inputs or a page is placed as a form: the warnings say which links, destinations, layers or structure did not come along. All are warnings; the copy goes on. In general: check the result where it depends on what was left out.
 
 | Code | Raised when | What to do |
 |---|---|---|
@@ -664,7 +664,7 @@ Raised when pages are copied from one document to another (`pdfe-model`), for ex
 
 ## `transform` — Colour, images, text and fonts
 
-Raised when colours are converted (`pdfe-transform`), images are downsampled or recompressed (`pdfe-downsample`), text is turned into outlines (`pdfe-text-paths`) or fonts are embedded (`pdfe-font`; three warnings of embedding are lines of the `pdfwrite` device). Errors stop the work. In general: convert the colours or the text, or embed the fonts, in the authoring application.
+Raised when colours are converted (`ifpdf-transform`), images are downsampled or recompressed (`ifpdf-downsample`), text is turned into outlines (`ifpdf-text-paths`) or fonts are embedded (`ifpdf-font`; three warnings of embedding are lines of the `pdfwrite` device). Errors stop the work. In general: convert the colours or the text, or embed the fonts, in the authoring application.
 
 | Code | Raised when | What to do |
 |---|---|---|

@@ -1,12 +1,12 @@
 # Command line
 
-The engine ships as one program, `if-pdf-engine`. It has two ways in:
+The engine ships as one program, `ifpdf`. It has two ways in:
 
-- **The Ghostscript-style command line**: `if-pdf-engine [switches] [file.pdf ...]`.
+- **The Ghostscript-style command line**: `ifpdf [switches] [file.pdf ...]`.
   A command line written for Ghostscript to process PDF files runs here with the same
   switches, devices and environment variables (`GS_OPTIONS`, `GS_DEVICE`), within what
   the engine does. The input is PDF only.
-- **`info`**: `if-pdf-engine info <file.pdf>` prints facts about the document as JSON:
+- **`info`**: `ifpdf info <file.pdf>` prints facts about the document as JSON:
   pages and boxes, inks, colour spaces, fonts and more. It reads the file and never
   renders it. The JSON follows [`info-schema.json`](info-schema.json) (JSON Schema
   2020-12), and its field `schema` is the schema number, which grows with any change.
@@ -21,23 +21,23 @@ one-page file with a spot colour, so they stay correct as the engine changes.
 
 ```sh
 # help and version
-if-pdf-engine -h
-if-pdf-engine --version
+ifpdf -h
+ifpdf --version
 
 # document facts as JSON
-if-pdf-engine info input.pdf
+ifpdf info input.pdf
 
 # one TIFF per plate: process inks and each spot ink, page 1 at 72 dpi
-if-pdf-engine -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
+ifpdf -q -sDEVICE=tiffsep -r72 -o plates%d.tif input.pdf
 
 # a composite CMYK TIFF of page 1
-if-pdf-engine -q -sDEVICE=tiff32nc -r72 -o composite%d.tif input.pdf
+ifpdf -q -sDEVICE=tiff32nc -r72 -o composite%d.tif input.pdf
 
 # copy page 1 into a new PDF
-if-pdf-engine -q -sDEVICE=pdfwrite -dFirstPage=1 -dLastPage=1 -o first.pdf input.pdf
+ifpdf -q -sDEVICE=pdfwrite -dFirstPage=1 -dLastPage=1 -o first.pdf input.pdf
 
 # ink coverage per page, printed to standard output
-if-pdf-engine -q -sDEVICE=inkcov -o - input.pdf
+ifpdf -q -sDEVICE=inkcov -o - input.pdf
 ```
 
 ## How switches are treated
@@ -69,7 +69,7 @@ it, in [Diagnostic codes](codes.md).
 
 ## Full reference
 
-[cli-help.txt](cli-help.txt) is the exact text of `if-pdf-engine -h`: every device,
+[cli-help.txt](cli-help.txt) is the exact text of `ifpdf -h`: every device,
 every switch with its class for raster devices and for `pdfwrite`, and the list of
 differences from Ghostscript. The file is generated from the code, and a test fails
 when it falls behind.

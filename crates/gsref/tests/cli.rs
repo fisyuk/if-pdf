@@ -478,7 +478,7 @@ fn preview_side_needs_engine_binary() {
     .unwrap();
     assert_eq!(code(&output), 2, "{}", text(&output));
     assert!(
-        text(&output).contains("cargo build --release -p pdfe-engine-cli"),
+        text(&output).contains("cargo build --release -p ifpdf"),
         "{}",
         text(&output)
     );
@@ -537,7 +537,7 @@ fn preview_side_command_and_refusal() {
     fs::create_dir_all(&dir).unwrap();
     let recipe = Recipe::new(Device::Png16m, 72);
     let command = Preview::command(
-        Path::new("target/release/if-pdf-engine"),
+        Path::new("target/release/ifpdf"),
         Path::new("corpus/a.pdf"),
         1,
         &recipe,
@@ -554,7 +554,7 @@ fn preview_side_command_and_refusal() {
     let cwd = std::env::current_dir().unwrap();
     assert_eq!(
         Path::new(command.get_program()),
-        cwd.join("target/release/if-pdf-engine")
+        cwd.join("target/release/ifpdf")
     );
     let last = command.get_args().last().unwrap();
     assert_eq!(Path::new(last), cwd.join("corpus/a.pdf"));

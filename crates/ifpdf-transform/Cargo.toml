@@ -1,0 +1,29 @@
+[package]
+name = "ifpdf-transform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "In-place document transformations: colour conversion to the CMYK of the print condition (brief S1-52)"
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+ifpdf-color = { path = "../ifpdf-color" }
+ifpdf-conform = { path = "../ifpdf-conform" }
+ifpdf-content = { path = "../ifpdf-content" }
+ifpdf-cos = { path = "../ifpdf-cos" }
+ifpdf-flatten = { path = "../ifpdf-flatten" }
+ifpdf-icc = { path = "../ifpdf-icc" }
+ifpdf-image = { path = "../ifpdf-image" }
+ifpdf-inks = { path = "../ifpdf-inks" }
+ifpdf-info = { path = "../ifpdf-info" }
+ifpdf-model = { path = "../ifpdf-model" }
+ifpdf-pdfa = { path = "../ifpdf-pdfa" }
+ifpdf-pdfx = { path = "../ifpdf-pdfx" }
+ifpdf-xmp = { path = "../ifpdf-xmp" }
+
+[dev-dependencies]
+ifpdf-output-intent = { path = "../ifpdf-output-intent" }
+ifpdf-render = { path = "../ifpdf-render" }
+ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }

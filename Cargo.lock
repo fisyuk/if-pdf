@@ -274,7 +274,7 @@ name = "gsref"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "pdfe-cos",
+ "ifpdf-cos",
  "png",
  "serde_json",
  "sha2",
@@ -415,6 +415,445 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifpdf"
+version = "0.1.0"
+dependencies = [
+ "gsref",
+ "ifpdf-color",
+ "ifpdf-conform",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-downsample",
+ "ifpdf-draw",
+ "ifpdf-flatten",
+ "ifpdf-font",
+ "ifpdf-freetype",
+ "ifpdf-host",
+ "ifpdf-icc",
+ "ifpdf-image",
+ "ifpdf-info",
+ "ifpdf-inks",
+ "ifpdf-jpeg",
+ "ifpdf-jpx",
+ "ifpdf-model",
+ "ifpdf-pdfa",
+ "ifpdf-pdfx",
+ "ifpdf-preview",
+ "ifpdf-raster",
+ "ifpdf-render",
+ "ifpdf-separate",
+ "ifpdf-text-paths",
+ "ifpdf-transform",
+ "ifpdf-version",
+ "ifpdf-xmp",
+ "serde_json",
+]
+
+[[package]]
+name = "ifpdf-blend"
+version = "0.1.0"
+
+[[package]]
+name = "ifpdf-color"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-content",
+ "ifpdf-icc",
+ "ifpdf-model",
+ "libm",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-conform"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-conform",
+ "ifpdf-cos",
+ "ifpdf-info",
+ "ifpdf-model",
+ "ifpdf-xmp",
+ "roxmltree",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-content"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
+ "ifpdf-cos",
+ "ifpdf-model",
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
+name = "ifpdf-cos"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ifpdf-cos",
+ "libc",
+ "sha2",
+ "windows-sys",
+ "zlib-rs",
+]
+
+[[package]]
+name = "ifpdf-downsample"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "gsref",
+ "ifpdf-color",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-image",
+ "ifpdf-jpeg",
+ "ifpdf-model",
+]
+
+[[package]]
+name = "ifpdf-draw"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ifpdf-color",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-draw",
+ "ifpdf-freetype",
+ "ifpdf-icc",
+ "ifpdf-jpeg",
+ "ifpdf-model",
+ "ifpdf-render",
+ "libm",
+ "png",
+ "sha2",
+ "subsetter",
+]
+
+[[package]]
+name = "ifpdf-flatten"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ifpdf-blend",
+ "ifpdf-color",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-info",
+ "ifpdf-model",
+ "ifpdf-render",
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
+name = "ifpdf-font"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
+ "flate2",
+ "gsref",
+ "ifpdf-content",
+ "ifpdf-freetype",
+ "ifpdf-info",
+ "ifpdf-model",
+ "ifpdf-render",
+ "libm",
+ "sha2",
+ "subsetter",
+]
+
+[[package]]
+name = "ifpdf-freetype"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-host"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
+name = "ifpdf-icc"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-image"
+version = "0.1.0"
+dependencies = [
+ "fax",
+ "flate2",
+ "gsref",
+ "hayro-ccitt",
+ "hayro-jbig2",
+ "ifpdf-color",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-jpeg",
+ "ifpdf-jpx",
+ "ifpdf-model",
+ "ifpdf-raster",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-info"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-model",
+ "ifpdf-xmp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-inks"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-color",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-image",
+ "ifpdf-info",
+ "ifpdf-jpeg",
+ "ifpdf-model",
+ "ifpdf-render",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-jpeg"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-jpx"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hayro-jpeg2000",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-model"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-cos",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-output-intent"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ifpdf-color",
+ "ifpdf-cos",
+ "ifpdf-draw",
+ "ifpdf-info",
+ "ifpdf-model",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ifpdf-pdfa"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-conform",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-draw",
+ "ifpdf-flatten",
+ "ifpdf-font",
+ "ifpdf-info",
+ "ifpdf-model",
+ "ifpdf-pdfx",
+ "ifpdf-render",
+ "ifpdf-xmp",
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
+name = "ifpdf-pdfx"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-conform",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-draw",
+ "ifpdf-flatten",
+ "ifpdf-font",
+ "ifpdf-info",
+ "ifpdf-jpx",
+ "ifpdf-model",
+ "ifpdf-version",
+ "ifpdf-xmp",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-plates"
+version = "0.1.0"
+dependencies = [
+ "fdeflate",
+ "gsref",
+ "ifpdf-cos",
+ "ifpdf-jpeg",
+ "png",
+]
+
+[[package]]
+name = "ifpdf-preview"
+version = "0.1.0"
+dependencies = [
+ "gsref",
+ "hayro",
+ "ifpdf-host",
+ "ifpdf-icc",
+ "ifpdf-jpeg",
+ "ifpdf-model",
+ "ifpdf-plates",
+ "ifpdf-render",
+ "png",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ifpdf-raster"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-model",
+ "sha2",
+]
+
+[[package]]
+name = "ifpdf-render"
+version = "0.1.0"
+dependencies = [
+ "gsref",
+ "ifpdf-blend",
+ "ifpdf-color",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-font",
+ "ifpdf-image",
+ "ifpdf-jpeg",
+ "ifpdf-model",
+ "ifpdf-plates",
+ "ifpdf-raster",
+ "libm",
+]
+
+[[package]]
+name = "ifpdf-separate"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "gsref",
+ "ifpdf-color",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-host",
+ "ifpdf-jpeg",
+ "ifpdf-model",
+ "ifpdf-plates",
+ "ifpdf-render",
+ "png",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ifpdf-text-paths"
+version = "0.1.0"
+dependencies = [
+ "gsref",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-font",
+ "ifpdf-model",
+ "ifpdf-render",
+]
+
+[[package]]
+name = "ifpdf-transform"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ifpdf-color",
+ "ifpdf-conform",
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-flatten",
+ "ifpdf-icc",
+ "ifpdf-image",
+ "ifpdf-info",
+ "ifpdf-inks",
+ "ifpdf-model",
+ "ifpdf-output-intent",
+ "ifpdf-pdfa",
+ "ifpdf-pdfx",
+ "ifpdf-render",
+ "ifpdf-xmp",
+]
+
+[[package]]
+name = "ifpdf-version"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-content",
+ "ifpdf-cos",
+ "ifpdf-flatten",
+ "ifpdf-model",
+ "ifpdf-render",
+]
+
+[[package]]
+name = "ifpdf-xmp"
+version = "0.1.0"
+dependencies = [
+ "ifpdf-cos",
+ "roxmltree",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -519,445 +958,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "pdfe-blend"
-version = "0.1.0"
-
-[[package]]
-name = "pdfe-color"
-version = "0.1.0"
-dependencies = [
- "libm",
- "pdfe-content",
- "pdfe-icc",
- "pdfe-model",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-conform"
-version = "0.1.0"
-dependencies = [
- "pdfe-conform",
- "pdfe-cos",
- "pdfe-info",
- "pdfe-model",
- "pdfe-xmp",
- "roxmltree",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-content"
-version = "0.1.0"
-dependencies = [
- "brotli-decompressor",
- "libc",
- "pdfe-cos",
- "pdfe-model",
- "windows-sys",
-]
-
-[[package]]
-name = "pdfe-cos"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "libc",
- "pdfe-cos",
- "sha2",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "pdfe-downsample"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "gsref",
- "pdfe-color",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-image",
- "pdfe-jpeg",
- "pdfe-model",
-]
-
-[[package]]
-name = "pdfe-draw"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "libm",
- "pdfe-color",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-draw",
- "pdfe-freetype",
- "pdfe-icc",
- "pdfe-jpeg",
- "pdfe-model",
- "pdfe-render",
- "png",
- "sha2",
- "subsetter",
-]
-
-[[package]]
-name = "pdfe-engine-cli"
-version = "0.1.0"
-dependencies = [
- "gsref",
- "pdfe-color",
- "pdfe-conform",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-downsample",
- "pdfe-draw",
- "pdfe-flatten",
- "pdfe-font",
- "pdfe-freetype",
- "pdfe-host",
- "pdfe-icc",
- "pdfe-image",
- "pdfe-info",
- "pdfe-inks",
- "pdfe-jpeg",
- "pdfe-jpx",
- "pdfe-model",
- "pdfe-pdfa",
- "pdfe-pdfx",
- "pdfe-preview",
- "pdfe-raster",
- "pdfe-render",
- "pdfe-separate",
- "pdfe-text-paths",
- "pdfe-transform",
- "pdfe-version",
- "pdfe-xmp",
- "serde_json",
-]
-
-[[package]]
-name = "pdfe-flatten"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "libc",
- "pdfe-blend",
- "pdfe-color",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-info",
- "pdfe-model",
- "pdfe-render",
- "windows-sys",
-]
-
-[[package]]
-name = "pdfe-font"
-version = "0.1.0"
-dependencies = [
- "brotli-decompressor",
- "flate2",
- "gsref",
- "libm",
- "pdfe-content",
- "pdfe-freetype",
- "pdfe-info",
- "pdfe-model",
- "pdfe-render",
- "sha2",
- "subsetter",
-]
-
-[[package]]
-name = "pdfe-freetype"
-version = "0.1.0"
-dependencies = [
- "cc",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-host"
-version = "0.1.0"
-dependencies = [
- "libc",
- "windows-sys",
-]
-
-[[package]]
-name = "pdfe-icc"
-version = "0.1.0"
-dependencies = [
- "cc",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-image"
-version = "0.1.0"
-dependencies = [
- "fax",
- "flate2",
- "gsref",
- "hayro-ccitt",
- "hayro-jbig2",
- "pdfe-color",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-jpeg",
- "pdfe-jpx",
- "pdfe-model",
- "pdfe-raster",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-info"
-version = "0.1.0"
-dependencies = [
- "pdfe-content",
- "pdfe-cos",
- "pdfe-model",
- "pdfe-xmp",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-inks"
-version = "0.1.0"
-dependencies = [
- "pdfe-color",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-image",
- "pdfe-info",
- "pdfe-jpeg",
- "pdfe-model",
- "pdfe-render",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-jpeg"
-version = "0.1.0"
-dependencies = [
- "cc",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-jpx"
-version = "0.1.0"
-dependencies = [
- "cc",
- "hayro-jpeg2000",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-model"
-version = "0.1.0"
-dependencies = [
- "pdfe-cos",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-output-intent"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "pdfe-color",
- "pdfe-cos",
- "pdfe-draw",
- "pdfe-info",
- "pdfe-model",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pdfe-pdfa"
-version = "0.1.0"
-dependencies = [
- "libc",
- "pdfe-conform",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-draw",
- "pdfe-flatten",
- "pdfe-font",
- "pdfe-info",
- "pdfe-model",
- "pdfe-pdfx",
- "pdfe-render",
- "pdfe-xmp",
- "windows-sys",
-]
-
-[[package]]
-name = "pdfe-pdfx"
-version = "0.1.0"
-dependencies = [
- "pdfe-conform",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-draw",
- "pdfe-flatten",
- "pdfe-font",
- "pdfe-info",
- "pdfe-jpx",
- "pdfe-model",
- "pdfe-version",
- "pdfe-xmp",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-plates"
-version = "0.1.0"
-dependencies = [
- "fdeflate",
- "gsref",
- "pdfe-cos",
- "pdfe-jpeg",
- "png",
-]
-
-[[package]]
-name = "pdfe-preview"
-version = "0.1.0"
-dependencies = [
- "gsref",
- "hayro",
- "pdfe-host",
- "pdfe-icc",
- "pdfe-jpeg",
- "pdfe-model",
- "pdfe-plates",
- "pdfe-render",
- "png",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pdfe-raster"
-version = "0.1.0"
-dependencies = [
- "pdfe-content",
- "pdfe-cos",
- "pdfe-model",
- "sha2",
-]
-
-[[package]]
-name = "pdfe-render"
-version = "0.1.0"
-dependencies = [
- "gsref",
- "libm",
- "pdfe-blend",
- "pdfe-color",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-font",
- "pdfe-image",
- "pdfe-jpeg",
- "pdfe-model",
- "pdfe-plates",
- "pdfe-raster",
-]
-
-[[package]]
-name = "pdfe-separate"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "gsref",
- "pdfe-color",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-host",
- "pdfe-jpeg",
- "pdfe-model",
- "pdfe-plates",
- "pdfe-render",
- "png",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pdfe-text-paths"
-version = "0.1.0"
-dependencies = [
- "gsref",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-font",
- "pdfe-model",
- "pdfe-render",
-]
-
-[[package]]
-name = "pdfe-transform"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "pdfe-color",
- "pdfe-conform",
- "pdfe-content",
- "pdfe-cos",
- "pdfe-flatten",
- "pdfe-icc",
- "pdfe-image",
- "pdfe-info",
- "pdfe-inks",
- "pdfe-model",
- "pdfe-output-intent",
- "pdfe-pdfa",
- "pdfe-pdfx",
- "pdfe-render",
- "pdfe-xmp",
-]
-
-[[package]]
-name = "pdfe-version"
-version = "0.1.0"
-dependencies = [
- "pdfe-content",
- "pdfe-cos",
- "pdfe-flatten",
- "pdfe-model",
- "pdfe-render",
-]
-
-[[package]]
-name = "pdfe-xmp"
-version = "0.1.0"
-dependencies = [
- "pdfe-cos",
- "roxmltree",
-]
 
 [[package]]
 name = "peniko"

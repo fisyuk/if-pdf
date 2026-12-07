@@ -1,0 +1,1300 @@
+//! PDF functions 0, 2, 3, 4 by the gs rules (`research/23` §3 and the measurements of
+//! `docs/tasks/S1-15/measurements.md`, section F). A common module for colour conversion (R5),
+//! shadings (R9) and transparency (R10).
+//!
+//! **Parse** ([`Function::parse`]): the dictionary numbers are read as gs does (`Real::gs`, §5.1),
+//! integers go to float; the creation checks of §3, §3.1–§3.4 and F1–F3. The result is `Ok(Ok)` a
+//! function, `Ok(Err)` a creation error ([`Broken`]: gs does not set the space, §2.3 item 5), `Err`
+//! a read error or a limit ([`crate::Error`]).
+//!
+//! **Evaluation** ([`Function::eval`]) is in float by the steps of §3.1–§3.4; one rounding in the
+//! type 0 interpolation (`f32::mul_add`, brief R15). An evaluation error is [`Fault`] (the paint is
+//! cancelled, §2.3 item 5). The work is [`Function::cost`]: an estimate from above that the caller
+//! subtracts from the `function_ops` remainder before the evaluation (brief R6, R14).
+//!
+//! **Reading** [`Reading`]: `Gs` is as the reference, with quirks (the [`Quirks`] marks for the
+//! warnings of R16); `Standard` is only the rollbacks of table A2 marked 'std.'.
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+
+use ifpdf_model::filter::Work;
+use ifpdf_model::{Document, ObjId, Object, Value};
+
+use crate::{BY_STANDARD, Error, Limits, Reading};
+
+mod calc;
+mod sampled;
+
+pub use calc::Program;
+
+/// Наибольшее число входов и выходов функции (§3).
+const MAX_DIMENSION: usize = 64;
+
+/// A function creation error: gs complains and does not set the space (§2.3 item 5). The kind is a
+/// short string without file data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Broken(pub &'static str);
+
+/// An evaluation error (§2.3 item 5, §3.4): the paint is cancelled. Each kind is its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum Fault {
+    /// `div`, `idiv`, `mod` by 0; `idiv` of the smallest integer by −1.
+    DivideByZero,
+    /// `sqrt` of a negative; `ln`, `log` of a negative; `atan` of 0 and 0.
+    Undefined,
+    /// The type 4 stack exceeds 256.
+    StackOverflow,
+    /// Fewer operands than needed.
+    StackUnderflow,
+    /// An invalid operand type.
+    Type,
+    /// An invalid operand of `copy`, `index`, `roll`.
+    Range,
+    /// Fewer results than outputs.
+    FewResults,
+    /// A boolean result.
+    BoolResult,
+    /// A non-finite result where §3 does not describe it (brief R6).
+    NotFinite,
+}
+
+impl Fault {
+    /// The kind for the warning text.
+    pub fn name(self) -> &'static str {
+        match self {
+            Fault::DivideByZero => "division by 0",
+            Fault::Undefined => "value is undefined (sqrt, ln, log, atan)",
+            Fault::StackOverflow => "type 4 stack exceeds 256",
+            Fault::StackUnderflow => "fewer operands than needed",
+            Fault::Type => "invalid operand type",
+            Fault::Range => "invalid operand of copy, index or roll",
+            Fault::FewResults => "fewer results than outputs",
+            Fault::BoolResult => "boolean result",
+            Fault::NotFinite => "non-finite result",
+        }
+    }
+}
+
+/// Table functions inside a function (brief S1-28, R2): there is a cubic one (`/Order 3` after the
+/// `/Size` < 4 rule), a cubic one with a non-default `/Encode`, more than 8 outputs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Tables {
+    pub cubic: bool,
+    pub cubic_encode: bool,
+    pub wide: bool,
+}
+
+impl Tables {
+    pub fn join(self, other: Tables) -> Tables {
+        Tables {
+            cubic: self.cubic || other.cubic,
+            cubic_encode: self.cubic_encode || other.cubic_encode,
+            wide: self.wide || other.wide,
+        }
+    }
+}
+
+/// The gs quirks met in parsing or evaluation (brief R6, R16): the caller writes warnings by them.
+/// Bit flags.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct Quirks(u16);
+
+impl Quirks {
+    /// Type 2 without `/N`: N = 0 (`pdf.content`).
+    pub const NO_EXPONENT: Quirks = Quirks(1);
+    /// Type 4: an unknown operator of 8 letters is executed as `truncate` (`pdf.content`).
+    pub const EIGHT_LETTERS: Quirks = Quirks(2);
+    /// Type 0 `/Order 3` with a non-default `/Encode`: by the standard `/Encode` is in effect, gs
+    /// does not take it into account (C1, `pdf.by_standard`).
+    pub const ORDER3_ENCODE: Quirks = Quirks(4);
+    /// Type 3: an input exactly on a `/Bounds` boundary is by the standard the right subfunction,
+    /// gs takes the left one (C2, `pdf.by_standard`).
+    pub const BOUNDARY: Quirks = Quirks(8);
+    /// Type 4: a number token longer than 16 characters is cut (F3, `pdf.gs_reading`).
+    pub const LONG_NUMBER: Quirks = Quirks(16);
+    /// Type 4: an input outside `/Domain` is by the standard clamped, gs does not clamp (C4, F4,
+    /// `pdf.by_standard`).
+    pub const DOMAIN4: Quirks = Quirks(32);
+    /// Type 3 or 4: an output outside its own `/Range` is by the standard clamped, gs does not
+    /// clamp (C3, F1, §3.4, `pdf.by_standard`).
+    pub const RANGE: Quirks = Quirks(64);
+    /// Type 4: the condition from a boolean `not` is by the standard the logical negation, in gs
+    /// `not` is bitwise over 0/1 and `true not` is true (C5, V2, `pdf.by_standard`).
+    pub const NOT_BOOL: Quirks = Quirks(128);
+    /// Type 4: `and`, `or`, `xor` of a boolean with an integer on top are over the integers 0/1, as
+    /// gs does (V4, `pdf.content`).
+    pub const BOOL_INT: Quirks = Quirks(256);
+    /// Type 4: `if` or `ifelse` without procedures is skipped, as gs does (V4, `pdf.content`).
+    pub const BARE_IF: Quirks = Quirks(512);
+    /// Type 3 or 4: an output ±∞ (`ln 0`, `log 0`, overflow) is by the standard an error
+    /// (§7.10.5.2), in gs it passes on; as gs does, without clamping to `/Range` (`pdf.content`).
+    pub const INFINITE: Quirks = Quirks(1024);
+    /// Type 0 `/Order 3` with `/Size` less than 4 on all inputs: by the standard `/Order 3` has no
+    /// effect, linear interpolation (ISO 32000-1 §7.10.2), gs computes a cubic (`research/23` §3.1;
+    /// re-review of the diff of part 2 of S1-19, item 4; `pdf.by_standard`). Only where the gs
+    /// cubic differs from the straight line: there is an input with `/Size` 3.
+    pub const ORDER3_SMALL: Quirks = Quirks(2048);
+    /// Type 0 `/Order 3` with `/Size` less than 4 on only some of the inputs: the standard (ISO
+    /// 32000-1 §7.10.2) reads two ways, `/Order 3` has no effect at all or only along those inputs;
+    /// as gs does, a cubic along all inputs (`research/23` §3.1; delta review of part 2 of S1-19,
+    /// item 3; `pdf.gs_reading`).
+    pub const ORDER3_MIXED: Quirks = Quirks(4096);
+    /// Type 0 `/Order 3` (after the `/Size` < 4 rule): there is a node whose value after `/Decode`
+    /// is outside `/Range`. By the standard (ISO 32000-1 §7.10.2) only the interpolation result is
+    /// clamped; gs clamps the nodes before it (brief S1-28, R1; `docs/tasks/S1-28/measurements.md`
+    /// §1, §2.1; `pdf.by_standard`).
+    pub const ORDER3_DECODE: Quirks = Quirks(8192);
+
+    pub const NONE: Quirks = Quirks(0);
+
+    /// The union of flags (for constants).
+    pub const fn union(self, other: Quirks) -> Quirks {
+        Quirks(self.0 | other.0)
+    }
+
+    pub fn contains(self, other: Quirks) -> bool {
+        self.0 & other.0 == other.0 && other.0 != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The flags one by one, in ascending order.
+    pub fn each(self) -> impl Iterator<Item = Quirks> {
+        (0..16)
+            .map(|bit| Quirks(1 << bit))
+            .filter(move |flag| self.0 & flag.0 != 0)
+    }
+
+    /// The code and the warning text of a flag.
+    pub fn warning(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Quirks::NO_EXPONENT => (
+                "pdf.content",
+                "type 2 function without /N (the standard requires the key): as gs does, N = 0, C1 everywhere",
+            ),
+            Quirks::EIGHT_LETTERS => (
+                "pdf.content",
+                "type 4 function: unknown operator of 8 letters: as gs does, executed as truncate",
+            ),
+            Quirks::ORDER3_ENCODE => (
+                BY_STANDARD,
+                "by the standard (ISO 32000-1 §7.10.2), gs differs: /Encode of a type 0 function with /Order 3 is in effect; gs does not take it into account",
+            ),
+            Quirks::ORDER3_SMALL => (
+                BY_STANDARD,
+                "by the standard (ISO 32000-1 §7.10.2), gs differs: /Order 3 of a type 0 function with /Size less than 4 has no effect: linear interpolation; gs computes a cubic",
+            ),
+            Quirks::ORDER3_MIXED => (
+                "pdf.gs_reading",
+                "standard (ISO 32000-1 §7.10.2): /Order 3 of a type 0 function with /Size less than 4 has no effect on some of the inputs at all, or only along those inputs; gs: a cubic along all inputs",
+            ),
+            Quirks::ORDER3_DECODE => (
+                BY_STANDARD,
+                "by the standard (ISO 32000-1 §7.10.2), gs differs: for a type 0 function with /Order 3 a node after /Decode outside /Range: only the interpolation result is clamped to /Range; gs clamps the nodes before it",
+            ),
+            Quirks::BOUNDARY => (
+                BY_STANDARD,
+                "by the standard (ISO 32000-1 §7.10.4), gs differs: an input at a /Bounds boundary of a type 3 function takes the right subfunction; gs takes the left one",
+            ),
+            Quirks::LONG_NUMBER => (
+                "pdf.gs_reading",
+                "standard: the whole type 4 program number; gs: the token is cut to 16 characters",
+            ),
+            Quirks::DOMAIN4 => (
+                BY_STANDARD,
+                "by the standard (ISO 32000-1 §7.10.1, Table 38), gs differs: a type 4 function input outside /Domain is clamped; gs does not clamp",
+            ),
+            Quirks::RANGE => (
+                BY_STANDARD,
+                "by the standard (ISO 32000-1 §7.10.1, Table 38), gs differs: a type 3 or 4 function output outside its /Range is clamped; gs does not clamp",
+            ),
+            Quirks::NOT_BOOL => (
+                BY_STANDARD,
+                "by the standard (ISO 32000-1 §7.10.5.1), gs differs: not of a boolean in a type 4 function is the logical negation; in gs a boolean is the integer 0/1, not is bitwise, not of true is true",
+            ),
+            Quirks::BOOL_INT => (
+                "pdf.content",
+                "type 4 function: and, or or xor of a boolean with an integer (standard: a type error): as gs does, over the integers 0/1",
+            ),
+            Quirks::BARE_IF => (
+                "pdf.content",
+                "type 4 function: if or ifelse without procedures (standard: an error): as gs does, skipped",
+            ),
+            Quirks::INFINITE => (
+                "pdf.content",
+                "type 3 or 4 function: output ±∞ (standard: an evaluation error, ISO 32000-1 §7.10.5.2): as gs does, no clamping to /Range",
+            ),
+            _ => return None,
+        })
+    }
+}
+
+impl std::ops::BitOr for Quirks {
+    type Output = Quirks;
+    fn bitor(self, other: Quirks) -> Quirks {
+        Quirks(self.0 | other.0)
+    }
+}
+
+impl std::ops::BitOrAssign for Quirks {
+    fn bitor_assign(&mut self, other: Quirks) {
+        self.0 |= other.0;
+    }
+}
+
+/// A parsed function.
+#[derive(Debug)]
+pub struct Function {
+    /// `/Domain`: 2·m numbers.
+    domain: Vec<f32>,
+    /// `/Range`: 2·n numbers, if given.
+    range: Option<Vec<f32>>,
+    inputs: usize,
+    outputs: usize,
+    kind: Kind,
+    /// The parse quirks (static).
+    quirks: Quirks,
+    cost: u64,
+    memory: usize,
+    /// The height of the tree of type 3 subfunctions (a leaf is 0): a repeat of an already parsed
+    /// subfunction deeper than the first time is checked against `function_depth` the same way as a
+    /// new parse.
+    height: usize,
+    /// R1 of S1-28 (diff review, item 5): the work of checking the nodes of the cubic table
+    /// functions of the tree (the function itself and the type 3 subfunctions; a shared subfunction
+    /// once): sample reads at outputs where the `/Decode` interval goes beyond `/Range`, and the
+    /// steps of the `/Functions` walk; 0 means no check is needed. The check goes at the first
+    /// evaluation, its work is in [`Function::cost`] before it (into the `function_ops` count).
+    scan: u64,
+    /// The result of the check: there is a node after `/Decode` outside `/Range` (the
+    /// `ORDER3_DECODE` quirk).
+    outside: OnceLock<bool>,
+}
+
+#[derive(Debug)]
+enum Kind {
+    Sampled(sampled::Sampled),
+    Exponential {
+        c0: Vec<f32>,
+        c1: Vec<f32>,
+        n: f32,
+    },
+    Stitching {
+        functions: Vec<Arc<Function>>,
+        bounds: Vec<f32>,
+        encode: Vec<f32>,
+    },
+    Calculator(Program),
+}
+
+/// A value node: a file value or an object of an embedded dictionary.
+#[derive(Clone, Debug)]
+pub enum Node {
+    Value(Value),
+    Object(Object),
+}
+
+impl Node {
+    fn object(&self) -> Option<&Object> {
+        match self {
+            Node::Value(value) => value.object(),
+            Node::Object(object) => Some(object),
+        }
+    }
+
+    fn id(&self) -> Option<ObjId> {
+        match self {
+            Node::Value(value) => value.id(),
+            Node::Object(_) => None,
+        }
+    }
+}
+
+/// Function reading: the document, the limits, the decompression budget of the page.
+pub struct Reader<'a> {
+    pub doc: &'a Document,
+    pub limits: &'a Limits,
+    /// The counter of the bytes of the page decompressed by colour conversion (`Limits::decoded`).
+    pub work: &'a mut Work,
+    pub reading: Reading,
+}
+
+impl Reader<'_> {
+    /// Значение после разыменования; ссылка на отсутствующий — `None`.
+    pub(crate) fn resolve(&mut self, node: Node) -> Result<Option<Node>, Error> {
+        match node.object() {
+            Some(Object::Ref(id)) => Ok(self.doc.value(*id).map_err(Error::Pdf)?.map(Node::Value)),
+            _ => Ok(Some(node)),
+        }
+    }
+
+    pub(crate) fn key(&mut self, node: &Node, key: &[u8]) -> Result<Option<Node>, Error> {
+        let child = match node {
+            Node::Value(value) => value.key(key).map(Node::Value),
+            Node::Object(object) => object
+                .as_dict()
+                .and_then(|dict| dict.get(key))
+                .cloned()
+                .map(Node::Object),
+        };
+        match child {
+            Some(child) => self.resolve(child),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn item(&mut self, node: &Node, index: usize) -> Result<Option<Node>, Error> {
+        let child = match node {
+            Node::Value(value) => value.item(index).map(Node::Value),
+            Node::Object(Object::Array(items)) => items.get(index).cloned().map(Node::Object),
+            Node::Object(_) => None,
+        };
+        match child {
+            Some(child) => self.resolve(child),
+            None => Ok(None),
+        }
+    }
+
+    fn len(node: &Node) -> usize {
+        match node.object() {
+            Some(Object::Array(items)) => items.len(),
+            _ => 0,
+        }
+    }
+
+    /// Массив чисел ключа во float (§5.1); `Ok(None)` — ключа нет; `Ok(Some(Err))` —
+    /// не массив чисел.
+    fn numbers(&mut self, node: &Node, key: &[u8]) -> Result<Option<Option<Vec<f32>>>, Error> {
+        let Some(array) = self.key(node, key)? else {
+            return Ok(None);
+        };
+        if !matches!(array.object(), Some(Object::Array(_))) {
+            return Ok(Some(None));
+        }
+        let count = Self::len(&array);
+        let mut out = Vec::with_capacity(count.min(1024));
+        for index in 0..count {
+            match self.item(&array, index)?.as_ref().and_then(Node::object) {
+                Some(object) => match float(object) {
+                    Some(value) => out.push(value),
+                    None => return Ok(Some(None)),
+                },
+                None => return Ok(Some(None)),
+            }
+        }
+        Ok(Some(Some(out)))
+    }
+
+    fn integer(&mut self, node: &Node, key: &[u8]) -> Result<Option<Option<i64>>, Error> {
+        Ok(self.key(node, key)?.map(|found| match found.object() {
+            Some(Object::Int(value)) => Some(*value),
+            _ => None,
+        }))
+    }
+
+    /// Распаковка потока функции или таблицы с бюджетом `need` байт (бриф Р6, Р8, Р14):
+    /// `need` больше остатка `decoded` — предел до распаковки; поток длиннее `need` —
+    /// первые `need` байт, лишнее не действует (как у gs, замер В5). `ifpdf-cos`
+    /// останавливает распаковку только ошибкой бюджета и отдаёт выход порциями: бюджет —
+    /// `need` + [`DECODE_SLACK`] (не больше остатка `decoded`), сверх `need` не
+    /// копируется. Порций до ошибки меньше `need` (строка предиктора длиннее запаса) —
+    /// ошибка, а не обрезанные данные. Поток без цепочки фильтров ([`raw`]) не
+    /// распаковывается — копируется начало данных. Списание — по факту ([`owe`]): с
+    /// `decoded` уходит не меньше скопированного, в том числе у цепочки, которую
+    /// `ifpdf-cos` разрешил пустой (`/Filter null` через ссылку), и отданное до ошибки
+    /// бюджета (её `ifpdf-cos` не списывает) — как у изображений (S1-17, ревью диффа
+    /// части 1, п. 4).
+    pub(crate) fn decode(
+        &mut self,
+        node: &Node,
+        need: usize,
+        what: &'static str,
+    ) -> Result<Vec<u8>, Error> {
+        self.decode_measured(node, need, what).map(|(data, _)| data)
+    }
+
+    /// [`Reader::decode`] и сколько байт отдала распаковка до конца потока или ошибки
+    /// бюджета: больше длины данных — поток длиннее `need` (или длиннее остатка
+    /// `decoded`).
+    pub(crate) fn decode_measured(
+        &mut self,
+        node: &Node,
+        need: usize,
+        what: &'static str,
+    ) -> Result<(Vec<u8>, usize), Error> {
+        let Node::Value(value) = node else {
+            return Ok((Vec::new(), 0));
+        };
+        let Some(stream) = value.stream() else {
+            return Ok((Vec::new(), 0));
+        };
+        if need > self.work.left() {
+            return Err(Error::Limit {
+                what: "decoded",
+                need: need as u64,
+                limit: self.limits.decoded as u64,
+            });
+        }
+        let raw = raw(stream);
+        // Бюджет урезан остатком `decoded`: ошибка бюджета до `need` байт — предел
+        // `decoded` страницы, а не порча потока.
+        let clipped = !raw && need.saturating_add(DECODE_SLACK) > self.work.left();
+        let budget = if raw {
+            stream.data.len()
+        } else {
+            need.saturating_add(DECODE_SLACK).min(self.work.left())
+        };
+        let before = self.work.left();
+        let mut data = Vec::with_capacity(need.min(1 << 20));
+        let mut produced = 0usize;
+        let result = self.doc.decode(stream, budget, self.work, |block| {
+            produced += block.len();
+            let room = need - data.len();
+            data.extend_from_slice(block.get(..room.min(block.len())).unwrap_or_default());
+        });
+        let _ = what;
+        match result {
+            Ok(_) => {
+                owe(self.work, before, data.len());
+                Ok((data, produced))
+            }
+            Err(error) if error.kind == ifpdf_model::ErrorKind::Limit => {
+                owe(self.work, before, produced);
+                if data.len() == need {
+                    // Бюджет исчерпан сверх `need`: поток длиннее.
+                    Ok((data, produced.max(need + 1)))
+                } else if clipped {
+                    Err(Error::Limit {
+                        what: "decoded",
+                        need: (self.limits.decoded.saturating_sub(before)).saturating_add(need)
+                            as u64,
+                        limit: self.limits.decoded as u64,
+                    })
+                } else {
+                    Err(Error::Pdf(error))
+                }
+            }
+            Err(error) => Err(Error::Pdf(error)),
+        }
+    }
+}
+
+/// Поток без цепочки фильтров: ключа `/Filter` нет, он `null` или `[]` (прямо).
+/// Значение по ссылке не разрешается: такой поток считается с фильтром, а списание
+/// по факту ([`owe`]) закрывает и его.
+pub(crate) fn raw(stream: &ifpdf_model::Stream) -> bool {
+    match stream.dict.get(b"Filter") {
+        None | Some(Object::Null) => true,
+        Some(Object::Array(items)) => items.is_empty(),
+        Some(_) => false,
+    }
+}
+
+/// Списать с остатка `decoded` то, что не списал `ifpdf-cos`: всего с `before` — не
+/// меньше `bytes` (копия потока без фильтра, отданное до ошибки бюджета). Остаток не
+/// уходит ниже 0: превышение проверяет вызывающий.
+pub(crate) fn owe(work: &mut Work, before: usize, bytes: usize) {
+    let charged = before.saturating_sub(work.left());
+    let owed = bytes.saturating_sub(charged);
+    *work = Work::new(work.left().saturating_sub(owed));
+}
+
+/// Запас бюджета распаковки сверх нужного: порция выхода `ifpdf-cos` — до 8 КиБ (буфер
+/// FlateDecode и звеньев, `crates/ifpdf-cos/src/filter.rs`, `filter/flate.rs`), у звена
+/// без Flate ещё неотданный буфер до 8 КиБ и запись LZW до 4 КиБ.
+pub(crate) const DECODE_SLACK: usize = 64 << 10;
+
+/// Число словаря во float (§5.1): вещественное — чтение gs, целое — во float.
+pub(crate) fn float(object: &Object) -> Option<f32> {
+    match object {
+        Object::Int(value) => Some(*value as f32),
+        Object::Real(real) => Some(real.gs().0),
+        _ => None,
+    }
+}
+
+/// Произведение с проверкой: переполнение — `None`.
+pub(crate) fn product(values: impl IntoIterator<Item = u64>) -> Option<u64> {
+    values
+        .into_iter()
+        .try_fold(1u64, |acc, value| acc.checked_mul(value))
+}
+
+/// Состояние одного разбора (ревью безопасности S1-15, находка 1): объекты функций на
+/// пути от корня (цикл ссылок — ошибка создания); разобранные подфункции-объекты —
+/// повтор ссылки берёт готовый `Arc`, а не разбирает поддерево заново (иначе k ссылок на
+/// уровень × d уровней — k^d узлов из файла в килобайты); оценка памяти уникальных узлов
+/// — не больше `Limits::cache`, проверка до разбора каждого нового узла (прямые
+/// вложения тоже растут).
+#[derive(Default)]
+struct Parse {
+    chain: Vec<ObjId>,
+    done: BTreeMap<ObjId, Arc<Function>>,
+    memory: usize,
+}
+
+impl Parse {
+    /// Добавить `bytes` к оценке памяти разбора; сверх `cache` — `Limit`.
+    fn charge(&mut self, bytes: usize, limits: &Limits) -> Result<(), Error> {
+        self.memory = self.memory.saturating_add(bytes);
+        if self.memory > limits.cache {
+            return Err(Error::Limit {
+                what: "cache",
+                need: self.memory as u64,
+                limit: limits.cache as u64,
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Function {
+    /// The parse of the function `node` (brief R6). The nesting of subfunctions and procedures is
+    /// not more than `function_depth`; the parse memory estimate is not more than `cache`.
+    pub fn parse(reader: &mut Reader<'_>, node: Node) -> Result<Result<Function, Broken>, Error> {
+        let mut parse = Parse::default();
+        Self::parse_at(reader, node, 0, &mut parse)
+    }
+
+    /// A type 3 subfunction: an object already parsed in this parse is the same `Arc` (`fresh` =
+    /// false), with the same depth check that a new parse would give.
+    fn parse_shared(
+        reader: &mut Reader<'_>,
+        node: Node,
+        depth: usize,
+        parse: &mut Parse,
+    ) -> Result<Result<(Arc<Function>, bool), Broken>, Error> {
+        let Some(node) = reader.resolve(node)? else {
+            return Ok(Err(Broken("no function")));
+        };
+        let id = node.id();
+        if let Some(found) = id.and_then(|id| parse.done.get(&id)) {
+            let need = depth.saturating_add(found.height);
+            if need > reader.limits.function_depth {
+                return Err(Error::Limit {
+                    what: "function_depth",
+                    need: need as u64,
+                    limit: reader.limits.function_depth as u64,
+                });
+            }
+            return Ok(Ok((Arc::clone(found), false)));
+        }
+        let function = match Self::parse_at(reader, node, depth, parse)? {
+            Ok(function) => Arc::new(function),
+            Err(broken) => return Ok(Err(broken)),
+        };
+        if let Some(id) = id {
+            parse.done.insert(id, Arc::clone(&function));
+        }
+        Ok(Ok((function, true)))
+    }
+
+    fn parse_at(
+        reader: &mut Reader<'_>,
+        node: Node,
+        depth: usize,
+        parse: &mut Parse,
+    ) -> Result<Result<Function, Broken>, Error> {
+        if depth > reader.limits.function_depth {
+            return Err(Error::Limit {
+                what: "function_depth",
+                need: depth as u64,
+                limit: reader.limits.function_depth as u64,
+            });
+        }
+        let Some(node) = reader.resolve(node)? else {
+            return Ok(Err(Broken("no function")));
+        };
+        if let Some(id) = node.id() {
+            if parse.chain.contains(&id) {
+                return Ok(Err(Broken("reference cycle of subfunctions")));
+            }
+            parse.chain.push(id);
+        }
+        // Узел — в оценку до разбора; после разбора — его итоговая память (с новыми
+        // подфункциями, без повторов).
+        let before = parse.memory;
+        let parsed = match parse.charge(std::mem::size_of::<Function>(), reader.limits) {
+            Ok(()) => Self::parse_node(reader, &node, depth, parse),
+            Err(error) => Err(error),
+        };
+        if node.id().is_some() {
+            parse.chain.pop();
+        }
+        let parsed = parsed?;
+        if let Ok(function) = &parsed {
+            let charged = parse.memory.saturating_sub(before);
+            parse.memory = before;
+            parse.charge(function.memory.max(charged), reader.limits)?;
+        }
+        Ok(parsed)
+    }
+
+    fn parse_node(
+        reader: &mut Reader<'_>,
+        node: &Node,
+        depth: usize,
+        parse: &mut Parse,
+    ) -> Result<Result<Function, Broken>, Error> {
+        let is_dict = match node {
+            Node::Value(value) => value.dict().is_some(),
+            Node::Object(object) => object.as_dict().is_some(),
+        };
+        if !is_dict {
+            return Ok(Err(Broken("function is neither a dictionary nor a stream")));
+        }
+        let kind = match reader.integer(node, b"FunctionType")? {
+            Some(Some(kind @ (0 | 2 | 3 | 4))) => kind,
+            _ => return Ok(Err(Broken("invalid /FunctionType"))),
+        };
+        let domain = match reader.numbers(node, b"Domain")? {
+            Some(Some(domain)) => domain,
+            _ => return Ok(Err(Broken("no /Domain"))),
+        };
+        if domain.is_empty() || domain.len() % 2 != 0 || domain.len() / 2 > MAX_DIMENSION {
+            return Ok(Err(Broken("length of /Domain")));
+        }
+        if domain
+            .chunks(2)
+            .any(|pair| matches!(pair, [lo, hi] if lo > hi))
+        {
+            return Ok(Err(Broken("left end of /Domain is greater than the right")));
+        }
+        let range = match reader.numbers(node, b"Range")? {
+            None => None,
+            Some(Some(range)) if !range.is_empty() && range.len() % 2 == 0 => Some(range),
+            Some(_) => return Ok(Err(Broken("invalid /Range"))),
+        };
+        // Табл. 38 велит min ≤ max; gs на перевёрнутой паре жалуется и не строит
+        // пространство (замер ревью диффа части 4, типы 0, 2, 3, 4) — правило (3): ошибка
+        // создания функции, как у `/Domain`.
+        if range.as_ref().is_some_and(|range| {
+            range
+                .chunks(2)
+                .any(|pair| matches!(pair, [lo, hi] if lo > hi))
+        }) {
+            return Ok(Err(Broken("left end of /Range is greater than the right")));
+        }
+        if range
+            .as_ref()
+            .is_some_and(|range| range.len() / 2 > MAX_DIMENSION)
+        {
+            return Ok(Err(Broken("more than 64 outputs")));
+        }
+        let inputs = domain.len() / 2;
+        let base = Function {
+            domain,
+            range,
+            inputs,
+            outputs: 0,
+            kind: Kind::Exponential {
+                c0: Vec::new(),
+                c1: Vec::new(),
+                n: 0.0,
+            },
+            quirks: Quirks::NONE,
+            cost: 1,
+            memory: 0,
+            height: 0,
+            scan: 0,
+            outside: OnceLock::new(),
+        };
+        let parsed = match kind {
+            0 => sampled::parse(reader, node, base)?,
+            2 => Self::exponential(reader, node, base)?,
+            3 => Self::stitching(reader, node, base, depth, parse)?,
+            _ => calc::parse(reader, node, base)?,
+        };
+        Ok(parsed.map(|mut function| {
+            function.memory = function.memory.saturating_add(
+                std::mem::size_of::<Function>()
+                    + 4 * function.domain.len()
+                    + function.range.as_ref().map_or(0, |range| 4 * range.len()),
+            );
+            function
+        }))
+    }
+
+    /// Type 2 (§3.2, F2).
+    fn exponential(
+        reader: &mut Reader<'_>,
+        node: &Node,
+        mut base: Function,
+    ) -> Result<Result<Function, Broken>, Error> {
+        if base.inputs != 1 {
+            return Ok(Err(Broken(
+                "type 2 function does not have exactly one input",
+            )));
+        }
+        let c0 = match reader.numbers(node, b"C0")? {
+            None => vec![0.0],
+            Some(Some(c0)) => c0,
+            Some(None) => return Ok(Err(Broken("invalid /C0"))),
+        };
+        let c1 = match reader.numbers(node, b"C1")? {
+            None => vec![1.0],
+            Some(Some(c1)) => c1,
+            Some(None) => return Ok(Err(Broken("invalid /C1"))),
+        };
+        if c0.len() != c1.len() || c0.is_empty() || c0.len() > MAX_DIMENSION {
+            return Ok(Err(Broken("lengths of /C0 and /C1 differ")));
+        }
+        if base
+            .range
+            .as_ref()
+            .is_some_and(|range| range.len() != 2 * c0.len())
+        {
+            return Ok(Err(Broken(
+                "length of /Range does not match the number of outputs",
+            )));
+        }
+        let n = match reader.key(node, b"N")? {
+            Some(found) => match found.object().and_then(float) {
+                Some(n) => n,
+                None => return Ok(Err(Broken("/N is not a number"))),
+            },
+            None => match reader.reading {
+                Reading::Gs => {
+                    base.quirks |= Quirks::NO_EXPONENT;
+                    0.0
+                }
+                Reading::Standard => return Ok(Err(Broken("no /N"))),
+            },
+        };
+        base.outputs = c0.len();
+        base.memory = 8 * c0.len();
+        base.kind = Kind::Exponential { c0, c1, n };
+        Ok(Ok(base))
+    }
+
+    /// Type 3 (§3.3, F1).
+    fn stitching(
+        reader: &mut Reader<'_>,
+        node: &Node,
+        mut base: Function,
+        depth: usize,
+        parse: &mut Parse,
+    ) -> Result<Result<Function, Broken>, Error> {
+        if base.inputs != 1 {
+            return Ok(Err(Broken(
+                "type 3 function does not have exactly one input",
+            )));
+        }
+        let Some(list) = reader.key(node, b"Functions")? else {
+            return Ok(Err(Broken("no /Functions")));
+        };
+        if !matches!(list.object(), Some(Object::Array(_))) {
+            return Ok(Err(Broken("/Functions is not an array")));
+        }
+        let count = Reader::len(&list);
+        let bounds = match reader.numbers(node, b"Bounds")? {
+            Some(Some(bounds)) => bounds,
+            _ => return Ok(Err(Broken("no /Bounds"))),
+        };
+        let encode = match reader.numbers(node, b"Encode")? {
+            Some(Some(encode)) => encode,
+            _ => return Ok(Err(Broken("no /Encode"))),
+        };
+        if count == 0 || bounds.len() + 1 != count || encode.len() != 2 * count {
+            return Ok(Err(Broken(
+                "lengths of /Bounds, /Encode and /Functions do not match",
+            )));
+        }
+        let mut functions = Vec::with_capacity(count.min(1024));
+        let mut outputs = None;
+        let mut cost = 0u64;
+        let mut scan = 0u64;
+        let mut height = 0usize;
+        // Свои массивы и указатели на подфункции; повтор подфункции памяти не добавляет.
+        let mut memory = 4 * (bounds.len() + encode.len()) + 8 * count;
+        for index in 0..count {
+            let Some(child) = reader.item(&list, index)? else {
+                return Ok(Err(Broken("no subfunction")));
+            };
+            let (function, fresh) = match Self::parse_shared(reader, child, depth + 1, parse)? {
+                Ok(found) => found,
+                Err(broken) => return Ok(Err(broken)),
+            };
+            if function.inputs != 1 {
+                return Ok(Err(Broken(
+                    "type 3 subfunction does not have exactly one input",
+                )));
+            }
+            match outputs {
+                None => outputs = Some(function.outputs),
+                Some(outputs) if outputs != function.outputs => {
+                    return Ok(Err(Broken(
+                        "subfunctions have different numbers of outputs",
+                    )));
+                }
+                Some(_) => {}
+            }
+            cost = cost.max(function.cost);
+            height = height.max(function.height.saturating_add(1));
+            if fresh {
+                memory = memory.saturating_add(function.memory);
+                // Проверка узлов общей подфункции идёт один раз (её `OnceLock`): работа —
+                // при первом появлении в разборе (находка ревью безопасности).
+                scan = scan.saturating_add(function.scan);
+            }
+            base.quirks |= function.quirks;
+            functions.push(function);
+        }
+        base.outputs = outputs.unwrap_or(0);
+        if base
+            .range
+            .as_ref()
+            .is_some_and(|range| range.len() != 2 * base.outputs)
+        {
+            return Ok(Err(Broken(
+                "length of /Range does not match the number of outputs",
+            )));
+        }
+        base.cost = cost.saturating_add(1);
+        // Обход подфункций при проверке — по одному шагу на элемент `/Functions`.
+        base.scan = if scan > 0 {
+            scan.saturating_add(count as u64)
+        } else {
+            0
+        };
+        base.memory = memory;
+        base.height = height;
+        base.kind = Kind::Stitching {
+            functions,
+            bounds,
+            encode,
+        };
+        Ok(Ok(base))
+    }
+
+    pub fn inputs(&self) -> usize {
+        self.inputs
+    }
+
+    pub fn outputs(&self) -> usize {
+        self.outputs
+    }
+
+    /// `/Domain`: pairs by inputs, `f32` (brief S1-19, R5: for meshes `t` is clamped to the
+    /// function domain, `research/26` §11.2).
+    pub fn domain(&self) -> &[f32] {
+        &self.domain
+    }
+
+    /// The parse quirks (static, brief R16). `ORDER3_DECODE` is not here: the first and every
+    /// following evaluation returns it (the node check is at the first, [`Function::cost`]).
+    pub fn quirks(&self) -> Quirks {
+        self.quirks
+    }
+
+    /// An estimate from above of the work of one evaluation (brief R6): type 0 is the interpolation
+    /// nodes (2^m for `/Order 1`, 4^m for `/Order 3`) × outputs × the steps of reading a sample
+    /// (security review of S1-15, finding 2); the operators of type 4; a call of a type 3
+    /// subfunction is 1 and the work of the largest of them; type 2 is 1. Before the first
+    /// evaluation also the work of checking the `/Order 3` nodes (R1 of S1-28, diff review, item
+    /// 5): the caller subtracts it from the `function_ops` remainder before the scan of samples.
+    pub fn cost(&self) -> u64 {
+        if self.scan > 0 && self.outside.get().is_none() {
+            self.cost.saturating_add(self.scan)
+        } else {
+            self.cost
+        }
+    }
+
+    /// Whether the tree has a cubic table function with a node after `/Decode` outside `/Range`
+    /// (the `ORDER3_DECODE` quirk, R1 of S1-28): the scan of samples is at the first request, for a
+    /// stitching function that of all subfunctions, for each shared one once (its `OnceLock`); the
+    /// work is in [`Function::cost`] (`scan`: the samples of each subfunction once and the steps of
+    /// the `/Functions` walk).
+    fn order3_outside(&self) -> bool {
+        if self.scan == 0 {
+            return false;
+        }
+        *self.outside.get_or_init(|| match &self.kind {
+            Kind::Sampled(sampled) => sampled.node_outside_range(),
+            Kind::Stitching { functions, .. } => functions
+                .iter()
+                .fold(false, |acc, f| f.order3_outside() | acc),
+            _ => false,
+        })
+    }
+
+    /// The memory estimate of a parsed function in bytes (the cache, brief R6).
+    pub fn memory(&self) -> usize {
+        self.memory
+    }
+
+    /// Evaluation: `input` is m inputs, `output` is n outputs. The result is the quirks met in the
+    /// evaluation (a type 3 boundary, a type 4 input outside `/Domain`, an output outside `/Range`
+    /// of type 3 and 4), or an evaluation error.
+    pub fn eval(
+        &self,
+        input: &[f32],
+        output: &mut [f32],
+        reading: Reading,
+    ) -> Result<Quirks, Fault> {
+        if input.len() < self.inputs || output.len() < self.outputs {
+            return Err(Fault::StackUnderflow);
+        }
+        let mut quirks = Quirks::NONE;
+        if self.order3_outside() {
+            quirks |= Quirks::ORDER3_DECODE;
+        }
+        match &self.kind {
+            Kind::Sampled(sampled) => sampled.eval(&self.domain, input, output)?,
+            Kind::Exponential { c0, c1, n } => self.eval_exponential(c0, c1, *n, input, output)?,
+            Kind::Stitching {
+                functions,
+                bounds,
+                encode,
+            } => {
+                quirks |= self.eval_stitching(functions, bounds, encode, input, output, reading)?;
+            }
+            Kind::Calculator(program) => {
+                quirks |= program.eval(&self.domain, self.range.as_deref(), input, output)?;
+            }
+        }
+        if output.iter().take(self.outputs).any(|value| value.is_nan()) {
+            return Err(Fault::NotFinite);
+        }
+        if !matches!(self.kind, Kind::Calculator(_))
+            && output
+                .iter()
+                .take(self.outputs)
+                .any(|value| !value.is_finite())
+        {
+            return Err(Fault::NotFinite);
+        }
+        Ok(quirks)
+    }
+
+    /// Type 2 (§3.2): x is clamped to `/Domain`; r = xᴺ in double; the output f32(C0 + r·f32(C1 −
+    /// C0)); the clamp to `/Range`, if it is given.
+    fn eval_exponential(
+        &self,
+        c0: &[f32],
+        c1: &[f32],
+        n: f32,
+        input: &[f32],
+        output: &mut [f32],
+    ) -> Result<(), Fault> {
+        let x = clamp(first(input), &self.domain, 0);
+        let r = libm::pow(f64::from(x), f64::from(n));
+        for (j, (out, (a, b))) in output.iter_mut().zip(c0.iter().zip(c1)).enumerate() {
+            let value = (f64::from(*a) + r * f64::from(b - a)) as f32;
+            *out = match &self.range {
+                Some(range) => clamp(value, range, j),
+                None => value,
+            };
+        }
+        Ok(())
+    }
+
+    /// Type 3 (§3.3): the segment by `/Bounds` (on a boundary the right one, by the standard; gs
+    /// takes the left one: the `BOUNDARY` quirk), the subfunction input by `/Encode` in float; its
+    /// own `/Range` of type 3 clamps the output by the standard (gs does not: the `RANGE` quirk).
+    fn eval_stitching(
+        &self,
+        functions: &[Arc<Function>],
+        bounds: &[f32],
+        encode: &[f32],
+        input: &[f32],
+        output: &mut [f32],
+        reading: Reading,
+    ) -> Result<Quirks, Fault> {
+        let count = functions.len();
+        let (d0, d1) = (
+            self.domain.first().copied().unwrap_or(0.0),
+            self.domain.get(1).copied().unwrap_or(0.0),
+        );
+        let mut x = first(input);
+        let mut quirks = Quirks::NONE;
+        let index = if x.is_nan() {
+            return Err(Fault::NotFinite);
+        } else if x < d0 {
+            x = d0;
+            0
+        } else if x > d1 {
+            x = d1;
+            count - 1
+        } else {
+            let left = bounds.iter().position(|&b| x <= b).unwrap_or(count - 1);
+            let right = bounds.iter().position(|&b| x < b).unwrap_or(count - 1);
+            if left != right {
+                quirks |= Quirks::BOUNDARY;
+            }
+            // ISO 32000-1 7.10.4: интервалы полуоткрытые, «closed on the left and open on
+            // the right» — вход ровно на границе идёт в правую подфункцию (С2; gs берёт
+            // левую, замер §10 F12–F13; часть 4, решение Ильи 2026-11-29).
+            right
+        };
+        let b0 = if index == 0 {
+            d0
+        } else {
+            bounds.get(index - 1).copied().unwrap_or(d0)
+        };
+        let b1 = if index + 1 == count {
+            d1
+        } else {
+            bounds.get(index).copied().unwrap_or(d1)
+        };
+        let e0 = encode.get(2 * index).copied().unwrap_or(0.0);
+        let e1 = encode.get(2 * index + 1).copied().unwrap_or(0.0);
+        let e = if b1 == b0 {
+            e0
+        } else {
+            (x - b0) * (e1 - e0) / (b1 - b0) + e0
+        };
+        let Some(function) = functions.get(index) else {
+            return Err(Fault::Range);
+        };
+        quirks |= function.eval(&[e], output, reading)?;
+        // С3, ISO 32000-1 §7.10.1, табл. 38: выход вне заданного `/Range` зажимается; gs
+        // свой `/Range` типа 3 не применяет (Ф1).
+        if let Some(range) = &self.range {
+            for (j, value) in output.iter_mut().take(self.outputs).enumerate() {
+                let (clipped, odd) = clip_output(*value, range, j);
+                quirks |= odd;
+                *value = clipped;
+            }
+        }
+        Ok(quirks)
+    }
+}
+
+/// The monotonicity answer (`research/26` §6.8): bit k is 'non-monotonic or unknown along input k'.
+pub type Monotonic = u32;
+
+impl Function {
+    /// Monotonicity on a segment of inputs from `a` to `b` (`research/26` §6.8; brief S1-19, R5):
+    /// the mask of inputs where the function is non-monotonic or the answer is unknown. Type 2 is
+    /// 0; type 4 is always non-monotonic (bits 0, 3, 6, …); type 3: a subfunction boundary inside
+    /// the segment is always a kink; type 0 with one input, `/Order 1` and not more than 8 outputs
+    /// is by the samples of whole cells. Otherwise for type 0 the 'grid' rule without a measurement
+    /// (branch R11 (b)): with one input by cells (§6.8, the 'otherwise' branch; §21.7 item 3), with
+    /// several 'unknown' for all inputs. An input outside `/Domain` is clamped, as in `eval`;
+    /// monotonicity has no evaluation error. A degenerate segment (`a = b`) is monotonic for all
+    /// types except type 4: that one is non-monotonic on any segment (§6.8, §21.12 item 5); for the
+    /// 'grid' the cell narrows to a point and is constant.
+    ///
+    /// Without a shared marking limit: for one-off queries and tests. The renderer asks through
+    /// [`crate::Converter::monotonic`] (a limit per page).
+    pub fn monotonic(&self, a: &[f32], b: &[f32]) -> Result<Monotonic, Fault> {
+        let mut unlimited = usize::MAX;
+        self.monotonic_within(a, b, &mut unlimited)
+    }
+
+    /// [`Function::monotonic`] with the marking limit remainder `budget`, in bytes: a table
+    /// function builds the marking at the first request if it fits in the remainder (and subtracts
+    /// it from the remainder), otherwise answers 'unknown' (delta review of part 2 of S1-19, item
+    /// 2).
+    pub fn monotonic_within(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        budget: &mut usize,
+    ) -> Result<Monotonic, Fault> {
+        if a == b && !matches!(self.kind, Kind::Calculator(_)) {
+            return Ok(0);
+        }
+        match &self.kind {
+            Kind::Exponential { .. } => Ok(0),
+            Kind::Calculator(_) => {
+                let mut mask = 0;
+                for k in (0..self.inputs.min(32)).step_by(3) {
+                    mask |= 1 << k;
+                }
+                Ok(mask)
+            }
+            Kind::Stitching {
+                functions,
+                bounds,
+                encode,
+            } => self.stitching_monotonic(functions, bounds, encode, first(a), first(b), budget),
+            Kind::Sampled(sampled) => sampled.monotonic(&self.domain, a, b, budget),
+        }
+    }
+
+    /// Type 3 (§6.8): the subintervals in order with a tolerance of 1e-6 of their width.
+    fn stitching_monotonic(
+        &self,
+        functions: &[Arc<Function>],
+        bounds: &[f32],
+        encode: &[f32],
+        a: f32,
+        b: f32,
+        budget: &mut usize,
+    ) -> Result<Monotonic, Fault> {
+        let (mut a, mut b) = if a <= b { (a, b) } else { (b, a) };
+        if a == b {
+            return Ok(0);
+        }
+        let (d0, d1) = (
+            self.domain.first().copied().unwrap_or(0.0),
+            self.domain.get(1).copied().unwrap_or(0.0),
+        );
+        // Вне `Domain` — зажим, как у `eval` (§3).
+        a = a.clamp(d0.min(d1), d1.max(d0));
+        b = b.clamp(d0.min(d1), d1.max(d0));
+        let count = functions.len();
+        for i in 0..count {
+            let lo = if i == 0 {
+                d0
+            } else {
+                bounds.get(i - 1).copied().unwrap_or(d0)
+            };
+            let hi = if i + 1 == count {
+                d1
+            } else {
+                bounds.get(i).copied().unwrap_or(d1)
+            };
+            let eps = (1e-6 * f64::from(hi - lo)) as f32;
+            if a >= hi - eps {
+                continue;
+            }
+            let a1 = lo.max(a);
+            let mut b1 = lo.max(b);
+            if b1 > hi && b < hi + eps {
+                b1 = hi;
+            }
+            if a1 == b1 {
+                return Ok(0);
+            }
+            if a1 < hi && hi < b1 {
+                return Ok(1);
+            }
+            if hi == lo {
+                return Ok(0);
+            }
+            let e0 = encode.get(2 * i).copied().unwrap_or(0.0);
+            let e1 = encode.get(2 * i + 1).copied().unwrap_or(0.0);
+            let w = |x: f32| -> f32 { (x - lo) * (e1 - e0) / (hi - lo) + e0 };
+            let (mut w0, mut w1) = (w(a1), w(b1));
+            let eps = (1e-6 * f64::from((e1 - e0).abs())) as f32;
+            if e0 <= e1 {
+                if w0 < e0 && w0 + eps >= e0 {
+                    w0 = e0;
+                }
+                if w1 > e1 && w1 - eps <= e1 {
+                    w1 = e1;
+                }
+            } else {
+                if w0 > e0 && w0 - eps <= e0 {
+                    w0 = e0;
+                }
+                if w1 < e1 && w1 + eps >= e1 {
+                    w1 = e1;
+                }
+            }
+            let Some(function) = functions.get(i) else {
+                return Ok(1);
+            };
+            return function.monotonic_within(&[w0.min(w1)], &[w0.max(w1)], budget);
+        }
+        Ok(0)
+    }
+
+    /// The work of the monotonicity question on the segment `a` → `b` before the scan (brief S1-28,
+    /// R7): for a table function with two `/Order 1` inputs it is rows × cells × guides × outputs ×
+    /// 4 cell nodes × sample reads (as in [`Function::cost`]); for the others 0.
+    pub fn monotonic_work(&self, a: &[f32], b: &[f32]) -> u64 {
+        match &self.kind {
+            Kind::Sampled(sampled) if a != b => sampled.monotonic_work(&self.domain, a, b),
+            _ => 0,
+        }
+    }
+
+    /// Table functions inside (with the subfunctions of a stitching one): for the shading kind
+    /// (brief S1-28, R2).
+    pub fn tables(&self) -> Tables {
+        match &self.kind {
+            Kind::Sampled(sampled) => sampled.tables(),
+            Kind::Stitching { functions, .. } => functions
+                .iter()
+                .fold(Tables::default(), |acc, f| acc.join(f.tables())),
+            _ => Tables::default(),
+        }
+    }
+
+    /// The function domain covers the segment `a`…`b` on each input (`research/26` §2; ISO 32000-1
+    /// §8.7.4.5.3: 'Each function's domain shall be a superset of that of the shading dictionary'),
+    /// for a stitching one each subfunction with its own `Encode` pair (without ordering the pair).
+    pub fn covers(&self, a: &[f32], b: &[f32]) -> bool {
+        for (k, (&lo, &hi)) in a.iter().zip(b).enumerate() {
+            let d0 = self.domain.get(2 * k).copied().unwrap_or(f32::NAN);
+            let d1 = self.domain.get(2 * k + 1).copied().unwrap_or(f32::NAN);
+            if !(d0 <= lo && d1 >= hi) {
+                return false;
+            }
+        }
+        if let Kind::Stitching {
+            functions, encode, ..
+        } = &self.kind
+        {
+            for (i, f) in functions.iter().enumerate() {
+                let e0 = encode.get(2 * i).copied().unwrap_or(f32::NAN);
+                let e1 = encode.get(2 * i + 1).copied().unwrap_or(f32::NAN);
+                let d0 = f.domain.first().copied().unwrap_or(f32::NAN);
+                let d1 = f.domain.get(1).copied().unwrap_or(f32::NAN);
+                if !(d0 <= e0 && d1 >= e1) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The §6.8 'grid' rule is needed for a table function (R11 (b)): `/Order 3`, several inputs or
+    /// more than 8 outputs.
+    pub fn lattice(&self) -> bool {
+        match &self.kind {
+            Kind::Sampled(sampled) => sampled.lattice(),
+            Kind::Stitching { functions, .. } => functions.iter().any(|f| f.lattice()),
+            _ => false,
+        }
+    }
+}
+
+/// С3: выход типа 3 или 4 своим `/Range` по стандарту — зажим конечного значения
+/// (`RANGE`, если значение изменилось; перевёрнутую пару отвергает разбор). Битый вход —
+/// как gs, без зажима: ±∞ (`INFINITE`; по §7.10.5.2 это ошибка).
+pub(crate) fn clip_output(value: f32, range: &[f32], j: usize) -> (f32, Quirks) {
+    if range.len() < 2 * j + 2 {
+        return (value, Quirks::NONE);
+    }
+    if value.is_infinite() {
+        return (value, Quirks::INFINITE);
+    }
+    let clipped = clamp(value, range, j);
+    if clipped != value {
+        (clipped, Quirks::RANGE)
+    } else {
+        (value, Quirks::NONE)
+    }
+}
+
+/// Первый вход (NaN, если входа нет).
+fn first(input: &[f32]) -> f32 {
+    input.first().copied().unwrap_or(f32::NAN)
+}
+
+/// Зажим `value` в пару `pairs[2j]`, `pairs[2j + 1]`; NaN остаётся NaN.
+pub(crate) fn clamp(value: f32, pairs: &[f32], j: usize) -> f32 {
+    match (pairs.get(2 * j), pairs.get(2 * j + 1)) {
+        (Some(&lo), Some(&hi)) => {
+            if value < lo {
+                lo
+            } else if value > hi {
+                hi
+            } else {
+                value
+            }
+        }
+        _ => value,
+    }
+}
+
+#[cfg(test)]
+mod tests;
