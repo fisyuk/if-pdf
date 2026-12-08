@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "gsref"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "ifpdf-cos",
@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gsref",
  "ifpdf-color",
@@ -451,11 +451,11 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-blend"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ifpdf-color"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-content",
  "ifpdf-icc",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-conform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-conform",
  "ifpdf-cos",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-content"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "brotli-decompressor",
  "ifpdf-cos",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-cos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "ifpdf-cos",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-downsample"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "gsref",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-draw"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "ifpdf-color",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-flatten"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "ifpdf-blend",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-font"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "brotli-decompressor",
  "flate2",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-freetype"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "sha2",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "windows-sys",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-icc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "sha2",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-image"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fax",
  "flate2",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-info"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-content",
  "ifpdf-cos",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-inks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-color",
  "ifpdf-content",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-jpeg"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "sha2",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-jpx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "hayro-jpeg2000",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-cos",
  "sha2",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-output-intent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "ifpdf-color",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-pdfa"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-conform",
  "ifpdf-content",
@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-pdfx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-conform",
  "ifpdf-content",
@@ -725,7 +725,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-plates"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fdeflate",
  "gsref",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-preview"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gsref",
  "hayro",
@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-raster"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-content",
  "ifpdf-cos",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gsref",
  "ifpdf-blend",
@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-separate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "gsref",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-text-paths"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gsref",
  "ifpdf-content",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-transform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "ifpdf-color",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-version"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-content",
  "ifpdf-cos",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "ifpdf-xmp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ifpdf-cos",
  "roxmltree",

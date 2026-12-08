@@ -13,7 +13,7 @@ exit codes and the diagnostic codes of [Diagnostic codes](docs/guide/codes.md)) 
 public API of the library crates. While the major version is 0, anything may change at
 any time (Semantic Versioning, item 4).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-08
 
 ### Changed
 
